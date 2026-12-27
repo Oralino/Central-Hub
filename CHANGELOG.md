@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.1.15](https://github.com/Oralino/Central-Hub/compare/v0.1.14...v0.1.15) (2026-12-27)
+
+
+### Features
+
+* add a Phone button with a QR code that pairs and installs Central (T-192) ([92c813d](https://github.com/Oralino/Central-Hub/commit/92c813db2ccff4e01dc44bc93d8d78802084e686))
+* confirm hidden risky options from phones and draw the Phones settings (T-188) ([9c2f2c8](https://github.com/Oralino/Central-Hub/commit/9c2f2c86f08a7a9994747daa66a510ecfa7b3fc5))
+* group phone chats by project folder and model subfolder (T-189) ([57b7aba](https://github.com/Oralino/Central-Hub/commit/57b7ababcf278b33322c1d6d28be3e02895d7f99))
+* guide Tailscale setup from the Phone popup and link to its settings (T-192) ([4371846](https://github.com/Oralino/Central-Hub/commit/4371846a8d4d6313ef8ff59624341b498c7ed36c))
+* live-sync active chat runs between desktop and phone (T-187) ([447d2ed](https://github.com/Oralino/Central-Hub/commit/447d2ed9b2a89995a341b2635d261924e15fbbbc))
+* mobile companion app with Tailscale pairing, tools and live chat sync (T-187) ([89eb0a6](https://github.com/Oralino/Central-Hub/commit/89eb0a6f7111bf9a3f489534fde55ce62044ae77))
+* open files with a tap and name every confirmation on the phone (T-189) ([433b385](https://github.com/Oralino/Central-Hub/commit/433b385eddaafda853299b419661e73795735c05))
+* phone app mockup and phone test (T-187) ([9fddf98](https://github.com/Oralino/Central-Hub/commit/9fddf984dbe9486018be4d8ed0f00cea8f3426aa))
+* phone app shell, pairing and Needs you (T-188) ([f7c4dfe](https://github.com/Oralino/Central-Hub/commit/f7c4dfeb594abd96c75cd1a4823bc01b727eebb2))
+* Phone button with a QR code that pairs and installs Central (T-192) ([f8ac9b2](https://github.com/Oralino/Central-Hub/commit/f8ac9b25b17f186174d3ad76719c97f6d8542c1f))
+* phone notifications, a chat's tools and the Phones settings page (T-189, T-190) ([f0e5bc6](https://github.com/Oralino/Central-Hub/commit/f0e5bc6ef64da9d5b062402a0911b5ddf9fda535))
+* phone server with pairing, a command gate and fingerprint checks (T-188) ([159c640](https://github.com/Oralino/Central-Hub/commit/159c640872c5415ce0dd63c1c19b87411fd78e50))
+* show the desktop's chats, jobs, usage, roster and extensions on the phone (T-189) ([e6a4860](https://github.com/Oralino/Central-Hub/commit/e6a4860ba4bc466fc0e534c077d50baa79a9fc14))
+* touch sizes and a phone layout for the shared screens (T-189) ([ac2adad](https://github.com/Oralino/Central-Hub/commit/ac2adad5cd76b7a6854135a84f9b6ed5741b09b2))
+
+
+### Bug Fixes
+
+* close ways around the phone's folder check and confirmations (T-188) ([da2adf2](https://github.com/Oralino/Central-Hub/commit/da2adf27d6bc8f4f978bce7e6d0a052171a323a0))
+* harden phone confirmations, hidden browser capture and review findings (T-187, T-189) ([40fd35f](https://github.com/Oralino/Central-Hub/commit/40fd35f4e6d9a399b5f473ec7a58164e2b390fb1))
+* queue an unread steer only on its own device and list new chats at once (T-187) ([b70b39c](https://github.com/Oralino/Central-Hub/commit/b70b39cbd54027e5ffc219eee2789e7e3389a654))
+* show This computer and the PC's theme on the phone (T-189) ([43d126a](https://github.com/Oralino/Central-Hub/commit/43d126a7a9683915ea1df2109b1dde60676d6b4e))
+
 ## [0.1.14](https://github.com/Oralino/Central-Hub/compare/v0.1.13...v0.1.14) (2026-12-27)
 
 
