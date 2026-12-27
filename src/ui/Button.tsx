@@ -11,7 +11,7 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
 export type ButtonProps = {
   variant?: ButtonVariant;
-  size?: "lg" | "md" | "sm";
+  size?: "touch" | "lg" | "md" | "sm";
   icon?: IconName;
   iconOnly?: boolean;
   /** Its action is running: shows a spinner and takes no clicks, so nothing is sent twice. It keeps the focus. */
@@ -34,11 +34,13 @@ export function buttonClass({
   iconOnly = false,
 }: Pick<ButtonProps, "variant" | "size" | "iconOnly"> = {}): string {
   const box =
-    size === "sm"
-      ? `h-7 rounded-md text-[12px] ${iconOnly ? "w-7 justify-center" : "px-2.5"}`
-      : size === "lg"
-        ? `h-8.5 rounded-lg text-[13px] ${iconOnly ? "w-8.5 justify-center" : "px-2.5"}`
-        : `h-8 rounded-md text-[13px] ${iconOnly ? "w-8 justify-center" : "px-3.5"}`;
+    size === "touch"
+      ? `h-11 rounded-lg text-[15px] ${iconOnly ? "w-11 justify-center" : "px-4"}`
+      : size === "sm"
+        ? `h-7 rounded-md text-[12px] ${iconOnly ? "w-7 justify-center" : "px-2.5"}`
+        : size === "lg"
+          ? `h-8.5 rounded-lg text-[13px] ${iconOnly ? "w-8.5 justify-center" : "px-2.5"}`
+          : `h-8 rounded-md text-[13px] ${iconOnly ? "w-8 justify-center" : "px-3.5"}`;
   return (
     "inline-flex shrink-0 items-center gap-2 border font-medium whitespace-nowrap select-none " +
     "transition-[background-color,color,transform] duration-[120ms] ease-out active:translate-y-px " +
@@ -65,7 +67,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   },
   ref,
 ) {
-  const iconSize = size === "sm" ? 13 : size === "lg" ? 17 : 14;
+  const iconSize = size === "sm" ? 13 : size === "touch" ? 18 : size === "lg" ? 17 : 14;
   const hint = tooltip ?? title ?? (iconOnly ? rest["aria-label"] : undefined);
   return (
     <Tooltip content={hint}>
