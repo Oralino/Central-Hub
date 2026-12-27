@@ -35,7 +35,7 @@ Events: first `{ "type": "hello", "boot", "lastId", "gap" }`, then `{ "id", "nam
 The pairing code is 8 characters, from `ABCDEFGHJKMNPQRSTVWXYZ23456789`, valid for 10 minutes, once, and cancelled after 5 wrong tries. The QR code holds `https://<pc>.ts.net/#pair=CODE`. An iPhone keeps a home-screen app's storage apart from Safari's, so there the page explains installing first and the code is used inside the installed app.
 
 ### Which commands ask first
-Merges, deletes, pull requests, keys, settings, tools, extensions, updates, skipping review or QA, Full access in a chat or a retry, and starting a job while workers have Full access. Answering an agent's request does not: quick Allow and Deny is the point of the app. Files, terminal and browser are closed to phones until their own step, because they take a folder or an id from the page.
+Merges, deletes, pull requests, keys, settings, tools, extensions, updates, skipping review or QA, Full access in a chat, a retry or a message steered into a running reply, and starting a job while workers have Full access or with review or QA off. Answering an agent's request does not: quick Allow and Deny is the point of the app. Files, terminal and browser take a folder or an id from the page, so they have their own rules ([T-189](T-189-phone-screens-and-tools.md)).
 
 ## Changes
 Branch `feat/T-187-phone-app`.

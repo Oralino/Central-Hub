@@ -6,7 +6,7 @@
 - **GitHub Issue:** -
 
 ## Summary
-A companion app for iPhone and Android with every Central feature that makes sense on a phone, connected to the owner's PC. When the desktop app changes, the phone gets the matching feature. This ticket covers the mockup and a test on the owner's real phone; the build follows as its own tickets once both are approved.
+A companion app for iPhone and Android with every Central feature that makes sense on a phone, connected to the owner's PC. When the desktop app changes, the phone gets the matching feature. This ticket covers the mockup, a test on the owner's real phone and the live chat sync. The steps are [T-188](T-188-phone-connection.md) (connection), [T-189](T-189-phone-screens-and-tools.md) (screens and tools) and [T-190](T-190-phone-notifications.md) (notifications).
 
 ## Decision
 Owner, 2026-12-27:
@@ -14,7 +14,7 @@ Owner, 2026-12-27:
 - **Connection: Tailscale.** Rejected: home Wi-Fi only (no secure address, stops working away from home) and a relay server of our own (hosting is out of scope).
 - **Access: everything.** Risky steps (terminal, merges, deletes, Full access, settings) ask for Face ID or fingerprint by default; a setting turns that off.
 
-### Proposed build (not approved yet)
+### Build
 1. **PC side:** a server in the Rust core on 127.0.0.1, off by default, reached through `tailscale serve`. Phones are paired with a QR code and can be removed from the desktop. Every command is refused for phones unless a list allows it, and risky ones need a fresh passkey signature checked on the PC. Always-hard area.
 2. **Shared code:** the UI calls the core through `invoke` and `listen` in about 25 files. On the phone those go over the live connection instead, so screens reuse the same `api.ts` files, types and stores.
 3. **Screens, in order:** Needs you, chats and notifications; then jobs, review and merge; then usage, roster, extensions, settings and local models; then terminal, files and browser.
@@ -65,4 +65,17 @@ Branch `feat/T-187-phone-app`:
   - Checks: `npm run typecheck`, `npm run lint`, `npm run format:check`, all 225 `npm test`, `npm run build`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, all 1188 Rust tests (`live_ledger_coalesces_stream_and_retains_background_runs_until_removed` included).
   - Review + QA searches by Codex Reviewer (`GPT-6-Luna`): caught a `steer_read`-before-`steered` race in `src/chats/liveRuns.ts` where a late remote steer could be dropped; fixed by separating `seenSteerIds` from `recentReadSteers` and passing `fromSnapshot` on snapshot replay, re-verified in dev app + phone, and signed off in follow-up review.
 
-Not tested yet: this finished build on the owner's real Android phone (including notification tap opening the home-screen app vs a Firefox tab, and photos), an iPhone, light theme, and live cross-device steering / model switching on a real run.
+- 2026-12-27, review of PR #168 before merging. Fixed:
+  - An attachment could be saved outside the allowed folders: the check read the folder from one place and the command from another. A request that names both is refused, and so is a header given twice.
+  - A message steered into a reply and never read went back into the queue of every open device, so it could be sent twice. Only the device that sent it queues it now. If that device's page was reloaded or closed meanwhile, the message is lost, like the rest of its queue.
+  - Steering a reply that has Full access, and starting a job with review or QA off, ask for a fingerprint.
+  - A chat started on the PC said "This chat isn't on your PC any more" on the phone until its first reply ended. The list is refreshed at the chat's first output.
+  - Over-engineering: doubled set-up, base64 and subagent code merged, unused options and exports removed.
+- 2026-12-27, the same fixes in the dev app with headless Chrome (390 x 844) as the phone, over the Tailscale address, with real replies in `~/central-scratch` (chats archived, test phones removed):
+  - The three attachment requests got 400, 403 and 403. A job without review and an unknown reply to steer got 428 (fingerprint).
+  - Steering: one message from the phone and one from the desktop into the same Claude reply. Each showed once on both, and the model repeated both. With Full access the phone asked first, then the message went in.
+  - Switching from Claude Haiku to Gemini Neon on the phone: the open chat moved to the new session on the desktop and the phone, with the answer on both. This started the switch command from the phone's page, not through its model menu.
+  - A photo picked in the phone's message box was saved in the chat's folder, and the model named its colour.
+  - Checks: typecheck, lint, format, 234 frontend tests (9 new for the live sync in `tests/chats/liveSync.test.ts`), build, `cargo fmt`, clippy, 1189 Rust tests.
+
+Not tested: an iPhone (none available); a photo from a real phone's camera; tapping a notification on the real phone with the Firefox tab closed.
