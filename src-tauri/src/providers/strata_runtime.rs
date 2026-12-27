@@ -7,12 +7,13 @@
 //! started are listed in `<app data>/strata-started.json` and stopped at the next start if a
 //! crash left them running. Called by the `strata_*` commands and `chats::runs` (idle touch).
 
+use crate::providers::now_ms;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -248,13 +249,6 @@ fn strata_paths() -> Result<Paths, String> {
         );
     }
     Ok(Paths { control, python })
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 /// Strata's ids and names as command-line values: never a flag, nothing a shell could read.
@@ -1030,34 +1024,36 @@ impl StrataRuntime {
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_secs(20));
-                let minutes = app
-                    .state::<crate::store::StoreState>()
-                    .get_settings()
-                    .strata_idle_minutes
-                    .0;
-                let Some(minutes) = minutes else {
-                    continue;
-                };
-                let rt = app.state::<StrataRuntime>();
-                let due = {
-                    let inner = rt.lock();
-                    let idle = inner.busy == 0
-                        && inner.last_use.is_some_and(|t| {
-                            t.elapsed() >= Duration::from_secs(u64::from(minutes) * 60)
-                        });
-                    inner
-                        .runs
-                        .values()
-                        .find(|h| h.run.state == RunState::Ready && idle)
-                        .map(|h| h.run.id.clone())
-                };
-                if let Some(id) = due {
-                    if Self::job_on_strata(&app) {
-                        rt.lock().last_use = Some(Instant::now());
-                        continue;
+                crate::guard::caught("the idle model check", || {
+                    let minutes = app
+                        .state::<crate::store::StoreState>()
+                        .get_settings()
+                        .strata_idle_minutes
+                        .0;
+                    let Some(minutes) = minutes else {
+                        return;
+                    };
+                    let rt = app.state::<StrataRuntime>();
+                    let due = {
+                        let inner = rt.lock();
+                        let idle = inner.busy == 0
+                            && inner.last_use.is_some_and(|t| {
+                                t.elapsed() >= Duration::from_secs(u64::from(minutes) * 60)
+                            });
+                        inner
+                            .runs
+                            .values()
+                            .find(|h| h.run.state == RunState::Ready && idle)
+                            .map(|h| h.run.id.clone())
+                    };
+                    if let Some(id) = due {
+                        if Self::job_on_strata(&app) {
+                            rt.lock().last_use = Some(Instant::now());
+                            return;
+                        }
+                        let _ = rt.stop(&app, &id);
                     }
-                    let _ = rt.stop(&app, &id);
-                }
+                });
             }
         });
     }
@@ -1291,25 +1287,25 @@ fn wait_for_model(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn strata_asks(rt: State<'_, StrataRuntime>) -> Vec<StrataAsk> {
     rt.asks()
 }
 
 /// "Don't load" on the Load form.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn strata_ask_decline(rt: State<'_, StrataRuntime>, request: String) {
     if let Some(a) = rt.lock().asks.get_mut(&request) {
         a.declined = true;
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn strata_saved_loads(rt: State<'_, StrataRuntime>) -> BTreeMap<String, SavedLoad> {
     rt.saved_loads()
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn strata_save_load(rt: State<'_, StrataRuntime>, saved: SavedLoad) -> Result<(), String> {
     rt.save_load(saved)
 }
@@ -1419,12 +1415,12 @@ pub fn check_stop(raw: &str) -> Result<(), String> {
 
 /// Reads Strata's installed models again on every call (the picker asks when it opens), so
 /// a model added in the Strata app shows up.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn strata_models(rt: State<'_, StrataRuntime>) -> Result<Vec<StrataModel>, String> {
     rt.read_models()
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn strata_runs(rt: State<'_, StrataRuntime>) -> Vec<StrataRun> {
     let hub: Vec<StrataRun> = rt.lock().runs.values().map(|h| h.run.clone()).collect();
     merge_runs(hub, &served_ids())
@@ -1462,7 +1458,7 @@ fn note_loaded_context(id: &str, tokens: u64) {
 }
 
 /// Returns once the run is recorded; progress arrives as `strata-run` events.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn strata_load(app: AppHandle, options: StrataLoadOptions) -> Result<(), String> {
     let rt = app.state::<StrataRuntime>();
     let model = rt
@@ -1507,7 +1503,7 @@ pub fn strata_load(app: AppHandle, options: StrataLoadOptions) -> Result<(), Str
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn strata_stop(app: AppHandle, id: String) -> Result<(), String> {
     app.state::<StrataRuntime>().stop(&app, &id)
 }

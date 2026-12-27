@@ -33,6 +33,7 @@ use crate::providers::{
     Effort, HubSubagentInfo, PermissionMode, ProviderEvent, RunningTask, Subagent, Usage, now_ms,
 };
 use crate::rules::deliver::{Job, arm_subagent};
+use crate::store::io::{load_or_default, write_atomic_verified};
 use crate::store::model::{BudgetOut, RosterPreset, SubagentSettings};
 use catalog::SubagentModel;
 
@@ -2838,10 +2839,7 @@ fn parent_chat_id(st: &State, token: &str) -> Option<String> {
 }
 
 fn load_chat_links(dir: &Path) -> VecDeque<(String, String)> {
-    std::fs::read(dir.join("chats.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    load_or_default(&dir.join("chats.json"))
 }
 
 fn save_chat_links(dir: &Path, links: &VecDeque<(String, String)>) {
@@ -2960,23 +2958,15 @@ fn budget_snapshot(st: &State) -> Vec<(String, u64)> {
 }
 
 fn load_budgets(dir: &Path) -> Vec<(String, u64)> {
-    let path = dir.join("budgets.json");
-    let Ok(bytes) = std::fs::read(path) else {
-        return Vec::new();
-    };
-    serde_json::from_slice::<Vec<(String, u64)>>(&bytes).unwrap_or_default()
+    load_or_default(&dir.join("budgets.json"))
 }
 
 fn save_budgets(dir: &Path, entries: &[(String, u64)]) {
     let Ok(bytes) = serde_json::to_vec(entries) else {
         return;
     };
-    if std::fs::create_dir_all(dir).is_err() {
-        return;
-    }
-    let tmp = dir.join("budgets.json.tmp");
-    if std::fs::write(&tmp, &bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, dir.join("budgets.json"));
+    if let Err(e) = write_atomic_verified(&dir.join("budgets.json"), &bytes) {
+        eprintln!("central-hub: couldn't save the team budgets ({e})");
     }
 }
 
@@ -3284,12 +3274,8 @@ fn save_log(dir: &Path, id: &str, log: &SubagentLog) {
     let Ok(bytes) = serde_json::to_vec(log) else {
         return;
     };
-    if std::fs::create_dir_all(dir).is_err() {
-        return;
-    }
-    let tmp = dir.join(format!("{id}.json.tmp"));
-    if std::fs::write(&tmp, &bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, dir.join(format!("{id}.json")));
+    if let Err(e) = write_atomic_verified(&dir.join(format!("{id}.json")), &bytes) {
+        eprintln!("central-hub: couldn't save a subagent's log ({e})");
     }
     let mut logs: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
@@ -3406,11 +3392,7 @@ fn label_session(dir: &Path, session_id: &str, label: &str) {
         list.pop_front();
     }
     if let Ok(bytes) = serde_json::to_vec(&*list) {
-        let _ = std::fs::create_dir_all(dir);
-        let tmp = dir.join(format!("sessions.json.{}.tmp", std::process::id()));
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, dir.join("sessions.json"));
-        }
+        let _ = write_atomic_verified(&dir.join("sessions.json"), &bytes);
     }
 }
 
@@ -3922,27 +3904,31 @@ fn prepare_real(
 /// the model lists of the tools the team uses, side by side).
 #[tauri::command]
 pub async fn check_team(app: AppHandle, team: RosterPreset) -> Result<Vec<MemberStatus>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let chats = app.state::<crate::chats::ChatsState>();
-        let runs = app.state::<crate::chats::runs::ChatRuns>();
-        let (roots, runs, app) = (&chats.roots, &*runs, &app);
-        let models: Vec<SubagentModel> = std::thread::scope(|scope| {
-            let reads: Vec<_> = team::groups_of(&team)
-                .into_iter()
-                .map(|g| {
-                    scope.spawn(move || catalog::group(roots, runs, g, &|| installed_local(app)))
-                })
-                .collect();
-            reads
-                .into_iter()
-                .flat_map(|r| r.join().unwrap_or_default())
-                .collect()
-        });
-        let quotas = crate::usage::quota::read_provider_quotas(roots, &[]);
-        member_statuses(&team, &models, &quotas)
+    crate::guard::answered(async move {
+        tauri::async_runtime::spawn_blocking(move || {
+            let chats = app.state::<crate::chats::ChatsState>();
+            let runs = app.state::<crate::chats::runs::ChatRuns>();
+            let (roots, runs, app) = (&chats.roots, &*runs, &app);
+            let models: Vec<SubagentModel> = std::thread::scope(|scope| {
+                let reads: Vec<_> = team::groups_of(&team)
+                    .into_iter()
+                    .map(|g| {
+                        scope
+                            .spawn(move || catalog::group(roots, runs, g, &|| installed_local(app)))
+                    })
+                    .collect();
+                reads
+                    .into_iter()
+                    .flat_map(|r| r.join().unwrap_or_default())
+                    .collect()
+            });
+            let quotas = crate::usage::quota::read_provider_quotas(roots, &[]);
+            member_statuses(&team, &models, &quotas)
+        })
+        .await
+        .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 /// Every worker of `team` against the models and quotas read now. Called by `check_team`.
@@ -4012,14 +3998,17 @@ pub fn get_subagent_log(
 /// The owner's "Merge into chat" on a finished writer that worked in its own worktree.
 #[tauri::command]
 pub async fn merge_subagent(app: AppHandle, subagent_id: String) -> Result<String, String> {
-    if !valid_sub_id(&subagent_id) {
-        return Err("That isn't a subagent id.".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        app.state::<Subagents>().merge_into_chat(&subagent_id)
+    crate::guard::answered(async move {
+        if !valid_sub_id(&subagent_id) {
+            return Err("That isn't a subagent id.".into());
+        }
+        tauri::async_runtime::spawn_blocking(move || {
+            app.state::<Subagents>().merge_into_chat(&subagent_id)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 /// The owner's Stop on a subagent; false when it had already ended.

@@ -703,20 +703,23 @@ pub fn provider_statuses_with(
 /// Tauri command: reports availability and masked key status for every provider.
 #[tauri::command]
 pub async fn provider_statuses() -> Result<Vec<ProviderStatus>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let roots = crate::extensions::roots::Roots::from_env();
-        let strata_bin = strata::find_strata();
-        Ok(provider_statuses_with(
-            &credentials::WindowsCredentialStore,
-            roots.as_ref(),
-            ollama::DEFAULT_BASE_URL,
-            strata_bin.as_deref(),
-            strata::DEFAULT_BASE_URL,
-            freellm::DEFAULT_BASE_URL,
-        ))
+    crate::guard::answered(async move {
+        tauri::async_runtime::spawn_blocking(|| {
+            let roots = crate::extensions::roots::Roots::from_env();
+            let strata_bin = strata::find_strata();
+            Ok(provider_statuses_with(
+                &credentials::WindowsCredentialStore,
+                roots.as_ref(),
+                ollama::DEFAULT_BASE_URL,
+                strata_bin.as_deref(),
+                strata::DEFAULT_BASE_URL,
+                freellm::DEFAULT_BASE_URL,
+            ))
+        })
+        .await
+        .map_err(|e| format!("Failed to check provider statuses: {e}"))?
     })
     .await
-    .map_err(|e| format!("Failed to check provider statuses: {e}"))?
 }
 
 /// Shared HTTP/1.1 (`TcpStream` for local `http://`) and HTTPS (`WinHTTP` on Windows)

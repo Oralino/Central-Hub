@@ -1082,7 +1082,7 @@ pub fn make_backup(
     let dir = dest.parent().expect("backup path has a parent");
     std::fs::create_dir_all(dir)
         .map_err(|e| format!("Couldn't create the backups folder: {e}. Nothing was changed."))?;
-    write_synced(&dest, bytes)
+    crate::store::io::write_synced(&dest, bytes)
         .map_err(|e| format!("Couldn't write the backup: {e}. Nothing was changed."))?;
     if std::fs::read(&dest).ok().as_deref() != Some(bytes) {
         return Err("The backup didn't read back correctly. Nothing was changed.".into());
@@ -1121,37 +1121,9 @@ fn prune_backups(dir: &Path, file: &Path) {
     }
 }
 
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut f = std::fs::File::create(path)?;
-    f.write_all(bytes)?;
-    f.sync_all()
-}
-
-/// Writes through a temp file in the same folder and renames it over the target, so the
-/// tool never reads a half-written config.
+/// `store::io::write_atomic` for another tool's config, so it never reads a half-written one.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let dir = path.parent().ok_or("Bad file path.")?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}.", dir.display()))?;
-    let name = path
-        .file_name()
-        .map(|f| f.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.hub-tmp-{}", std::process::id()));
-    write_synced(&tmp, bytes).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!(
-            "Couldn't write {}: {e}. The file wasn't changed.",
-            path.display()
-        )
-    })?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!(
-            "Couldn't replace {}: {e}. The file wasn't changed.",
-            path.display()
-        )
-    })
+    crate::store::io::write_atomic(path, bytes).map_err(|e| format!("{e} The file wasn't changed."))
 }
 
 /// Applies a planned action. Returns the result and, for file writes, the undo record.

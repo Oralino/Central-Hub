@@ -1563,4 +1563,19 @@ mod tests {
             started.elapsed()
         );
     }
+
+    #[test]
+    fn a_very_long_output_line_is_cut_and_said_to_be() {
+        let (_tmp, wt, sandbox) = make_sandbox();
+        // One line of about 300 KB, printed by git from a file.
+        std::fs::write(wt.join("long.txt"), "x".repeat(300_000)).unwrap();
+        run_git_ok(&wt, ["init", "-q"]).unwrap();
+        run_git_ok(&wt, ["add", "long.txt"]).unwrap();
+        let args = ["grep".to_string(), "--cached".into(), "x".into()];
+        let out = sandbox
+            .run_command("git", &args, &CancelToken::new())
+            .unwrap();
+        assert!(out.success && out.truncated);
+        assert_eq!(out.stdout.len(), DEFAULT_MAX_COMMAND_OUTPUT_BYTES);
+    }
 }

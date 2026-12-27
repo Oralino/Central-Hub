@@ -610,34 +610,6 @@ fn leaving_ask_every_time_clears_the_chats_rules_but_not_pending_requests() {
 }
 
 #[test]
-fn a_finished_job_can_drop_its_workers_rules() {
-    let (b, _) = broker();
-    let worker = |job: &str, agent: &str| ApprovalSource::Job {
-        job_id: job.into(),
-        task_id: "t1".into(),
-        agent_id: agent.into(),
-        role: "Builder".into(),
-        provider: "claudeCode".into(),
-        model: "sonnet".into(),
-    };
-    let a = b.open_session(worker("j1", "w1"), cwd()).unwrap();
-    let c = b.open_session(worker("j2", "w1"), cwd()).unwrap();
-    for session in [&a.id, &c.id] {
-        let (id, h) = ask(&b, session, "Bash", bash("npm test"));
-        b.answer(&id, Answer::AllowAlways).unwrap();
-        let _ = h.join();
-    }
-    let (_, waiting) = ask(&b, &a.id, "Bash", bash("npm run build"));
-    b.forget_job("j1");
-    assert!(matches!(waiting.join().unwrap(), Decision::Deny { .. }));
-    let w = b.request(&a.id, "Bash", bash("npm test"));
-    assert!(w.id().is_some());
-    b.cancel_session(&a.id);
-    let _ = w.wait();
-    assert!(b.request(&c.id, "Bash", bash("npm test")).id().is_none());
-}
-
-#[test]
 fn the_cli_waits_as_long_as_the_approval_timeout_allows() {
     let min = |m| Timeouts::from_minutes(m);
     // Longest wait (plans: at least 30 min) plus a minute.

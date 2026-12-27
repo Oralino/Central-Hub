@@ -45,15 +45,6 @@ export function dismissCard(chatKey: string, id: number) {
   emit();
 }
 
-/** Moves cards from one key to another (a new chat that was just given its id). */
-export function moveCards(from: string, to: string) {
-  const list = cards.get(from);
-  if (!list?.length) return;
-  cards.delete(from);
-  cards.set(to, [...(cards.get(to) ?? []), ...list]);
-  emit();
-}
-
 export function useCards(chatKey: string): CommandCard[] {
   return useSyncExternalStore(
     (l) => {

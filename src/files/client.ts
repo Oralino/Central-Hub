@@ -3,4 +3,4 @@ import { filesApi } from "./api";
 import * as mock from "./devMock";
 
 export const files: typeof filesApi =
-  "__TAURI_INTERNALS__" in window ? filesApi : ({ ...filesApi, ...mock } as typeof filesApi);
+  !import.meta.env.DEV || "__TAURI_INTERNALS__" in window ? filesApi : ({ ...filesApi, ...mock } as typeof filesApi);

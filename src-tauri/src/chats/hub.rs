@@ -4,6 +4,7 @@
 //! stopped; read by `ChatsState::list` and `transcript`. The files hold the owner's own
 //! messages and the model's replies, never a key or token.
 
+use crate::store::io::write_atomic_verified;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -280,24 +281,10 @@ impl HubStore {
         format!("hub-{nanos:x}{:x}{n:x}", std::process::id())
     }
 
-    /// Written to `<id>.json.tmp`, then renamed over the file, so a crash mid-write can't leave
-    /// half a chat. Tried twice, since a virus scanner or indexer can hold a file on Windows
-    /// (same pattern as `backends::Backends::set`).
     fn save(&self, chat: &HubChat) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(chat).map_err(|e| e.to_string())?;
-        let path = self.path(&chat.id);
-        let attempt = || -> Result<(), String> {
-            std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-            let tmp = path.with_extension("json.tmp");
-            std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
-        };
-        attempt()
-            .or_else(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                attempt()
-            })
-            .map_err(|e| format!("Couldn't save this Hub chat: {e}."))
+        write_atomic_verified(&self.path(&chat.id), &bytes)
+            .map_err(|e| format!("Couldn't save this Hub chat: {e}"))
     }
 }
 

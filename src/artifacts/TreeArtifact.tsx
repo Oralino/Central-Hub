@@ -8,6 +8,7 @@ import { BodyState, StatusLetter, SubHeader, TONE_TEXT, statusMark, useArtifactE
 import { FILE_ICON, baseName, fileKind, isComponentFile, openArtifact, openFile, type ArtifactSpec } from "./store";
 import type { BodyProps } from "./ArtifactPanel";
 import type { FileContent, TreeFile, TreeListing } from "./api";
+import { useOpenExternal } from "../lib/useOpenExternal";
 
 type TreeSpec = Extract<ArtifactSpec, { kind: "tree" }>;
 
@@ -59,6 +60,7 @@ function build(files: TreeFile[]): Node {
 const PREVIEW_LINES = 60;
 
 export default function TreeArtifact({ artifact }: BodyProps) {
+  const openExternal = useOpenExternal();
   const spec = artifact.spec as TreeSpec;
   const [listing, setListing] = useState<TreeListing | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -318,7 +320,7 @@ export default function TreeArtifact({ artifact }: BodyProps) {
                       variant="ghost"
                       icon="external"
                       disabled={selMark.tone === "del"}
-                      onClick={() => void api.openExternal(spec.root, selectedFile.path)}
+                      onClick={() => openExternal(() => api.openExternal(spec.root, selectedFile.path))}
                     >
                       Open in the Windows app
                     </Button>

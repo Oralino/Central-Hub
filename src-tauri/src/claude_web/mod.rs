@@ -129,88 +129,92 @@ pub async fn claude_web_open(
     h: f64,
     visible: bool,
 ) -> Result<(), String> {
-    let _turn = gate().lock().await;
-    let section = Section::parse(&section)?;
-    let state = app.state::<ClaudeWebState>();
-    if let Some(wv) = app.get_webview(LABEL) {
-        wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
-        if visible {
-            wv.show().map_err(|e| e.to_string())?;
-        } else {
-            wv.hide().map_err(|e| e.to_string())?;
-        }
-        let changed = state
-            .section
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .replace(section)
-            != Some(section);
-        // Also back to the section's page after a sign-in left it somewhere else (not while the
-        // sign-in screen itself is up).
-        let stray = wv.url().is_ok_and(|u| {
-            host_allowed(&u)
-                && !u.path().starts_with(section.path())
-                && !u.path().starts_with("/login")
-        });
-        if changed || stray {
-            wv.navigate(section.url()).map_err(|e| e.to_string())?;
-        }
-        return Ok(());
-    }
-    let window = app
-        .get_window("main")
-        .ok_or("The main window isn't ready.")?;
-    // Its own profile folder keeps the Claude sign-in apart from the hub browser's pages.
-    let profile = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("claude-web-profile");
-    std::fs::create_dir_all(&profile).map_err(|e| format!("Couldn't create the profile: {e}"))?;
-    let (app_nav, app_new, app_load) = (app.clone(), app.clone(), app.clone());
-    let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(section.url()))
-        .data_directory(profile)
-        .on_navigation(move |u| {
-            if host_allowed(u) {
-                return true;
-            }
-            open_outside(&app_nav, u);
-            false
-        })
-        // A page that opens a new window loads here when allowed, otherwise in the system browser.
-        .on_new_window(move |u, _| {
-            if host_allowed(&u) {
-                if let Some(wv) = app_new.get_webview(LABEL) {
-                    let _ = wv.navigate(u);
-                }
+    crate::guard::answered(async move {
+        let _turn = gate().lock().await;
+        let section = Section::parse(&section)?;
+        let state = app.state::<ClaudeWebState>();
+        if let Some(wv) = app.get_webview(LABEL) {
+            wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
+            if visible {
+                wv.show().map_err(|e| e.to_string())?;
             } else {
-                open_outside(&app_new, &u);
+                wv.hide().map_err(|e| e.to_string())?;
             }
-            NewWindowResponse::Deny
-        })
-        .on_page_load(move |_, payload| {
-            let _ = app_load.emit(
-                "claude-web://state",
-                StateEvent {
-                    url: payload.url().to_string(),
-                    loading: matches!(payload.event(), PageLoadEvent::Started),
-                },
-            );
-        })
-        // Public pages can't download, and nothing here should write to the PC unasked.
-        .on_download(|_, _| false);
-    let wv = window
-        .add_child(
-            builder,
-            LogicalPosition::new(x, y),
-            LogicalSize::new(w.max(1.0), h.max(1.0)),
-        )
-        .map_err(|e| format!("Couldn't start the Claude page: {e}"))?;
-    if !visible {
-        let _ = wv.hide();
-    }
-    *state.section.lock().unwrap_or_else(|e| e.into_inner()) = Some(section);
-    Ok(())
+            let changed = state
+                .section
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .replace(section)
+                != Some(section);
+            // Also back to the section's page after a sign-in left it somewhere else (not while the
+            // sign-in screen itself is up).
+            let stray = wv.url().is_ok_and(|u| {
+                host_allowed(&u)
+                    && !u.path().starts_with(section.path())
+                    && !u.path().starts_with("/login")
+            });
+            if changed || stray {
+                wv.navigate(section.url()).map_err(|e| e.to_string())?;
+            }
+            return Ok(());
+        }
+        let window = app
+            .get_window("main")
+            .ok_or("The main window isn't ready.")?;
+        // Its own profile folder keeps the Claude sign-in apart from the hub browser's pages.
+        let profile = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| e.to_string())?
+            .join("claude-web-profile");
+        std::fs::create_dir_all(&profile)
+            .map_err(|e| format!("Couldn't create the profile: {e}"))?;
+        let (app_nav, app_new, app_load) = (app.clone(), app.clone(), app.clone());
+        let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(section.url()))
+            .data_directory(profile)
+            .on_navigation(move |u| {
+                if host_allowed(u) {
+                    return true;
+                }
+                open_outside(&app_nav, u);
+                false
+            })
+            // A page that opens a new window loads here when allowed, otherwise in the system browser.
+            .on_new_window(move |u, _| {
+                if host_allowed(&u) {
+                    if let Some(wv) = app_new.get_webview(LABEL) {
+                        let _ = wv.navigate(u);
+                    }
+                } else {
+                    open_outside(&app_new, &u);
+                }
+                NewWindowResponse::Deny
+            })
+            .on_page_load(move |_, payload| {
+                let _ = app_load.emit(
+                    "claude-web://state",
+                    StateEvent {
+                        url: payload.url().to_string(),
+                        loading: matches!(payload.event(), PageLoadEvent::Started),
+                    },
+                );
+            })
+            // Public pages can't download, and nothing here should write to the PC unasked.
+            .on_download(|_, _| false);
+        let wv = window
+            .add_child(
+                builder,
+                LogicalPosition::new(x, y),
+                LogicalSize::new(w.max(1.0), h.max(1.0)),
+            )
+            .map_err(|e| format!("Couldn't start the Claude page: {e}"))?;
+        if !visible {
+            let _ = wv.hide();
+        }
+        *state.section.lock().unwrap_or_else(|e| e.into_inner()) = Some(section);
+        Ok(())
+    })
+    .await
 }
 
 /// Moves and shows or hides the webview; hidden while a hub dialog or menu is open.
@@ -223,58 +227,70 @@ pub async fn claude_web_bounds(
     h: f64,
     visible: bool,
 ) -> Result<(), String> {
-    let Some(wv) = app.get_webview(LABEL) else {
-        return Ok(());
-    };
-    wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
-    if visible {
-        wv.show().map_err(|e| e.to_string())
-    } else {
-        wv.hide().map_err(|e| e.to_string())
-    }
+    crate::guard::answered(async move {
+        let Some(wv) = app.get_webview(LABEL) else {
+            return Ok(());
+        };
+        wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
+        if visible {
+            wv.show().map_err(|e| e.to_string())
+        } else {
+            wv.hide().map_err(|e| e.to_string())
+        }
+    })
+    .await
 }
 
 /// Back, forward or reload, run as a fixed script of ours (never text from the page).
 #[tauri::command]
 pub async fn claude_web_go(app: AppHandle, action: String) -> Result<(), String> {
-    let script = match action.as_str() {
-        "back" => "history.back()",
-        "forward" => "history.forward()",
-        "reload" => "location.reload()",
-        other => return Err(format!("Unknown action: {other}.")),
-    };
-    if let Some(wv) = app.get_webview(LABEL) {
-        wv.eval(script).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    crate::guard::answered(async move {
+        let script = match action.as_str() {
+            "back" => "history.back()",
+            "forward" => "history.forward()",
+            "reload" => "location.reload()",
+            other => return Err(format!("Unknown action: {other}.")),
+        };
+        if let Some(wv) = app.get_webview(LABEL) {
+            wv.eval(script).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Opens the page the webview is on in the owner's browser (the toolbar's "Open in browser").
 #[tauri::command]
 pub async fn claude_web_open_external(app: AppHandle) -> Result<(), String> {
-    let url = app
-        .get_webview(LABEL)
-        .and_then(|wv| wv.url().ok())
-        .filter(host_allowed)
-        .unwrap_or_else(|| Section::Explore.url());
-    app.opener()
-        .open_url(url.as_str(), None::<&str>)
-        .map_err(|e| e.to_string())
+    crate::guard::answered(async move {
+        let url = app
+            .get_webview(LABEL)
+            .and_then(|wv| wv.url().ok())
+            .filter(host_allowed)
+            .unwrap_or_else(|| Section::Explore.url());
+        app.opener()
+            .open_url(url.as_str(), None::<&str>)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// Closes the webview when the owner leaves the view (frees its memory; the sign-in is kept in
 /// the profile folder, so the next open is still signed in).
 #[tauri::command]
 pub async fn claude_web_close(app: AppHandle) -> Result<(), String> {
-    let _turn = gate().lock().await;
-    *app.state::<ClaudeWebState>()
-        .section
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = None;
-    if let Some(wv) = app.get_webview(LABEL) {
-        wv.close().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    crate::guard::answered(async move {
+        let _turn = gate().lock().await;
+        *app.state::<ClaudeWebState>()
+            .section
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        if let Some(wv) = app.get_webview(LABEL) {
+            wv.close().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]

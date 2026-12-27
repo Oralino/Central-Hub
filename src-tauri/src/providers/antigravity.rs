@@ -4,6 +4,7 @@
 //! The prompt goes on stdin as one stream-json message: `-p` needs a value, and a prompt
 //! as an argument has Windows quoting and length limits (found by test, 2026-12-10).
 
+use crate::files::percent_decode;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -164,27 +165,6 @@ struct AgySubagent {
 fn file_uri_path(uri: &str) -> PathBuf {
     let p = percent_decode(uri.strip_prefix("file:///").unwrap_or(uri));
     PathBuf::from(p)
-}
-
-/// Decodes `%XX` escapes (UTF-8); a malformed escape is kept as written.
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = |x: u8| (x as char).to_digit(16);
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
-        {
-            out.push((h * 16 + l) as u8);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The last `TAIL_BYTES` of a subagent transcript, as whole lines; none when the path isn't an

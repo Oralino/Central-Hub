@@ -426,22 +426,8 @@ pub fn set_session_archived(
             std::fs::write(&bak, &bytes)
                 .map_err(|e| format!("Couldn't back up Claude metadata: {e}."))?;
         }
-        let save = || -> Result<(), String> {
-            let tmp = path.with_extension("json.tmp");
-            {
-                use std::io::Write;
-                let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-                f.write_all(&out).map_err(|e| e.to_string())?;
-                f.sync_all().map_err(|e| e.to_string())?;
-            }
-            std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
-        };
-        save()
-            .or_else(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                save()
-            })
-            .map_err(|e| format!("Couldn't update Claude Desktop metadata: {e}."))?;
+        crate::store::io::write_atomic_verified(&path, &out)
+            .map_err(|e| format!("Couldn't update Claude Desktop metadata: {e}"))?;
         updated = true;
     }
     Ok(updated)

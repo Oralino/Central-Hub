@@ -3,6 +3,15 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-184 "Open in browser" buttons did nothing when Windows couldn't open the link](tickets/in-progress/T-184-silent-external-links.md): they show why now
+- [T-183 A crash in a background thread left things waiting forever](tickets/in-progress/T-183-recover-from-crashes.md): chats, jobs and checks recover now
+- [T-182 Very long output lines disappeared](tickets/in-progress/T-182-long-output-lines.md): they are cut and marked now
+- [T-181 Job logs glued words together](tickets/in-progress/T-181-glued-job-logs.md): spaces at the end of a streamed piece were lost
+- [T-180 Waiting messages could get lost or stuck](tickets/in-progress/T-180-waiting-messages.md): one waiting message per chat
+- [T-179 The crash guards did nothing in release builds](tickets/in-progress/T-179-crash-guards-in-release.md): a panic closed the app
+- [T-178 Explore and Claude artifacts in a card of their own](tickets/in-progress/T-178-sidebar-claude-card.md): below the Central card, titled From Claude
+- [T-177 Mock data in the release, copied helpers and huge functions](tickets/in-progress/T-177-code-cleanup.md): cleanup after the audit
+- [T-176 Ending a build job deleted work that was never merged](tickets/in-progress/T-176-keep-unmerged-job-work.md): unmerged branches and uncommitted files are kept now
 
 ## Open
 - [T-166 A pull request stays "failed" when its folder is gone](tickets/open/T-166-pull-request-without-its-folder.md): Central can only refresh it from inside the folder

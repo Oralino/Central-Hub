@@ -550,19 +550,19 @@ pub fn create(folder: &str, name: &str) -> Result<BranchList, String> {
 }
 
 /// The folder's local branches and uncommitted files (T-096).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn list_branches(folder: String) -> BranchList {
     list_of(&folder)
 }
 
 /// Switches the folder to a local branch; `stash` stashes uncommitted changes first (T-096).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn switch_branch(folder: String, branch: String, stash: bool) -> Result<SwitchResult, String> {
     switch_to(&folder, &branch, stash)
 }
 
 /// Creates a branch from the current commit and switches to it (T-096).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn create_branch(folder: String, name: String) -> Result<BranchList, String> {
     create(&folder, &name)
 }

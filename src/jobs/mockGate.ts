@@ -44,7 +44,7 @@ export const MOCK_GATE_JOB: Record<Exclude<MockGateState, "needs-you">, string> 
 
 /** The `mock` value of the page address; null outside a plain browser or when it is not set. */
 export function mockGateParam(): MockGateState | "all" | null {
-  if (typeof window === "undefined" || "__TAURI_INTERNALS__" in window) return null;
+  if (!import.meta.env.DEV || typeof window === "undefined" || "__TAURI_INTERNALS__" in window) return null;
   const value = new URLSearchParams(window.location.search).get("mock");
   if (value === "all") return "all";
   return (MOCK_GATE_STATES as readonly string[]).includes(value ?? "") ? (value as MockGateState) : null;
@@ -52,6 +52,7 @@ export function mockGateParam(): MockGateState | "all" | null {
 
 /** The job the Jobs screen opens on for the chosen state; null opens the list. */
 export function mockInitialJob(): string | null {
+  if (!import.meta.env.DEV) return null;
   const mock = mockGateParam();
   return mock && mock !== "all" && mock !== "needs-you" ? MOCK_GATE_JOB[mock] : null;
 }

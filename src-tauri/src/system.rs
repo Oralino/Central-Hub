@@ -113,7 +113,7 @@ pub(crate) fn read_ram() -> (u64, u64) {
 
 /// Tauri command (T-039): graphics memory and RAM right now. Called every 2 s by
 /// `ThisComputerCard` while it's visible.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn system_memory() -> MemorySnapshot {
     let (ram_total_mb, ram_free_mb) = read_ram();
     let (gpus, gpu_note) = match read_gpus() {
@@ -138,7 +138,7 @@ pub fn system_memory() -> MemorySnapshot {
 /// Tauri command (T-039): how much memory `model` on `source` needs, or `None` when it isn't
 /// known (another source, a model that isn't installed, a CLI that didn't answer). Called
 /// once per picked model by `ThisComputerCard`.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn model_memory_need(source: String, model: String) -> Option<ModelNeed> {
     match source.as_str() {
         "ollama" => ollama::list_models(ollama::DEFAULT_BASE_URL, Duration::from_secs(2))
@@ -165,7 +165,7 @@ pub fn model_memory_need(source: String, model: String) -> Option<ModelNeed> {
 
 /// Tauri command (T-041): whether Ollama has `model` in memory now, or `None` when Ollama
 /// didn't answer. Polled with `system_memory` by `ThisComputerCard` for its Load switch.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn ollama_loaded(model: String) -> Option<bool> {
     if !crate::chats::runs::valid_model(&model) {
         return None;
@@ -175,7 +175,7 @@ pub fn ollama_loaded(model: String) -> Option<bool> {
 
 /// Tauri command (T-041): loads or unloads `model` in Ollama for the card's Load switch and
 /// returns once done. A load reads the whole model into memory, so it may take a minute.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn ollama_set_loaded(model: String, loaded: bool) -> Result<(), String> {
     if !crate::chats::runs::valid_model(&model) {
         return Err("This model name isn't one the hub can send to Ollama.".into());
@@ -192,7 +192,7 @@ pub fn ollama_set_loaded(model: String, loaded: bool) -> Result<(), String> {
 /// Strata runs) before switching models or loading another local one, freeing memory. Ollama
 /// unloads are best-effort; returns the names or ids unloaded or stopped, or an error when a
 /// Strata run did not stop in time (so the caller doesn't load a second model beside it).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn unload_other_local_models(
     app: tauri::AppHandle,
     keep_source: Option<String>,
@@ -381,7 +381,7 @@ pub fn parse_font_families(out: &str) -> Vec<String> {
 
 /// Tauri command (T-089): the font families installed on this PC, for Appearance > Text. Read
 /// from the registry's font list (machine and user); an empty list when it cannot be read.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn list_system_fonts() -> Vec<String> {
     let mut all = String::new();
     for key in [

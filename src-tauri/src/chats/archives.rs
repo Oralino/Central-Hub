@@ -3,13 +3,13 @@
 //! Stores `"<tool>:<id>"` keys only — never message text or secrets.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
 use super::model::Tool;
+use crate::store::io::JsonFile;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,10 +32,8 @@ pub fn archive_key(tool: Tool, id: &str) -> String {
 
 /// Thread-safe persistent store of archived chat keys in `<data_dir>/chat-archives.json`.
 pub struct ArchiveStore {
-    path: PathBuf,
+    file: JsonFile,
     keys: Mutex<HashSet<String>>,
-    /// Set when the file existed but could not be read: saves refuse so it is never overwritten.
-    read_only: AtomicBool,
 }
 
 impl ArchiveStore {
@@ -43,48 +41,10 @@ impl ArchiveStore {
     /// `.bad`, and an unreadable file (after a few retries) makes the store read-only so a later
     /// save cannot overwrite it. Called by `ChatsState::new`.
     pub fn load(data_dir: &Path) -> Self {
-        let path = data_dir.join("chat-archives.json");
-        let mut read_only = false;
-        let mut attempt = 0;
-        let archived = loop {
-            match std::fs::read(&path) {
-                Ok(bytes) => {
-                    break serde_json::from_slice::<ArchivesFile>(&bytes)
-                        .map(|f| f.archived)
-                        .unwrap_or_else(|e| {
-                            eprintln!(
-                                "central-hub: chat-archives.json is unreadable ({e}); kept as .bad"
-                            );
-                            let ms = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis())
-                                .unwrap_or(0);
-                            if std::fs::rename(&path, path.with_extension(format!("{ms}.json.bad")))
-                                .is_err()
-                            {
-                                read_only = true;
-                            }
-                            Vec::new()
-                        });
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break Vec::new(),
-                Err(e) => {
-                    attempt += 1;
-                    if attempt >= 4 {
-                        eprintln!(
-                            "central-hub: chat-archives.json can't be read ({e}); archive saves are disabled this session"
-                        );
-                        read_only = true;
-                        break Vec::new();
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-            }
-        };
+        let (file, saved) = JsonFile::open::<ArchivesFile>(data_dir.join("chat-archives.json"));
         Self {
-            path,
-            keys: Mutex::new(archived.into_iter().collect()),
-            read_only: AtomicBool::new(read_only),
+            file,
+            keys: Mutex::new(saved.archived.into_iter().collect()),
         }
     }
 
@@ -93,7 +53,7 @@ impl ArchiveStore {
     }
 
     pub fn is_read_only(&self) -> bool {
-        self.read_only.load(Ordering::SeqCst)
+        self.file.is_read_only()
     }
 
     pub fn all(&self) -> HashSet<String> {
@@ -146,32 +106,10 @@ impl ArchiveStore {
         self.keys.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Atomic `.tmp` (synced) + rename write with a 200ms Windows retry.
     fn save_set(&self, set: &HashSet<String>) -> Result<(), String> {
-        if self.read_only.load(Ordering::SeqCst) {
-            return Err("The saved archive list couldn't be read, so changes aren't saved. Restart the app.".into());
-        }
         let mut archived: Vec<String> = set.iter().cloned().collect();
         archived.sort();
-        let bytes =
-            serde_json::to_vec_pretty(&ArchivesFile { archived }).map_err(|e| e.to_string())?;
-        let save = || -> Result<(), String> {
-            if let Some(dir) = self.path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            }
-            let tmp = self.path.with_extension("json.tmp");
-            {
-                use std::io::Write;
-                let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-                f.write_all(&bytes).map_err(|e| e.to_string())?;
-                f.sync_all().map_err(|e| e.to_string())?;
-            }
-            std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
-        };
-        save().or_else(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            save()
-        })
+        self.file.save(&ArchivesFile { archived })
     }
 }
 
@@ -210,7 +148,7 @@ mod tests {
         let has_bad = std::fs::read_dir(dir.path())
             .unwrap()
             .flatten()
-            .any(|e| e.file_name().to_string_lossy().ends_with(".json.bad"));
+            .any(|e| e.file_name().to_string_lossy().ends_with(".bad"));
         assert!(has_bad, "corrupt file should be moved to .bad");
     }
 }

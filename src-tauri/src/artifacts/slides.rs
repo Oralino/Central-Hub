@@ -830,14 +830,14 @@ fn open_deck(root: &str, path: &str) -> Result<(std::fs::File, u64), String> {
 // ---------------------------------------------------------------------------------------
 // Commands
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_read_deck(root: String, path: String) -> Result<Deck, String> {
     let (f, size) = open_deck(&root, &path)?;
     read_deck(std::io::BufReader::new(f), size)
 }
 
 /// One picture of a deck, as raw bytes (an ArrayBuffer in the UI).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_pptx_media(
     root: String,
     path: String,
@@ -849,7 +849,7 @@ pub fn artifact_pptx_media(
 
 /// A binary file of the artifact's folder as raw bytes, for viewers that decode in the UI
 /// (PDF, Word). Capped at 64 MB.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_read_bytes(root: String, path: String) -> Result<tauri::ipc::Response, String> {
     let root = resolve_root(&root)?;
     let p = resolve_in_root(&root, &path, true)?;

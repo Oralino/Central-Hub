@@ -484,13 +484,16 @@ pub async fn terminal_open(
     cols: u16,
     rows: u16,
 ) -> Result<TerminalInfo, String> {
-    check_id(&id)?;
-    let path_var = std::env::var_os("PATH").unwrap_or_default();
-    let comspec = std::env::var_os("COMSPEC");
-    let spec = pick_shell(&path_var, comspec.as_deref());
-    let dir = resolve_cwd(cwd.as_deref(), home_dir().as_deref());
-    let sink = app_sink(app, id.clone());
-    state.open_with(&id, &spec, &dir, cols, rows, sink)
+    crate::guard::answered(async move {
+        check_id(&id)?;
+        let path_var = std::env::var_os("PATH").unwrap_or_default();
+        let comspec = std::env::var_os("COMSPEC");
+        let spec = pick_shell(&path_var, comspec.as_deref());
+        let dir = resolve_cwd(cwd.as_deref(), home_dir().as_deref());
+        let sink = app_sink(app, id.clone());
+        state.open_with(&id, &spec, &dir, cols, rows, sink)
+    })
+    .await
 }
 
 /// Sends the owner's keystrokes (or a paste) to the shell.
@@ -500,11 +503,14 @@ pub async fn terminal_write(
     id: String,
     data: String,
 ) -> Result<(), String> {
-    check_id(&id)?;
-    if data.len() > WRITE_MAX {
-        return Err("That is too much to paste into the terminal at once.".into());
-    }
-    state.get(&id)?.write(data.as_bytes())
+    crate::guard::answered(async move {
+        check_id(&id)?;
+        if data.len() > WRITE_MAX {
+            return Err("That is too much to paste into the terminal at once.".into());
+        }
+        state.get(&id)?.write(data.as_bytes())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -514,30 +520,27 @@ pub async fn terminal_resize(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    check_id(&id)?;
-    state.get(&id)?.resize(cols, rows)
+    crate::guard::answered(async move {
+        check_id(&id)?;
+        state.get(&id)?.resize(cols, rows)
+    })
+    .await
 }
 
 /// Kills the terminal's shell and everything it started, and drops the session.
 #[tauri::command]
 pub async fn terminal_close(state: State<'_, TerminalState>, id: String) -> Result<(), String> {
-    state.close(&id)
+    crate::guard::answered(async move { state.close(&id) }).await
 }
 
 /// True when the shell has a running child process, so closing the artifact needs a confirm.
 #[tauri::command]
 pub async fn terminal_is_busy(state: State<'_, TerminalState>, id: String) -> Result<bool, String> {
-    check_id(&id)?;
-    Ok(state.get(&id).map(|s| s.is_busy()).unwrap_or(false))
-}
-
-#[tauri::command]
-pub async fn terminal_info(
-    state: State<'_, TerminalState>,
-    id: String,
-) -> Result<TerminalInfo, String> {
-    check_id(&id)?;
-    Ok(state.get(&id)?.info.clone())
+    crate::guard::answered(async move {
+        check_id(&id)?;
+        Ok(state.get(&id).map(|s| s.is_busy()).unwrap_or(false))
+    })
+    .await
 }
 
 #[cfg(test)]
