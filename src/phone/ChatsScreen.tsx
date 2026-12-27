@@ -18,7 +18,7 @@ const SEARCH_DELAY_MS = 300;
 const OPEN_KEY = "hub.phone.chats.open";
 
 /** The last part of a folder path, for people. */
-export function projectName(folder: string | null): string {
+function projectName(folder: string | null): string {
   if (!folder) return "No project";
   return folder.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? folder;
 }

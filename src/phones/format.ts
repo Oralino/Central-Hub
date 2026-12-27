@@ -45,31 +45,16 @@ export function formatAdded(addedMs: number, nowMs = Date.now()): string {
   return `Added ${formatted}`;
 }
 
-/** Formats when a phone was last seen: "used just now", "used 2 minutes ago", "used 3 days ago". */
+/** Formats when a phone was last seen: "used just now", "used 2 minutes ago", "used 3 weeks ago". */
 export function formatLastUsed(lastUsedMs: number, nowMs = Date.now()): string {
   if (!Number.isFinite(lastUsedMs) || lastUsedMs <= 0) return "never used";
-  const diffMs = Math.max(0, nowMs - lastUsedMs);
-  const minutes = Math.floor(diffMs / 60_000);
+  const minutes = Math.floor((nowMs - lastUsedMs) / 60_000);
+  const ago = (n: number, unit: string) => `used ${n} ${unit}${n === 1 ? "" : "s"} ago`;
   if (minutes < 1) return "used just now";
-  if (minutes === 1) return "used 1 minute ago";
-  if (minutes < 60) return `used ${minutes} minutes ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours === 1) return "used 1 hour ago";
-  if (hours < 24) return `used ${hours} hours ago`;
-  const days = Math.floor(hours / 24);
-  if (days === 1) return "used 1 day ago";
-  if (days < 14) return `used ${days} days ago`;
-  const weeks = Math.floor(days / 7);
-  if (weeks < 8) return `used ${weeks} weeks ago`;
-  const used = new Date(lastUsedMs);
-  const now = new Date(nowMs);
-  const sameYear = used.getFullYear() === now.getFullYear();
-  const formatted = new Intl.DateTimeFormat("en-US", {
-    month: "long",
-    day: "numeric",
-    ...(sameYear ? {} : { year: "numeric" }),
-  }).format(used);
-  return `used ${formatted}`;
+  if (minutes < 60) return ago(minutes, "minute");
+  if (minutes < 24 * 60) return ago(Math.floor(minutes / 60), "hour");
+  const days = Math.floor(minutes / (24 * 60));
+  return days < 14 ? ago(days, "day") : ago(Math.floor(days / 7), "week");
 }
 
 /** Combines added and last-used times into one comma-separated line for a paired phone row. */

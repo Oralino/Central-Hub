@@ -1,23 +1,6 @@
 // WebAuthn passkey setup and verification for the phone app (T-188), plus device helpers.
 // Used by ConfirmSheet, MoreScreen and PairScreen; signs PC challenges with ES256 (-7) only.
-import type { ConfirmChallenge, PasskeyProof } from "./transport";
-
-/** Encodes raw bytes as unpadded base64url, matching the PC contract. */
-export function toBase64Url(buf: ArrayBuffer | Uint8Array): string {
-  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-/** Decodes an unpadded base64url string into a fresh Uint8Array backed by an ArrayBuffer. */
-export function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
-  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
-  const binary = atob(padded);
-  const out = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
-}
+import { fromBase64Url, toBase64Url, type ConfirmChallenge, type PasskeyProof } from "./transport";
 
 /** True on iPhone, iPad or iPod (including iPadOS Safari reporting as Mac with touch). */
 export function isAppleDevice(): boolean {
@@ -121,15 +104,6 @@ export async function setUpPasskey(phoneName?: string): Promise<void> {
     throw new Error(start.data.error ?? "Could not start passkey setup.");
   }
 
-  let userIdBytes: Uint8Array<ArrayBuffer>;
-  try {
-    userIdBytes = fromBase64Url(start.data.userId);
-  } catch {
-    const encoded = new TextEncoder().encode(start.data.userId);
-    userIdBytes = new Uint8Array(new ArrayBuffer(encoded.length));
-    userIdBytes.set(encoded);
-  }
-
   const label = phoneName?.trim() || "Central phone";
   let cred: Credential | null;
   try {
@@ -137,7 +111,7 @@ export async function setUpPasskey(phoneName?: string): Promise<void> {
       publicKey: {
         challenge: fromBase64Url(start.data.challenge),
         rp: { name: "Central" },
-        user: { id: userIdBytes, name: label, displayName: label },
+        user: { id: fromBase64Url(start.data.userId), name: label, displayName: label },
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
         authenticatorSelection: {
           authenticatorAttachment: "platform",

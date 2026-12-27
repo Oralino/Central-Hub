@@ -44,14 +44,15 @@ interface RawInput {
   headers: Record<string, string>;
 }
 
-/** base64url without padding, in pieces: a photo is too long for one call. */
-function toBase64(bytes: Uint8Array): string {
+/** base64url without padding, as the PC expects; in pieces, because a photo is too long for one call. */
+export function toBase64Url(data: ArrayBuffer | Uint8Array): string {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   let text = "";
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function fromBase64(text: string): Uint8Array {
+export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 }
 
@@ -75,9 +76,6 @@ export interface TransportOptions {
   onGap?: () => void;
   onUnpaired?: () => void;
   onOnline?: (online: boolean) => void;
-  silenceMs?: number;
-  baseBackoffMs?: number;
-  maxBackoffMs?: number;
 }
 
 export interface PhoneTransport {
@@ -108,9 +106,9 @@ export const NOT_CONFIRMED = "Not confirmed, nothing changed";
 /** Command errors are strings on the desktop, so they are here too. */
 const asText = (e: unknown) => (e instanceof Error ? e.message : e);
 
-const DEFAULT_SILENCE_MS = 25_000;
-const DEFAULT_BASE_BACKOFF_MS = 1_000;
-const DEFAULT_MAX_BACKOFF_MS = 30_000;
+const SILENCE_MS = 25_000;
+const BASE_BACKOFF_MS = 1_000;
+const MAX_BACKOFF_MS = 30_000;
 
 /**
  * Builds the phone transport instance; called by installPhoneTransport in the browser and directly
@@ -126,9 +124,6 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
   const onGap = options.onGap ?? (() => {});
   const onUnpaired = options.onUnpaired ?? (() => {});
   const onOnline = options.onOnline ?? (() => {});
-  const silenceMs = options.silenceMs ?? DEFAULT_SILENCE_MS;
-  const baseBackoffMs = options.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS;
-  const maxBackoffMs = options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
 
   let nextCallbackId = 1;
   let nextEventId = 1;
@@ -143,7 +138,7 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
   let source: EventSourceLike | null = null;
   let heardOnCurrentSource = false;
   let lastHeard = 0;
-  let backoffMs = baseBackoffMs;
+  let backoffMs = BASE_BACKOFF_MS;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   function transformCallback(callback?: (response: unknown) => void, once = false): number {
@@ -199,7 +194,7 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
 
-    if (res.status === 200) return typeof data.raw === "string" ? fromBase64(data.raw).buffer : data.result;
+    if (res.status === 200) return typeof data.raw === "string" ? fromBase64Url(data.raw).buffer : data.result;
 
     if (res.status === 401) {
       onUnpaired();
@@ -237,7 +232,7 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
         ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
         : new Uint8Array(input);
       const headers = Object.fromEntries(new Headers((options as { headers?: HeadersInit } | undefined)?.headers));
-      return sendInvoke(cmd, {}, { raw: toBase64(bytes), headers });
+      return sendInvoke(cmd, {}, { raw: toBase64Url(bytes), headers });
     }
     const args = input;
     if (cmd === "plugin:event|listen") {
@@ -289,7 +284,7 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
       // Keep lastId on a normal same-boot reconnect so replayed missed events are not skipped.
       if (!boot || restarted || gap) lastId = nextLast;
       boot = nextBoot;
-      backoffMs = baseBackoffMs;
+      backoffMs = BASE_BACKOFF_MS;
       setOnline(true);
       if (gap) onGap();
       return;
@@ -323,7 +318,7 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
       source = null;
       setOnline(false);
       const delay = backoffMs;
-      backoffMs = Math.min(maxBackoffMs, backoffMs * 2);
+      backoffMs = Math.min(MAX_BACKOFF_MS, backoffMs * 2);
       clearReconnect();
       reconnectTimer = setTimer(() => {
         reconnectTimer = null;
@@ -342,13 +337,13 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
 
   function onVisible(): void {
     if (!connected) return;
-    backoffMs = baseBackoffMs;
+    backoffMs = BASE_BACKOFF_MS;
     connect();
   }
 
   function checkSilence(): void {
     if (!connected) return;
-    if (now() - lastHeard < silenceMs) return;
+    if (now() - lastHeard < SILENCE_MS) return;
     if (!heardOnCurrentSource) setOnline(false);
     connect();
   }
@@ -359,7 +354,7 @@ export function createPhoneTransport(options: TransportOptions = {}): PhoneTrans
       transformCallback,
       unregisterCallback,
       // The PC only sends files a viewer asked for with `file_serve`.
-      convertFileSrc: (path) => `/phone/api/file?path=${toBase64(new TextEncoder().encode(path))}`,
+      convertFileSrc: (path) => `/phone/api/file?path=${toBase64Url(new TextEncoder().encode(path))}`,
     },
     eventInternals: {
       unregisterListener,

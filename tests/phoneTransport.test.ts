@@ -206,9 +206,6 @@ test("reopens EventSource after 25 s of silence and backs off on errors", () => 
     },
     clearTimer: () => {},
     onOnline: (v) => onlineStates.push(v),
-    silenceMs: 25_000,
-    baseBackoffMs: 1_000,
-    maxBackoffMs: 4_000,
   });
 
   transport.connect();

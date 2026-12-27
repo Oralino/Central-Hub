@@ -48,6 +48,15 @@ function onOnline(online: boolean): void {
     .catch(() => {});
 }
 
+const install = () =>
+  installPhoneTransport({
+    onOnline,
+    onUnpaired: () => {
+      getPhoneTransport()?.disconnect();
+      setSessionUnpaired();
+    },
+  });
+
 async function bootstrap(): Promise<void> {
   const initial = await probeSession();
 
@@ -55,13 +64,7 @@ async function bootstrap(): Promise<void> {
   if (initial !== null || !import.meta.env.DEV) startWorker().catch(() => {});
 
   if (initial !== null) {
-    const transport = installPhoneTransport({
-      onOnline,
-      onUnpaired: () => {
-        getPhoneTransport()?.disconnect();
-        setSessionUnpaired();
-      },
-    });
+    const transport = install();
     setSessionFromServer(initial);
     if (initial.paired) {
       transport.connect();
@@ -72,13 +75,7 @@ async function bootstrap(): Promise<void> {
     const pairRequested = window.location.hash.startsWith("#pair=");
     setSessionDevPreview(!pairRequested);
   } else {
-    installPhoneTransport({
-      onOnline,
-      onUnpaired: () => {
-        getPhoneTransport()?.disconnect();
-        setSessionUnpaired();
-      },
-    });
+    install();
     // Retry session check if the PC was offline on initial load.
     const retry = window.setInterval(() => {
       refreshSession()

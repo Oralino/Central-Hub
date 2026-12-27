@@ -1,6 +1,7 @@
 // Notifications on this phone (T-190): registers the background worker (public/phone-sw.js) and gives
 // the PC this browser's push address. Used by main.tsx at start and by PhoneScreen's switches.
-import { fromBase64Url, isAppleDevice, isInstalledApp, toBase64Url } from "./passkey";
+import { isAppleDevice, isInstalledApp } from "./passkey";
+import { fromBase64Url, toBase64Url } from "./transport";
 
 export interface PushState {
   /** The PC's signing key, which the browser subscribes with. */

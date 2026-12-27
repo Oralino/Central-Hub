@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { getPhoneTransport } from "./transport";
 
-export type SessionStatus = "loading" | "unpaired" | "paired";
+type SessionStatus = "loading" | "unpaired" | "paired";
 
 export interface ServerSession {
   paired: boolean;
@@ -13,7 +13,7 @@ export interface ServerSession {
   version?: string;
 }
 
-export interface PhoneSession {
+interface PhoneSession {
   status: SessionStatus;
   name: string;
   confirm: boolean;
@@ -40,11 +40,11 @@ function update(next: PhoneSession): void {
   for (const listener of listeners) listener();
 }
 
-export function getSession(): PhoneSession {
+function getSession(): PhoneSession {
   return state;
 }
 
-export function subscribeSession(listener: () => void): () => void {
+function subscribeSession(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
