@@ -16,7 +16,7 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
-use super::claude::{TRANSCRIPT_KEEP, shorten};
+use super::claude::{TRANSCRIPT_KEEP, Window, shorten};
 use super::model::{ChatSummary, Message, Role, Tool};
 
 /// Longest line read; Codex writes its whole instruction set into a few lines, never this much.
@@ -340,7 +340,16 @@ fn js_unescape(s: &str) -> String {
 /// left out, and the model the last turn ran on (from its `turn_context` line). Lines that
 /// aren't JSON are skipped. Called by `ChatsState::transcript`.
 pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool, Option<String>)> {
-    read_inner(path, Some(TRANSCRIPT_KEEP))
+    read_inner(path, Some(Window::new(None, TRANSCRIPT_KEEP)))
+        .map(|(messages, hidden, model)| (messages, hidden > 0, model))
+}
+
+/// The messages from index `from`, and how many older ones were left out (T-185).
+pub fn read_transcript_from(
+    path: &Path,
+    from: Option<usize>,
+) -> std::io::Result<(Vec<Message>, usize, Option<String>)> {
+    read_inner(path, Some(Window::new(from, TRANSCRIPT_KEEP)))
 }
 
 /// Every message of a chat file, no `TRANSCRIPT_KEEP` cut, plus the last model. Segment
@@ -352,12 +361,12 @@ pub fn read_transcript_full(path: &Path) -> std::io::Result<(Vec<Message>, Optio
 
 fn read_inner(
     path: &Path,
-    keep: Option<usize>,
-) -> std::io::Result<(Vec<Message>, bool, Option<String>)> {
+    keep: Option<Window>,
+) -> std::io::Result<(Vec<Message>, usize, Option<String>)> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut line = Vec::new();
     let mut out: VecDeque<Message> = VecDeque::new();
-    let mut truncated = false;
+    let mut hidden = 0;
     let mut model = None;
     loop {
         match next_line(&mut reader, &mut line) {
@@ -390,13 +399,13 @@ fn read_inner(
         } else {
             continue;
         };
-        if keep.is_some_and(|k| out.len() == k) {
-            out.pop_front();
-            truncated = true;
-        }
         out.push_back(msg);
+        if keep.is_some_and(|w| w.drops(out.len(), hidden)) {
+            out.pop_front();
+            hidden += 1;
+        }
     }
-    Ok((out.into(), truncated, model))
+    Ok((out.into(), hidden, model))
 }
 
 /// Whether `needle` occurs in `hay` (a cheap check before a line is parsed as JSON).

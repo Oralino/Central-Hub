@@ -115,14 +115,16 @@ impl HubChat {
             .collect()
     }
 
-    /// The newest `TRANSCRIPT_KEEP` messages for the chat view, and whether older ones were cut.
-    pub fn transcript_messages(&self) -> (Vec<Message>, bool) {
-        let skip = self.messages.len().saturating_sub(TRANSCRIPT_KEEP);
+    /// The stored messages from index `from` (the newest `TRANSCRIPT_KEEP` without one) for the
+    /// chat view, and how many older ones were left out. Called by `ChatsState::transcript_from`.
+    pub fn transcript_messages(&self, from: Option<usize>) -> (Vec<Message>, usize) {
+        let newest = self.messages.len().saturating_sub(TRANSCRIPT_KEEP);
+        let skip = from.unwrap_or(newest).min(self.messages.len());
         let messages = self.messages[skip..]
             .iter()
             .flat_map(StoredMessage::shown)
             .collect();
-        (messages, skip > 0)
+        (messages, skip)
     }
 }
 
@@ -440,8 +442,8 @@ mod tests {
             chat.messages
                 .push(StoredMessage::new(StoredRole::User, i.to_string()));
         }
-        let (messages, truncated) = chat.transcript_messages();
-        assert!(truncated);
+        let (messages, hidden) = chat.transcript_messages(None);
+        assert_eq!(hidden, 5);
         assert_eq!(messages.len(), TRANSCRIPT_KEEP);
         assert_eq!(messages[0].text, "5");
         assert_eq!(chat.summary().tool, Tool::Hub);

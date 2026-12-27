@@ -97,5 +97,10 @@ export function useFollowEnd({
       el.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [trayRoom]);
 
-  return { end, onFeedScroll, stepsRequest, newestFoldOpen, setNewestFoldOpen, showSteps };
+  /** Older messages are about to arrive above: leave the view where it is (T-185). */
+  const stopFollowing = () => {
+    follow.current = false;
+  };
+
+  return { end, stopFollowing, onFeedScroll, stepsRequest, newestFoldOpen, setNewestFoldOpen, showSteps };
 }

@@ -677,10 +677,21 @@ impl ChatsState {
     /// One chat's history, read only now that the owner opened it. Multi-segment threads are
     /// stitched in segment order with `Role::Switch` dividers and assistant `model_label` tags.
     pub fn transcript(&self, tool: Tool, id: &str) -> Result<Transcript, String> {
+        self.transcript_from(tool, id, None)
+    }
+
+    /// The transcript from message `from` on, or the newest ones without it: what "Load older
+    /// messages" moves back (T-185). Called by `load_transcript`.
+    pub fn transcript_from(
+        &self,
+        tool: Tool,
+        id: &str,
+        from: Option<usize>,
+    ) -> Result<Transcript, String> {
         let summary = self.summary(tool, id);
         let thread = self.threads.find_by_chat(tool, id);
         if let Some(t) = thread.as_ref().filter(|t| t.segments.len() > 1) {
-            return self.stitched_transcript(summary.as_ref(), t);
+            return self.stitched_transcript(summary.as_ref(), t, from);
         }
         let summary =
             summary.ok_or("This chat is no longer in the list. Refresh and try again.")?;
@@ -693,6 +704,7 @@ impl ChatsState {
             history_available: false,
             messages: Vec::new(),
             truncated: false,
+            hidden: 0,
             can_continue: can_continue(&self.roots, tool, id),
             model: None,
             model_label: None,
@@ -704,14 +716,14 @@ impl ChatsState {
         };
         if tool == Tool::Hub {
             let chat = self.hub.load(id)?;
-            let (messages, truncated) = chat.transcript_messages();
+            let (messages, hidden) = chat.transcript_messages(from);
             let backend = backends::ChatBackend {
                 source: chat.source.clone(),
                 model: chat.model.clone(),
             };
             transcript.history_available = true;
             transcript.messages = messages;
-            transcript.truncated = truncated;
+            transcript.hidden = hidden;
             transcript.model = Some(chat.model);
             transcript.source = Some(chat.source);
             transcript.engine = Some(runs::Engine::Plain);
@@ -720,11 +732,11 @@ impl ChatsState {
             let path = self
                 .claude_path(id)
                 .ok_or("This chat's file is gone. Refresh and try again.")?;
-            let (messages, truncated, raw_model) = claude::read_transcript_with_model(&path)
+            let (messages, hidden, raw_model) = claude::read_transcript_from(&path, from)
                 .map_err(|e| format!("Couldn't read this chat's history: {e}."))?;
             transcript.history_available = true;
             transcript.messages = messages;
-            transcript.truncated = truncated;
+            transcript.hidden = hidden;
             transcript.tasks = crate::providers::tasks::TaskBoard::from_session(&path).tasks();
             if let Some(b) = self.backends.get(id) {
                 transcript.model_label = Some(b.label());
@@ -739,11 +751,11 @@ impl ChatsState {
         } else if tool == Tool::Codex {
             // Unreadable or missing history keeps the "stays in Codex" note rather than failing.
             if let Some(path) = codex::find_file(&codex_sessions(&self.roots), id)
-                && let Ok((messages, truncated, model)) = codex::read_transcript(&path)
+                && let Ok((messages, hidden, model)) = codex::read_transcript_from(&path, from)
             {
                 transcript.history_available = true;
                 transcript.messages = messages;
-                transcript.truncated = truncated;
+                transcript.hidden = hidden;
                 transcript.model_label = model.clone();
                 transcript.model = model;
             }
@@ -751,10 +763,10 @@ impl ChatsState {
             && let Some(path) = agy_conversation_file(&self.roots, id)
         {
             // Unreadable history keeps the "stays in Antigravity" note rather than failing.
-            if let Ok((messages, truncated)) = agy_history::read_transcript(&path) {
+            if let Ok((messages, hidden)) = agy_history::read_transcript_from(&path, from) {
                 transcript.history_available = true;
                 transcript.messages = messages;
-                transcript.truncated = truncated;
+                transcript.hidden = hidden;
             }
             transcript.tasks = agy_tasks(&self.roots, id);
         }
@@ -775,6 +787,7 @@ impl ChatsState {
                 transcript.effort = seg.effort;
             }
         }
+        transcript.truncated = transcript.hidden > 0;
         Ok(transcript)
     }
 
@@ -782,6 +795,7 @@ impl ChatsState {
         &self,
         summary: Option<&ChatSummary>,
         thread: &threads::Thread,
+        from: Option<usize>,
     ) -> Result<Transcript, String> {
         // Each chat's messages and the model its file last names.
         type Loaded = Option<(Vec<Message>, Option<String>)>;
@@ -848,12 +862,9 @@ impl ChatsState {
             }
         }
 
-        let mut truncated = false;
-        if messages.len() > STITCHED_TRANSCRIPT_KEEP {
-            let drop_n = messages.len() - STITCHED_TRANSCRIPT_KEEP;
-            messages.drain(..drop_n);
-            truncated = true;
-        }
+        let newest = messages.len().saturating_sub(STITCHED_TRANSCRIPT_KEEP);
+        let hidden = from.unwrap_or(newest).min(messages.len());
+        messages.drain(..hidden);
 
         let active = thread.segments.last().expect("multi-segment thread");
         // An alias such as `opus` moves to newer models, so once the chat's file shows which one
@@ -874,7 +885,8 @@ impl ChatsState {
                 .or_else(|| thread.folder.clone()),
             history_available,
             messages,
-            truncated,
+            truncated: hidden > 0,
+            hidden,
             can_continue: can_continue(&self.roots, active.tool, &active.chat_id)
                 || summary.is_none(),
             model: (!active.model.is_empty()).then(|| active.model.clone()),
@@ -1311,12 +1323,13 @@ pub async fn load_transcript(
     app: tauri::AppHandle,
     tool: Tool,
     id: String,
+    from: Option<usize>,
 ) -> Result<Transcript, String> {
     crate::guard::answered(async move {
         use tauri::Manager;
         tauri::async_runtime::spawn_blocking(move || {
             let chats = app.state::<ChatsState>();
-            let mut t = chats.transcript(tool, &id)?;
+            let mut t = chats.transcript_from(tool, &id, from)?;
             // An Antigravity chat that never switched models has no segment to name its model, so
             // it comes from the conversation file, named as in the model picker (T-112).
             if tool == Tool::Antigravity

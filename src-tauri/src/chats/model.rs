@@ -193,6 +193,8 @@ pub struct Transcript {
     pub messages: Vec<Message>,
     /// True when older messages were left out (only the newest are kept).
     pub truncated: bool,
+    /// How many older messages were left out: where the shown ones start (T-185).
+    pub hidden: usize,
     /// False when the hub can't reply in this chat (T-010): Codex, and Antigravity chats
     /// started in the app until the owner copies them for the CLI (T-024).
     pub can_continue: bool,
