@@ -13,7 +13,7 @@ use crate::providers::{ProviderEvent, Usage, antigravity, claude_cli, tool_detai
 use crate::rules::deliver::with_rules;
 use crate::rules::{Audience, Loads};
 
-use super::blocked::{clean_reason, finish_refusal, not_finished_error};
+use super::blocked::{clean_reason, finish_refusal, name_tasks, not_finished_error};
 use super::engine::OrchestratorState;
 use super::hub_mcp::HubMcpServer;
 use super::model::{JobStatus, TaskStatus, WorkerSpec};
@@ -553,7 +553,27 @@ pub(super) fn finalize_if_open(
     // Cancelled, or failed and not replaced; `finish_job` applies the same rule to Completed.
     let any_failed = not_finished_error(&job).is_some();
 
-    let (status, summary) = if let Some(err) = error {
+    // Finished work the orchestrator never merged (T-176). With review or QA on, the owner's
+    // Finish merges it, so the job stays live for that; else the job is not complete.
+    let unmerged = engine.unmerged_reviews(job_id);
+    let gated = job
+        .review
+        .as_ref()
+        .is_some_and(|r| r.config.review || r.config.qa);
+    if !unmerged.is_empty() && gated {
+        return;
+    }
+
+    let (status, summary) = if !unmerged.is_empty() {
+        let mut text = format!(
+            "The orchestrator ended without merging {}.",
+            name_tasks(&unmerged)
+        );
+        if let Some(err) = error {
+            let _ = write!(text, " Orchestrator error: {}", clean_reason(err));
+        }
+        (JobStatus::Failed, text)
+    } else if let Some(err) = error {
         if any_merged {
             (
                 JobStatus::Completed,

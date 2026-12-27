@@ -11,6 +11,7 @@ import ArtifactCard from "./ArtifactCard";
 import ClaudeWebView from "./ClaudeWebView";
 import StartChatDialog from "./StartChatDialog";
 import type { ChatSeed } from "./seed";
+import { useOpenExternal } from "../lib/useOpenExternal";
 
 interface Section {
   key: string;
@@ -43,6 +44,7 @@ const matches = (p: ExplorePick, q: string) =>
   `${p.title} ${p.description} ${p.creator ?? ""}`.toLowerCase().includes(q.toLowerCase());
 
 export default function ExploreView({ onStart }: { onStart: (seed: Omit<ChatSeed, "n">) => void }) {
+  const openExternal = useOpenExternal();
   const [data, setData] = useState<ExploreData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [site, setSite] = useState(false);
@@ -113,7 +115,7 @@ export default function ExploreView({ onStart }: { onStart: (seed: Omit<ChatSeed
             className={inputClass({ size: "sm" })}
           />
         </div>
-        <Button size="sm" icon="external" onClick={() => void openUrl("https://claude.ai/explore")}>
+        <Button size="sm" icon="external" onClick={() => openExternal(() => openUrl("https://claude.ai/explore"))}>
           Open claude.ai/explore
         </Button>
       </div>
@@ -236,6 +238,7 @@ function Detail({
   onStart: () => void;
   onCode: () => void;
 }) {
+  const openExternal = useOpenExternal();
   return (
     <aside
       className="flex w-[360px] flex-col gap-3 overflow-y-auto border-l border-line bg-surface-sunk p-4"
@@ -272,7 +275,7 @@ function Detail({
         <Button size="sm" icon="eye" onClick={onCode}>
           View code
         </Button>
-        <Button size="sm" icon="external" onClick={() => void openUrl(`https://claude.ai${pick.path}`)}>
+        <Button size="sm" icon="external" onClick={() => openExternal(() => openUrl(`https://claude.ai${pick.path}`))}>
           Open on claude.ai
         </Button>
       </div>

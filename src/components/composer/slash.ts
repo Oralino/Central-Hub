@@ -50,21 +50,6 @@ function distance(a: string, b: string): number {
   return prev[b.length];
 }
 
-/** The known name nearest to `name`, or null when nothing is close. */
-export function closestCommand(name: string, entries: SlashEntry[]): string | null {
-  const n = name.toLowerCase();
-  let best: { name: string; score: number } | null = null;
-  for (const e of entries) {
-    const c = e.name.toLowerCase();
-    // A prefix or substring match beats edit distance: "revi" is clearly "review".
-    const score = c.startsWith(n) ? 0 : c.includes(n) || n.includes(c) ? 1 : distance(n, c);
-    if (score <= Math.max(2, Math.floor(n.length / 3)) && (!best || score < best.score)) {
-      best = { name: e.name, score };
-    }
-  }
-  return best?.name ?? null;
-}
-
 /** The known command a mistyped name was most likely meant to be, or null. Edit distance only: a name
  * that merely contains or starts like a known one (`/code-review` next to `review`, `/api` next to
  * `claude-api`) is a different command, not a typo, and is never refused. */

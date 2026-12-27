@@ -525,7 +525,7 @@ fn push_model(
 
 /// The chat's totals for the context panel. Async: a long Claude Code session takes a moment
 /// to read.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_chat_stats(
     chats: State<'_, ChatsState>,
     usage: State<'_, UsageState>,
@@ -548,7 +548,7 @@ pub struct ChatSpend {
 
 /// The Context card's "Whole chat" part. The chat's own figures are `get_chat_stats`'s, so the
 /// two never disagree; Antigravity's, which that can't read, come from the usage ledger.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_chat_spend(
     chats: State<'_, ChatsState>,
     usage: State<'_, UsageState>,
@@ -585,7 +585,7 @@ pub fn get_chat_spend(
 /// Activity still lists them after the next message or a restart (T-142: their chats aren't in
 /// the sidebar). One whose log was dropped (over the 200 kept) is left out. Called by
 /// `SubagentList`.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn list_chat_subagents(
     chats: State<'_, ChatsState>,
     subs: State<'_, crate::subagents::Subagents>,

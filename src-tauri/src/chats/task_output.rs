@@ -279,7 +279,7 @@ fn read_agent_in(root: &Path, chat_id: &str, task_id: &str) -> Result<TaskOutput
 
 /// The end of a background command's output, or a subagent's transcript as plain text, for the
 /// side panel's task tab.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn read_background_output(
     chat_id: String,
     task_id: String,

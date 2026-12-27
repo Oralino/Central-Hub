@@ -5,6 +5,7 @@
 //! Only `save_chat_attachment` writes, and only inside `<folder>/.hub-attachments/` (with a
 //! `.gitignore` of `*` so the files never show up in the owner's repository).
 
+use crate::files::percent_decode;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -356,7 +357,7 @@ pub fn validate_folder(folder: &str) -> Result<PathBuf, String> {
 }
 
 /// Skills and commands for the `/` menu (read-only).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn list_composer_commands(
     chats: State<'_, ChatsState>,
     folder: Option<String>,
@@ -436,32 +437,13 @@ pub fn scan_files(folder: &Path) -> ChatFiles {
 }
 
 /// Files in a chat's folder for the `@` picker (read-only).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn list_chat_files(folder: String) -> Result<ChatFiles, String> {
     let folder = validate_folder(&folder)?;
     Ok(scan_files(&folder))
 }
 
 // ---- attachments -----------------------------------------------------------------------
-
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
-            if let Some(v) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
 
 /// A file name that is safe inside the attachments folder. Letters and digits of any script are kept
 /// (a Cyrillic or accented name stays readable); everything else, spaces and path characters
@@ -640,14 +622,14 @@ pub fn delete_attachment(folder: &Path, rel_path: &str) -> Result<(), String> {
 
 /// Removes an attached file that was saved in the chat's folder. `folder` and `path` are the values
 /// `save_chat_attachment` returned.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn delete_chat_attachment(folder: String, path: String) -> Result<(), String> {
     delete_attachment(Path::new(&folder), &path)
 }
 
 /// Saves an attached file into the chat's folder. The body is the raw file; the folder and
 /// the file name come in the `x-folder` and `x-name` headers, percent-encoded.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn save_chat_attachment(request: Request<'_>) -> Result<SavedAttachment, String> {
     let InvokeBody::Raw(data) = request.body() else {
         return Err("No file data was sent.".into());

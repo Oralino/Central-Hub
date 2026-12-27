@@ -3,6 +3,11 @@
 //! and `chats` (sidebar import of other tools' chats, T-009, continued from the hub in
 //! T-010 through the Claude Code and Antigravity CLI adapters) have code so far.
 
+// The guards that keep one failure from closing the app (`catch_unwind` in `providers::process`, the
+// drop guards in `subagents`) do nothing in a build that aborts on a panic (T-179).
+#[cfg(panic = "abort")]
+compile_error!("Central needs unwinding panics: don't set `panic = \"abort\"`.");
+
 pub mod approvals;
 pub mod artifacts;
 pub mod browser;
@@ -11,6 +16,7 @@ pub mod claude_web;
 pub mod extensions;
 pub mod files;
 pub mod github;
+mod guard;
 pub mod harness;
 mod memory;
 pub mod notify;
@@ -29,21 +35,86 @@ pub mod updater;
 pub mod usage;
 pub mod workspace;
 
+/// The commands that are `async fn`, sorted. Tauri runs those as tasks of its own, so they guard
+/// themselves (`guard::answered`); every other command goes through `run_command`.
+const ASYNC_COMMANDS: &[&str] = &[
+    "apply_change",
+    "archive_chat",
+    "artifact_preview_ports",
+    "browser_bounds",
+    "browser_capture",
+    "browser_close",
+    "browser_dev_cmd",
+    "browser_dev_drain",
+    "browser_go",
+    "browser_open",
+    "check_for_update",
+    "check_team",
+    "claude_artifact_source",
+    "claude_artifacts_read",
+    "claude_explore_read",
+    "claude_web_bounds",
+    "claude_web_close",
+    "claude_web_go",
+    "claude_web_open",
+    "claude_web_open_external",
+    "copy_antigravity_chat",
+    "delete_chat",
+    "delete_provider_key",
+    "install_update",
+    "list_archived_chats",
+    "list_chats",
+    "load_transcript",
+    "merge_subagent",
+    "preview_delete_chat",
+    "provider_statuses",
+    "rename_chat",
+    "search_chats",
+    "set_provider_key",
+    "terminal_close",
+    "terminal_is_busy",
+    "terminal_open",
+    "terminal_resize",
+    "terminal_write",
+    "unarchive_chat",
+];
+
 /// Lets only the app's own webview call Central's commands (T-154). The web pages Central shows are
 /// webviews of the same window, and Tauri offers every command to a page it loads from the app's
 /// own address, whichever webview shows it.
 fn main_webview_only(
     commands: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    let commands = std::sync::Arc::new(commands);
     move |invoke| {
-        if invoke.message.webview_ref().label() == "main" {
+        if invoke.message.webview_ref().label() != "main" {
+            invoke
+                .resolver
+                .reject("Only Central's own window can do this.");
+            return true;
+        }
+        if ASYNC_COMMANDS.contains(&invoke.message.command()) {
             return commands(invoke);
         }
-        invoke
-            .resolver
-            .reject("Only Central's own window can do this.");
+        let commands = std::sync::Arc::clone(&commands);
+        tauri::async_runtime::spawn_blocking(move || run_command(&*commands, invoke));
         true
     }
+}
+
+/// Runs one command off the UI thread and answers its call even when it crashes: Tauri would leave
+/// the call without an answer, and a button or chat waiting for it would wait until a restart
+/// (T-183). Called by `main_webview_only`.
+fn run_command(commands: &dyn Fn(tauri::ipc::Invoke) -> bool, invoke: tauri::ipc::Invoke) {
+    let resolver = invoke.resolver.clone();
+    let name = invoke.message.command().to_string();
+    let error = match guard::caught(&format!("the command {name}"), || commands(invoke)) {
+        Some(true) => return,
+        Some(false) => format!("Central has no command {name}"),
+        None => guard::COMMAND_CRASHED.into(),
+    };
+    // A crash while the answer was being sent leaves nothing to answer with.
+    let _ = guard::caught("a command's answer", || resolver.reject(error));
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -64,6 +135,7 @@ pub fn run() {
             use tauri::Manager;
             let roots = extensions::roots::Roots::from_env().ok_or("USERPROFILE is not set")?;
             let data_dir = app.path().app_data_dir()?;
+            guard::log_panics(&data_dir);
             usage::quota::load_claude_reading(&data_dir);
             tools::load(&data_dir);
             rules::init(&data_dir, &roots.home);
@@ -291,7 +363,6 @@ pub fn run() {
             terminal::terminal_resize,
             terminal::terminal_close,
             terminal::terminal_is_busy,
-            terminal::terminal_info,
             artifacts::preview::artifact_preview_ports,
             artifacts::preview::artifact_sandbox_url,
             browser::browser_open,

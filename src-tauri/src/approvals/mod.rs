@@ -10,13 +10,14 @@ mod acp;
 pub mod server;
 pub(crate) mod session;
 
+use crate::providers::now_ms;
 pub use session::{ApprovalSession, MCP_TOOL_TIMEOUT_ENV};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -648,26 +649,6 @@ impl Broker {
         self.emit(events);
     }
 
-    /// A job that is gone: drops the rules saved for its workers and denies what they wait on.
-    /// Jobs can't be deleted from the UI today, so nothing calls this yet except when a job's
-    /// record is removed in the future.
-    pub fn forget_job(&self, job_id: &str) {
-        let events = {
-            let mut st = self.lock();
-            let prefix = format!("job:{job_id}:");
-            st.rules.retain(|scope, _| !scope.starts_with(&prefix));
-            drain(
-                &mut st,
-                |p| {
-                    matches!(&p.request.source,
-                        ApprovalSource::Job { job_id: j, .. } if j == job_id)
-                },
-                Decision::cancelled(),
-            )
-        };
-        self.emit(events);
-    }
-
     /// Ends a run: denies what it waits on, forgets its token and the rules saved before its
     /// chat was known. Rules saved on the chat or job stay for later runs.
     pub(crate) fn close_session(&self, session: &str) {
@@ -829,13 +810,6 @@ impl Drop for HoldGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 fn deny_message(plan: bool, reason: Option<&str>) -> String {

@@ -838,7 +838,10 @@ impl GitHub {
                     continue;
                 }
                 for job in open {
-                    if let Err(e) = this.refresh(&job.id) {
+                    let refreshed = crate::guard::caught("a pull request check", || {
+                        this.refresh(&job.id).map(|_| ())
+                    });
+                    if let Some(Err(e)) = refreshed {
                         eprintln!("[github] couldn't refresh checks of job {}: {e}", job.id);
                     }
                 }
@@ -999,29 +1002,40 @@ pub struct FakeGitHub {
 impl FakeGitHub {
     pub fn new() -> Arc<Self> {
         let fake = Self::default();
-        *fake.head_sha.lock().unwrap() = "sha-1".into();
+        *fake.head_sha.lock().unwrap_or_else(|e| e.into_inner()) = "sha-1".into();
         Arc::new(fake)
     }
 
     pub fn set_checks(&self, checks: Vec<CiCheck>) {
-        *self.checks.lock().unwrap() = checks;
+        *self.checks.lock().unwrap_or_else(|e| e.into_inner()) = checks;
     }
 
     pub fn calls(&self) -> Vec<String> {
-        self.calls.lock().unwrap().clone()
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn record(&self, call: String) {
-        self.calls.lock().unwrap().push(call);
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(call);
     }
 
     fn info(&self) -> PrInfo {
         PrInfo {
             number: 7,
             url: "https://github.com/o/r/pull/7".into(),
-            head_sha: self.head_sha.lock().unwrap().clone(),
+            head_sha: self
+                .head_sha
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
             base: "main".into(),
-            state: self.pr_state.lock().unwrap().unwrap_or(PrStatus::Open),
+            state: self
+                .pr_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or(PrStatus::Open),
         }
     }
 }
@@ -1046,7 +1060,7 @@ impl GitHubApi for FakeGitHub {
             "create_pr {} -> {} '{}' as {account}",
             request.head, request.base, request.title
         ));
-        *self.pr_state.lock().unwrap() = Some(PrStatus::Open);
+        *self.pr_state.lock().unwrap_or_else(|e| e.into_inner()) = Some(PrStatus::Open);
         Ok(self.info())
     }
 
@@ -1062,7 +1076,11 @@ impl GitHubApi for FakeGitHub {
         number: u64,
     ) -> Result<Vec<CiCheck>, String> {
         self.record(format!("list_checks {number}"));
-        Ok(self.checks.lock().unwrap().clone())
+        Ok(self
+            .checks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone())
     }
 
     fn check_log_excerpt(
@@ -1073,12 +1091,12 @@ impl GitHubApi for FakeGitHub {
         check: &str,
     ) -> Result<String, String> {
         self.record(format!("log {number} {check}"));
-        Ok(self.log.lock().unwrap().clone())
+        Ok(self.log.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
     fn merge_pr(&self, _repo: &Path, account: &str, number: u64) -> Result<(), String> {
         self.record(format!("merge {number} as {account}"));
-        *self.pr_state.lock().unwrap() = Some(PrStatus::Merged);
+        *self.pr_state.lock().unwrap_or_else(|e| e.into_inner()) = Some(PrStatus::Merged);
         Ok(())
     }
 }
@@ -1149,12 +1167,12 @@ pub fn set_github_account(
     Ok(store.save_settings(settings)?.github_accounts)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn build_pr_draft(github: State<'_, GitHub>, job_id: String) -> Result<PrDraft, String> {
     github.draft(&job_id)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn create_pr(
     github: State<'_, GitHub>,
     job_id: String,
@@ -1164,12 +1182,12 @@ pub fn create_pr(
     github.create_pr(&job_id, &title, &body)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn refresh_pr_checks(github: State<'_, GitHub>, job_id: String) -> Result<Job, String> {
     github.refresh(&job_id)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn pr_check_log(
     github: State<'_, GitHub>,
     job_id: String,
@@ -1178,7 +1196,7 @@ pub fn pr_check_log(
     github.check_log(&job_id, &check)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn send_ci_failure_to_worker(
     github: State<'_, GitHub>,
     job_id: String,
@@ -1187,7 +1205,7 @@ pub fn send_ci_failure_to_worker(
     github.send_ci_failure(&job_id, &check_name)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn send_diff_comments_to_worker(
     github: State<'_, GitHub>,
     job_id: String,
@@ -1198,12 +1216,12 @@ pub fn send_diff_comments_to_worker(
 
 /// Merges the job's pull request. Owner only: not a hub tool, and it refuses unless the
 /// checks read now are all green.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn merge_pr(github: State<'_, GitHub>, job_id: String) -> Result<Job, String> {
     github.merge(&job_id)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn job_diff(github: State<'_, GitHub>, job_id: String) -> Result<DiffResult, String> {
     github.job_diff(&job_id)
 }

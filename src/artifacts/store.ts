@@ -124,10 +124,6 @@ export function setFrontOwner(owner: string) {
   frontOwner = owner;
 }
 
-export function getFrontOwner() {
-  return frontOwner;
-}
-
 let state: PanelState = { open: [], activeId: null, fullscreen: false, focus: 0 };
 const listeners = new Set<() => void>();
 

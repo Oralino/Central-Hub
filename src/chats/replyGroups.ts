@@ -64,9 +64,16 @@ const emptyTurn = (): Turn => ({ pieces: [], worked: null, notes: [], live: fals
 /**
  * `messages` is the saved history, `items` the live items of this session, `running` whether a
  * reply is in progress. Live items that start with no user message of their own (the "worked"
- * item kept after a history reload) join the last reply of the history.
+ * item kept after a history reload) join the last reply of the history. `firstKey` numbers the
+ * first block: it goes down when older messages are loaded above (T-185), so the blocks already
+ * shown keep their keys and their folds.
  */
-export function groupReplies(messages: readonly Message[], items: readonly LiveItem[], running: boolean): Block[] {
+export function groupReplies(
+  messages: readonly Message[],
+  items: readonly LiveItem[],
+  running: boolean,
+  firstKey = 0,
+): Block[] {
   const blocks: Block[] = [];
   let turn: Turn | null = null;
   const flush = (isLast: boolean) => {
@@ -74,17 +81,17 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
     const t = turn;
     turn = null;
     if (!t.pieces.length && !t.worked && !t.notes.length && !(isLast && running)) return;
-    blocks.push(replyBlock(`r${blocks.length}`, t, isLast && running));
+    blocks.push(replyBlock(`r${firstKey + blocks.length}`, t, isLast && running));
   };
   const cur = () => (turn ??= emptyTurn());
 
   for (const m of messages) {
     if (m.role === "user") {
       flush(false);
-      blocks.push({ kind: "user", key: `u${blocks.length}`, text: m.text, atMs: m.atMs });
+      blocks.push({ kind: "user", key: `u${firstKey + blocks.length}`, text: m.text, atMs: m.atMs });
     } else if (m.role === "switch") {
       flush(false);
-      blocks.push({ kind: "switch", key: `s${blocks.length}`, message: m });
+      blocks.push({ kind: "switch", key: `s${firstKey + blocks.length}`, message: m });
     } else if (m.role === "thinking") {
       cur().pieces.push({ kind: "thought", text: m.text, seconds: m.thoughtSeconds ?? null, live: false });
     } else if (m.role === "assistant") {
@@ -98,7 +105,13 @@ export function groupReplies(messages: readonly Message[], items: readonly LiveI
     switch (it.kind) {
       case "user":
         flush(false);
-        blocks.push({ kind: "user", key: `u${blocks.length}`, text: it.text, atMs: it.atMs, steering: !!it.steer });
+        blocks.push({
+          kind: "user",
+          key: `u${firstKey + blocks.length}`,
+          text: it.text,
+          atMs: it.atMs,
+          steering: !!it.steer,
+        });
         break;
       case "text": {
         const t = cur();

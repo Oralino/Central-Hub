@@ -252,20 +252,23 @@ fn serve_sandbox(mut client: TcpStream) {
 /// Dev servers answering on this PC, as `http://localhost:<port>` URLs.
 #[tauri::command]
 pub async fn artifact_preview_ports(state: State<'_, PreviewState>) -> Result<Vec<String>, String> {
-    let skip = state.own_ports();
-    Ok(
-        tauri::async_runtime::spawn_blocking(move || listening_ports(&skip))
-            .await
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .map(|p| format!("http://localhost:{p}"))
-            .collect(),
-    )
+    crate::guard::answered(async move {
+        let skip = state.own_ports();
+        Ok(
+            tauri::async_runtime::spawn_blocking(move || listening_ports(&skip))
+                .await
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .map(|p| format!("http://localhost:{p}"))
+                .collect(),
+        )
+    })
+    .await
 }
 
 /// The sandbox page's URL, starting its server the first time.
 #[tauri::command]
-pub async fn artifact_sandbox_url(state: State<'_, PreviewState>) -> Result<String, String> {
+pub fn artifact_sandbox_url(state: State<'_, PreviewState>) -> Result<String, String> {
     let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
     let live = inner
         .sandbox

@@ -5,10 +5,12 @@
 //! sidebar's "· model via source" tag comes from here too. No secrets: ids and names only.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
+
+use crate::store::io::JsonFile;
 
 /// The source and model one chat runs on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,25 +38,16 @@ impl ChatBackend {
 
 /// The map, kept in `<app data>/chat-backends.json`, keyed by Claude Code session id.
 pub struct Backends {
-    path: PathBuf,
+    file: JsonFile,
     map: Mutex<HashMap<String, ChatBackend>>,
 }
 
 impl Backends {
-    /// Loads the file; a missing one starts empty. A corrupt one is moved aside to
-    /// `chat-backends.json.bad` first, so the next save can't overwrite what could be recovered.
+    /// Loads the file; a missing or corrupt one starts empty (see `JsonFile`).
     pub fn load(data_dir: &Path) -> Self {
-        let path = data_dir.join("chat-backends.json");
-        let map = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                eprintln!("central-hub: chat-backends.json is unreadable ({e}); kept as .bad");
-                let _ = std::fs::rename(&path, path.with_extension("json.bad"));
-                HashMap::new()
-            }),
-            Err(_) => HashMap::new(),
-        };
+        let (file, map) = JsonFile::open(data_dir.join("chat-backends.json"));
         Self {
-            path,
+            file,
             map: Mutex::new(map),
         }
     }
@@ -71,9 +64,7 @@ impl Backends {
             .collect()
     }
 
-    /// Records a chat and saves the file: written to a temporary file, then renamed over the
-    /// old one, so a crash mid-write can't leave half a file. Tried twice, since a virus
-    /// scanner or indexer can hold the file for a moment on Windows.
+    /// Records a chat and saves the file.
     pub fn set(&self, id: &str, backend: ChatBackend) -> Result<(), String> {
         let mut map = self.lock();
         map.insert(id.to_string(), backend);
@@ -91,19 +82,7 @@ impl Backends {
     }
 
     fn save_map(&self, map: &HashMap<String, ChatBackend>) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(map).map_err(|e| e.to_string())?;
-        let save = || -> Result<(), String> {
-            if let Some(dir) = self.path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            }
-            let tmp = self.path.with_extension("json.tmp");
-            std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
-        };
-        save().or_else(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            save()
-        })
+        self.file.save(map)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, ChatBackend>> {
@@ -138,9 +117,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("chat-backends.json"), b"{not json").unwrap();
         assert!(Backends::load(dir.path()).labels().is_empty());
+        let kept = std::fs::read_dir(dir.path()).unwrap().flatten();
         assert!(
-            dir.path().join("chat-backends.json.bad").exists(),
+            kept.map(|e| e.file_name().to_string_lossy().into_owned())
+                .any(|n| n.ends_with(".bad")),
             "kept, not overwritten"
         );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in its place: it exists, but reading it fails, as with a locked file.
+        std::fs::create_dir(dir.path().join("chat-backends.json")).unwrap();
+        let b = Backends::load(dir.path());
+        let backend = ChatBackend {
+            source: "ollama".into(),
+            model: "m".into(),
+        };
+        let why = b.set("s1", backend).unwrap_err();
+        assert!(why.contains("Restart the app"), "{why}");
     }
 }

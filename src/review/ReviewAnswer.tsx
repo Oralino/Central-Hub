@@ -17,7 +17,8 @@ import {
 } from "./display";
 import { GateBanner } from "./GateBanner";
 import { runLabel, useGateStep } from "./GateActions";
-import { MergeDialog, openLink, useCi, useDraft } from "./PullRequest";
+import { MergeDialog, useCi, useDraft } from "./PullRequest";
+import { openLink, useOpenExternal } from "../lib/useOpenExternal";
 import { errorText } from "./ReviewPanels";
 
 export function ReviewAnswer({
@@ -258,6 +259,7 @@ function PrAnswer({
   ci: ReturnType<typeof useCi>;
   onJobChange: (job: Job) => void;
 }) {
+  const openExternal = useOpenExternal();
   const pr = job.pr!;
   const [merging, setMerging] = useState(false);
   const checks = job.ci?.checks ?? [];
@@ -266,7 +268,7 @@ function PrAnswer({
   const passed = checks.filter((c) => c.state === "pass").length;
   const reasons = mergeReasons(job);
   const github = (
-    <Button size="sm" variant="ghost" icon="external" onClick={() => openLink(pr.url)}>
+    <Button size="sm" variant="ghost" icon="external" onClick={() => openExternal(() => openLink(pr.url))}>
       Open on GitHub
     </Button>
   );

@@ -13,6 +13,7 @@ pub mod scan;
 pub mod share;
 pub mod writer;
 
+use crate::store::io::{load_or_default, write_atomic_verified};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -43,7 +44,7 @@ pub struct ExtensionsState {
 impl ExtensionsState {
     pub fn new(roots: Roots, data_dir: PathBuf) -> Self {
         let shares = share::load(&data_dir.join("extensions.json"));
-        let undo = load_undo(&data_dir.join("undo.json"));
+        let undo = load_or_default(&data_dir.join("undo.json"));
         Self {
             roots,
             data_dir,
@@ -64,16 +65,20 @@ impl ExtensionsState {
     }
 
     pub fn list(&self) -> Inventory {
-        let shares = self.shares.lock().unwrap().clone();
+        let shares = self
+            .shares
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         scan::scan(&self.roots, &shares)
     }
 
     /// Builds a preview and keeps it until applied, discarded or expired.
     pub fn plan(&self, change: &Change) -> Result<Plan, String> {
-        let undo = self.undo.lock().unwrap().clone();
+        let undo = self.undo.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (mut plan, action) = writer::plan(change, &self.roots, &self.backups_dir(), &undo)?;
         plan.plan_id = self.next_id("plan");
-        let mut plans = self.plans.lock().unwrap();
+        let mut plans = self.plans.lock().unwrap_or_else(|e| e.into_inner());
         plans.retain(|_, p| p.created.elapsed() < writer::PLAN_TTL);
         plans.insert(
             plan.plan_id.clone(),
@@ -95,12 +100,12 @@ impl ExtensionsState {
         let pending = self
             .plans
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(plan_id)
             .ok_or("This preview is no longer available. Preview the change again.")?;
         self.plans
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .retain(|_, p| p.created.elapsed() < writer::PLAN_TTL);
         if pending.created.elapsed() >= writer::PLAN_TTL {
             return Err("This preview expired. Preview the change again.".into());
@@ -108,7 +113,7 @@ impl ExtensionsState {
         let (mut applied, rec) = writer::apply(&pending.action, &self.backups_dir(), &self.roots)?;
         // Change ids must stay unique across restarts, since undo records are saved.
         applied.change_id = format!("change-{}-{}", writer::now_secs(), self.next_id("n"));
-        let mut undo = self.undo.lock().unwrap();
+        let mut undo = self.undo.lock().unwrap_or_else(|e| e.into_inner());
         // A used undo record is dropped, so a stale one can't act later; the undo itself
         // gets a record of its own (which works as redo).
         let consumed = pending
@@ -135,12 +140,12 @@ impl ExtensionsState {
 
     /// Backups for the Backups dialog (T-008).
     pub fn backups(&self) -> Vec<BackupFile> {
-        let undo = self.undo.lock().unwrap();
+        let undo = self.undo.lock().unwrap_or_else(|e| e.into_inner());
         backups::list(&self.roots, &self.backups_dir(), &undo)
     }
 
     pub fn discard(&self, plan_id: &str) {
-        let mut plans = self.plans.lock().unwrap();
+        let mut plans = self.plans.lock().unwrap_or_else(|e| e.into_inner());
         plans.remove(plan_id);
         plans.retain(|_, p| p.created.elapsed() < writer::PLAN_TTL);
     }
@@ -155,7 +160,7 @@ impl ExtensionsState {
         if !ext.shareable {
             return Err("Only MCP servers can be shared with other tools' agents for now.".into());
         }
-        let mut shares = self.shares.lock().unwrap();
+        let mut shares = self.shares.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = shares.clone();
         share::set(&mut next, id, ext.kind, ext.tool, tools)?;
         share::save(&self.data_dir.join("extensions.json"), &next)?;
@@ -165,7 +170,11 @@ impl ExtensionsState {
 
     /// Worker MCP config for a job's worker of `target` (used by the job runner).
     pub fn worker_mcp_config(&self, target: Tool) -> serde_json::Value {
-        let shares = self.shares.lock().unwrap().clone();
+        let shares = self
+            .shares
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         share::worker_mcp_config(&self.roots, &shares, target)
     }
 
@@ -179,45 +188,26 @@ impl ExtensionsState {
     }
 }
 
-/// A file that doesn't parse is kept as `undo.json.bad` rather than overwritten later.
-fn load_undo(path: &std::path::Path) -> HashMap<String, UndoRecord> {
-    let Ok(bytes) = std::fs::read(path) else {
-        return HashMap::new();
-    };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        let _ = std::fs::rename(path, path.with_extension("json.bad"));
-        HashMap::new()
-    })
-}
-
-/// Paths, fingerprints and labels only; written through a temp file.
-fn save_undo(path: &std::path::Path, undo: &HashMap<String, UndoRecord>) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(undo)?)?;
-    std::fs::rename(&tmp, path)
+/// Paths, fingerprints and labels only.
+fn save_undo(path: &std::path::Path, undo: &HashMap<String, UndoRecord>) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(undo).map_err(|e| e.to_string())?;
+    write_atomic_verified(path, &bytes)
 }
 
 // Commands are async so file and process work stays off the UI thread.
 
 #[tauri::command]
-pub async fn list_backups(
-    state: tauri::State<'_, ExtensionsState>,
-) -> Result<Vec<BackupFile>, String> {
+pub fn list_backups(state: tauri::State<'_, ExtensionsState>) -> Result<Vec<BackupFile>, String> {
     Ok(state.backups())
 }
 
 #[tauri::command]
-pub async fn list_extensions(
-    state: tauri::State<'_, ExtensionsState>,
-) -> Result<Inventory, String> {
+pub fn list_extensions(state: tauri::State<'_, ExtensionsState>) -> Result<Inventory, String> {
     Ok(state.list())
 }
 
 #[tauri::command]
-pub async fn get_mcp_form(
+pub fn get_mcp_form(
     state: tauri::State<'_, ExtensionsState>,
     id: String,
 ) -> Result<McpForm, String> {
@@ -225,7 +215,7 @@ pub async fn get_mcp_form(
 }
 
 #[tauri::command]
-pub async fn plan_change(
+pub fn plan_change(
     state: tauri::State<'_, ExtensionsState>,
     change: Change,
 ) -> Result<Plan, String> {
@@ -235,14 +225,17 @@ pub async fn plan_change(
 /// Runs on a blocking thread: a plugin install can take minutes.
 #[tauri::command]
 pub async fn apply_change(app: tauri::AppHandle, plan_id: String) -> Result<Applied, String> {
-    use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || app.state::<ExtensionsState>().apply(&plan_id))
-        .await
-        .map_err(|e| format!("The change stopped unexpectedly: {e}."))?
+    crate::guard::answered(async move {
+        use tauri::Manager;
+        tauri::async_runtime::spawn_blocking(move || app.state::<ExtensionsState>().apply(&plan_id))
+            .await
+            .map_err(|e| format!("The change stopped unexpectedly: {e}."))?
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn discard_plan(
+pub fn discard_plan(
     state: tauri::State<'_, ExtensionsState>,
     plan_id: String,
 ) -> Result<(), String> {
@@ -251,7 +244,7 @@ pub async fn discard_plan(
 }
 
 #[tauri::command]
-pub async fn set_shared(
+pub fn set_shared(
     state: tauri::State<'_, ExtensionsState>,
     id: String,
     tools: Vec<Tool>,
@@ -260,7 +253,7 @@ pub async fn set_shared(
 }
 
 #[tauri::command]
-pub async fn reveal_extension(
+pub fn reveal_extension(
     state: tauri::State<'_, ExtensionsState>,
     id: String,
 ) -> Result<(), String> {

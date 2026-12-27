@@ -4,6 +4,7 @@
 //! stopped; read by `ChatsState::list` and `transcript`. The files hold the owner's own
 //! messages and the model's replies, never a key or token.
 
+use crate::store::io::write_atomic_verified;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -114,14 +115,16 @@ impl HubChat {
             .collect()
     }
 
-    /// The newest `TRANSCRIPT_KEEP` messages for the chat view, and whether older ones were cut.
-    pub fn transcript_messages(&self) -> (Vec<Message>, bool) {
-        let skip = self.messages.len().saturating_sub(TRANSCRIPT_KEEP);
+    /// The stored messages from index `from` (the newest `TRANSCRIPT_KEEP` without one) for the
+    /// chat view, and how many older ones were left out. Called by `ChatsState::transcript_from`.
+    pub fn transcript_messages(&self, from: Option<usize>) -> (Vec<Message>, usize) {
+        let newest = self.messages.len().saturating_sub(TRANSCRIPT_KEEP);
+        let skip = from.unwrap_or(newest).min(self.messages.len());
         let messages = self.messages[skip..]
             .iter()
             .flat_map(StoredMessage::shown)
             .collect();
-        (messages, skip > 0)
+        (messages, skip)
     }
 }
 
@@ -280,24 +283,10 @@ impl HubStore {
         format!("hub-{nanos:x}{:x}{n:x}", std::process::id())
     }
 
-    /// Written to `<id>.json.tmp`, then renamed over the file, so a crash mid-write can't leave
-    /// half a chat. Tried twice, since a virus scanner or indexer can hold a file on Windows
-    /// (same pattern as `backends::Backends::set`).
     fn save(&self, chat: &HubChat) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(chat).map_err(|e| e.to_string())?;
-        let path = self.path(&chat.id);
-        let attempt = || -> Result<(), String> {
-            std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-            let tmp = path.with_extension("json.tmp");
-            std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
-        };
-        attempt()
-            .or_else(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                attempt()
-            })
-            .map_err(|e| format!("Couldn't save this Hub chat: {e}."))
+        write_atomic_verified(&self.path(&chat.id), &bytes)
+            .map_err(|e| format!("Couldn't save this Hub chat: {e}"))
     }
 }
 
@@ -453,8 +442,8 @@ mod tests {
             chat.messages
                 .push(StoredMessage::new(StoredRole::User, i.to_string()));
         }
-        let (messages, truncated) = chat.transcript_messages();
-        assert!(truncated);
+        let (messages, hidden) = chat.transcript_messages(None);
+        assert_eq!(hidden, 5);
         assert_eq!(messages.len(), TRANSCRIPT_KEEP);
         assert_eq!(messages[0].text, "5");
         assert_eq!(chat.summary().tool, Tool::Hub);

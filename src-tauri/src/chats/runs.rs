@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -725,7 +726,7 @@ pub fn find_claude(home: &Path) -> Option<PathBuf> {
 }
 
 /// Async so the PATH scan, spawn and thread snapshot stay off the UI thread.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn send_chat_message(
     app: AppHandle,
     chats: State<'_, ChatsState>,
@@ -1086,7 +1087,7 @@ fn launch_with_reservation(
     kind: Launch,
     start: impl FnOnce(&str) -> Result<RunningTask, String>,
 ) -> Result<String, String> {
-    let (new_chat, backend, hub, mut pending_switch, resume_switch) = match kind {
+    let (new_chat, backend, hub, pending_switch, resume_switch) = match kind {
         Launch::Reply => (false, None, None, None, None),
         Launch::New(b) => (true, b, None, None, None),
         Launch::HubNew(h) => (true, None, Some(h), None, None),
@@ -1097,72 +1098,19 @@ fn launch_with_reservation(
             switch,
         } => (false, None, None, None, Some((backend_update, switch))),
     };
-    // A reply on Strata keeps the model the hub started from its idle stop (T-038).
-    let on_strata = hub.as_ref().is_some_and(|h| h.source == "strata")
-        || backend.as_ref().is_some_and(|b| b.source == "strata")
-        || resume_switch
-            .as_ref()
-            .is_some_and(|(u, _)| matches!(u, BackendUpdate::Set(b) if b.source == "strata"))
-        || (!new_chat
-            && hub.is_none()
-            && !matches!(
-                resume_switch.as_ref().map(|(u, _)| u),
-                Some(BackendUpdate::Set(_) | BackendUpdate::Remove)
-            )
-            && app
-                .state::<ChatsState>()
-                .backends
-                .get(&chat_id)
-                .is_some_and(|b| b.source == "strata"));
-    let ollama_model: Option<String> = hub
-        .as_ref()
-        .filter(|h| h.source == "ollama")
-        .map(|h| h.model.clone())
-        .or_else(|| {
-            backend
-                .as_ref()
-                .filter(|b| b.source == "ollama")
-                .map(|b| b.model.clone())
-        })
-        .or_else(|| {
-            resume_switch.as_ref().and_then(|(u, _)| match u {
-                BackendUpdate::Set(b) if b.source == "ollama" => Some(b.model.clone()),
-                _ => None,
-            })
-        })
-        .or_else(|| {
-            (!new_chat
-                && hub.is_none()
-                && !matches!(
-                    resume_switch.as_ref().map(|(u, _)| u),
-                    Some(BackendUpdate::Set(_) | BackendUpdate::Remove)
-                ))
-            .then(|| {
-                app.state::<ChatsState>()
-                    .backends
-                    .get(&chat_id)
-                    .filter(|b| b.source == "ollama")
-                    .map(|b| b.model)
-            })
-            .flatten()
-        });
+    let running_on = run_backend(
+        app,
+        new_chat,
+        hub.as_ref(),
+        backend.as_ref(),
+        resume_switch.as_ref().map(|(update, _)| update),
+        &chat_id,
+    );
     // Who pays for this reply, for its usage meter and the chat's cost limit (T-073).
-    let source = if let Some(h) = &hub {
-        Some(h.source.clone())
-    } else if let Some(b) = &backend {
-        Some(b.source.clone())
-    } else {
-        match resume_switch.as_ref().map(|(u, _)| u) {
-            Some(BackendUpdate::Set(b)) => Some(b.source.clone()),
-            Some(BackendUpdate::Remove) => None,
-            _ if new_chat => None,
-            _ => app
-                .state::<ChatsState>()
-                .backends
-                .get(&chat_id)
-                .map(|b| b.source),
-        }
-    };
+    let source = running_on.as_ref().map(|b| b.source.clone());
+    // A reply on Strata keeps the model the hub started from its idle stop (T-038).
+    let on_strata = source.as_deref() == Some("strata");
+    let ollama_model = running_on.filter(|b| b.source == "ollama").map(|b| b.model);
     let model = hub
         .as_ref()
         .map(|h| h.model.clone())
@@ -1217,6 +1165,11 @@ fn launch_with_reservation(
         );
         run_id
     };
+    // Takes the chat's busy mark back however the start below fails, a crash included.
+    let mut entry = PendingRunGuard {
+        runs,
+        run_id: Some(run_id.clone()),
+    };
     // The previous reply's process may still be waiting on background tasks (T-055). A new
     // reply ends it first, so two processes never share one session.
     if !new_chat {
@@ -1226,26 +1179,15 @@ fn launch_with_reservation(
     // Held from before `start()` through the forwarded run thread so an idle stop or
     // auto-unload can never terminate Strata mid-launch or mid-reply (T-038, T-046).
     let strata_use = if on_strata {
-        match crate::providers::strata_runtime::StrataUse::try_new(app.clone()) {
-            Ok(u) => Some(u),
-            Err(e) => {
-                runs.runs
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&run_id);
-                return Err(e);
-            }
-        }
+        Some(crate::providers::strata_runtime::StrataUse::try_new(
+            app.clone(),
+        )?)
     } else {
         None
     };
     let task = match start(&run_id) {
         Ok(task) => task,
         Err(e) => {
-            runs.runs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&run_id);
             app.state::<crate::subagents::Subagents>()
                 .parent_ended(&run_id);
             return Err(e);
@@ -1309,298 +1251,464 @@ fn launch_with_reservation(
         }
     }
 
-    let app = app.clone();
-    let forward_id = run_id.clone();
-    let initial_chat_id = chat_id;
-    std::thread::spawn(move || {
-        let _strata_use = strata_use;
-        let free = || {
-            app.state::<super::workspace_info::WorkspaceBaselines>()
-                .forget(&forward_id);
-            app.state::<ChatRuns>()
-                .runs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&forward_id);
-        };
+    // A new chat's model names it in its first reply (T-186). A model switch also starts a new
+    // session, but that chat already has its name.
+    let naming = (new_chat && pending_switch.is_none()).then(String::new);
+    let forwarder = RunForwarder {
+        app: app.clone(),
+        run_id: run_id.clone(),
+        tool,
+        new_chat,
+        initial_chat_id: chat_id,
         // A Hub chat is rescanned after every run, new or reply, as its file just changed.
-        let mut created_id: Option<String> = hub.as_ref().map(|h| h.id.clone());
-        let mut held_terminal: Option<ProviderEvent> = None;
-        let mut reply = String::new();
-        // A new chat's model names it in its first reply (T-175). A model switch also starts a
-        // new session, but that chat already has its name.
-        let mut naming = (new_chat && pending_switch.is_none()).then(String::new);
-        // A Hub run's thinking, saved beside its reply (T-062), and when it began and ended.
-        let mut thinking = String::new();
-        let mut thought_from: Option<std::time::Instant> = None;
-        let mut thought_for = std::time::Duration::ZERO;
-        // Whether this reply already warned about, or was stopped at, the cost limit.
-        let mut limit_warned = false;
-        let mut limit_tripped = false;
-        // A Hub run says which chat it is before anything else; the provider's own
-        // `Started` (no chat id) is dropped.
-        let announce = hub.as_ref().map(|h| ProviderEvent::Started {
+        created_id: hub.as_ref().map(|h| h.id.clone()),
+        hub,
+        backend,
+        pending_switch,
+        naming,
+        meter,
+        cost_limit,
+        limit_warned: false,
+        limit_tripped: false,
+        held: None,
+        open: true,
+        reply: String::new(),
+        thinking: String::new(),
+        thought_from: None,
+        thought_for: Duration::ZERO,
+        _strata_use: strata_use,
+    };
+    entry.run_id = None; // the forwarder frees it from here
+    let (crash_app, crash_id) = (app.clone(), run_id.clone());
+    std::thread::spawn(move || {
+        // `events` goes with the closure, which ends the run's process tree.
+        if crate::guard::caught("a chat's reply", move || forwarder.run(&events)).is_none() {
+            end_crashed_run(&crash_app, &crash_id);
+        }
+    });
+    Ok(run_id)
+}
+
+/// What the chat says when Central itself failed during a reply (T-183).
+const REPLY_CRASHED: &str = "Central had a problem while reading this reply and stopped it";
+
+/// Ends a run whose forwarding thread crashed: frees its chat and tells the UI, which would else
+/// show it as working until a restart (T-183). Called by `launch_with_reservation`.
+fn end_crashed_run(app: &AppHandle, run_id: &str) {
+    let runs = app.state::<ChatRuns>();
+    free_run(app, run_id);
+    if let Some(b) = runs
+        .background
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(run_id)
+    {
+        b.control.kill();
+    }
+    runs.untrack_background(run_id);
+    app.state::<crate::subagents::Subagents>()
+        .parent_ended(run_id);
+    let _ = app.emit(
+        "chat-event",
+        ChatEvent {
+            run_id: run_id.to_string(),
+            event: ProviderEvent::Failed {
+                error: REPLY_CRASHED.into(),
+            },
+        },
+    );
+    let _ = app.emit("chats-changed", ());
+}
+
+/// Marks a run's chat free for its next message.
+fn free_run(app: &AppHandle, run_id: &str) {
+    app.state::<super::workspace_info::WorkspaceBaselines>()
+        .forget(run_id);
+    app.state::<ChatRuns>()
+        .runs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(run_id);
+}
+
+/// The Local · API source and model a run uses, or `None` for the tool's own plan: the Hub chat's,
+/// the new chat's, the one a switch sets, else the one saved for the chat. Called by
+/// `launch_with_reservation`.
+fn run_backend(
+    app: &AppHandle,
+    new_chat: bool,
+    hub: Option<&HubRun>,
+    backend: Option<&ChatBackend>,
+    switch: Option<&BackendUpdate>,
+    chat_id: &str,
+) -> Option<ChatBackend> {
+    if let Some(h) = hub {
+        return Some(ChatBackend {
+            source: h.source.clone(),
             model: h.model.clone(),
-            session_id: h.id.clone(),
         });
-        // A new chat's final event waits for the chat to be listed (below), but not for the stream
-        // to close: with input open and background tasks the CLI can stay alive long after its reply,
-        // so the hold is released once the chat is listed or after this long (T-073).
-        const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
-        let mut pending_announce = announce;
-        let mut held_since = std::time::Instant::now();
-        // Emits a held final event, the list change and the handoff check (once per run).
-        let release = |event: ProviderEvent, active: &str| {
-            let is_done = matches!(event, ProviderEvent::Done { .. });
-            app.state::<ChatsState>().list();
-            let _ = app.emit(
-                "chat-event",
-                ChatEvent {
-                    run_id: forward_id.clone(),
-                    event,
-                },
-            );
-            let _ = app.emit("chats-changed", ());
-            if is_done && !active.is_empty() {
-                maybe_enqueue_handoff(&app, tool, active);
-            }
-        };
-        loop {
-            let mut from_provider = true;
-            let event = if let Some(first) = pending_announce.take() {
-                from_provider = false;
-                first
-            } else if held_terminal.is_some() {
-                match events.recv_timeout(std::time::Duration::from_millis(500)) {
-                    Ok(e) => e,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        let chats = app.state::<ChatsState>();
-                        chats.list();
-                        let listed = created_id
-                            .as_deref()
-                            .is_none_or(|id| chats.summary(tool, id).is_some());
-                        if (listed || held_since.elapsed() >= HOLD_LIMIT)
-                            && let Some(held) = held_terminal.take()
-                        {
-                            let active = created_id.as_deref().unwrap_or(&initial_chat_id);
-                            release(held, active);
-                        }
-                        continue;
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            } else {
-                match events.recv() {
-                    Ok(e) => e,
-                    Err(_) => break,
-                }
+    }
+    if backend.is_some() {
+        return backend.cloned();
+    }
+    match switch {
+        Some(BackendUpdate::Set(b)) => Some(b.clone()),
+        Some(BackendUpdate::Remove) => None,
+        _ if new_chat => None,
+        _ => app.state::<ChatsState>().backends.get(chat_id),
+    }
+}
+
+/// Forwards one run's events to the UI on its own thread and does the bookkeeping they call for:
+/// the new chat's id, usage and cost limits, a Hub chat's saved reply. Made by
+/// `launch_with_reservation`.
+struct RunForwarder {
+    app: AppHandle,
+    run_id: String,
+    tool: Tool,
+    new_chat: bool,
+    /// The chat's id when the run began; empty for a new CLI chat.
+    initial_chat_id: String,
+    /// The id of a chat this run created, or of a Hub chat.
+    created_id: Option<String>,
+    hub: Option<HubRun>,
+    backend: Option<ChatBackend>,
+    pending_switch: Option<PendingSwitch>,
+    /// The start of a new chat's first reply, until its title line is found or given up on.
+    naming: Option<String>,
+    meter: crate::usage::RunMeter,
+    cost_limit: Option<f64>,
+    /// Whether this reply already warned about, or was stopped at, the cost limit.
+    limit_warned: bool,
+    limit_tripped: bool,
+    /// A new chat's final event, waiting for the chat to be listed, and since when.
+    held: Option<(ProviderEvent, Instant)>,
+    /// A turn runs whose end hasn't come yet.
+    open: bool,
+    reply: String,
+    /// A Hub run's thinking, saved beside its reply (T-062), and when it began and ended.
+    thinking: String,
+    thought_from: Option<Instant>,
+    thought_for: Duration,
+    _strata_use: Option<crate::providers::strata_runtime::StrataUse>,
+}
+
+impl RunForwarder {
+    /// How long a new chat's final event waits for the chat to be listed. It doesn't wait for the
+    /// stream to close: with input open and background tasks the CLI can stay alive long after
+    /// its reply (T-073).
+    const HOLD_LIMIT: Duration = Duration::from_secs(5);
+
+    fn run(mut self, events: &std::sync::mpsc::Receiver<ProviderEvent>) {
+        // A Hub run says which chat it is before anything else; the provider's own `Started`
+        // (no chat id) is dropped.
+        if let Some(h) = &self.hub {
+            let started = ProviderEvent::Started {
+                model: h.model.clone(),
+                session_id: h.id.clone(),
             };
-            // The provider's own `Started` is dropped for a Hub run; the announced one is not.
-            if from_provider && hub.is_some() && matches!(event, ProviderEvent::Started { .. }) {
-                continue;
+            self.handle(started);
+        }
+        while let Some(event) = self.next(events) {
+            if self.hub.is_none() || !matches!(event, ProviderEvent::Started { .. }) {
+                self.handle(event);
             }
-            // A second final event never overwrites or doubles a held one: that one goes out first.
-            if event.is_terminal()
-                && let Some(held) = held_terminal.take()
-            {
-                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
-                release(held, active);
-            }
-            if let ProviderEvent::Started { session_id, .. } = &event
-                && new_chat
-                && !session_id.is_empty()
-            {
-                created_id = Some(session_id.clone());
-                let chats = app.state::<ChatsState>();
-                // Recorded before the chat is listed, so its first sidebar row has the tag.
-                if let Some(b) = &backend
-                    && let Err(e) = chats.backends.set(session_id, b.clone())
-                {
-                    eprintln!("central-hub: couldn't save a chat's model ({e})");
-                }
-                if let Some(mut sw) = pending_switch.take() {
-                    sw.next_segment.chat_id = session_id.clone();
-                    if let Err(e) = chats.threads.commit_switch(
-                        &sw.thread_id,
-                        sw.left_at_count,
-                        sw.next_segment,
-                    ) {
-                        eprintln!("central-hub: couldn't record model switch ({e})");
-                    }
+        }
+        // Every turn ends with a final event, unless the thread that reads the tool crashed.
+        if self.open {
+            self.handle(ProviderEvent::Failed {
+                error: REPLY_CRASHED.into(),
+            });
+        }
+        self.finish();
+    }
+
+    /// The next event, or `None` once the stream closed. While a final event is held, looks
+    /// twice a second whether its chat is listed now.
+    fn next(&mut self, events: &std::sync::mpsc::Receiver<ProviderEvent>) -> Option<ProviderEvent> {
+        use std::sync::mpsc::RecvTimeoutError;
+        while let Some(since) = self.held.as_ref().map(|(_, since)| *since) {
+            match events.recv_timeout(Duration::from_millis(500)) {
+                Ok(e) => return Some(e),
+                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) => {
+                    let chats = self.app.state::<ChatsState>();
                     chats.list();
-                    let _ = app.emit("chats-changed", ());
-                }
-                if let Some(r) = app
-                    .state::<ChatRuns>()
-                    .runs
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get_mut(&forward_id)
-                {
-                    r.chat_id = session_id.clone();
-                }
-                app.state::<super::workspace_info::WorkspaceBaselines>()
-                    .adopt(&forward_id, tool, session_id);
-                app.state::<ChatRuns>()
-                    .set_background_chat(&forward_id, session_id);
-                app.state::<crate::subagents::Subagents>()
-                    .bind_parent_chat(&forward_id, session_id);
-            }
-            if let ProviderEvent::BackgroundTasks { tasks } = &event {
-                app.state::<ChatRuns>().set_background_tasks(
-                    &forward_id,
-                    tasks.iter().map(|t| t.id.clone()).collect(),
-                );
-            }
-            if let ProviderEvent::McpServers { servers } = &event {
-                app.state::<ChatRuns>().set_background_mcp(
-                    &forward_id,
-                    servers.iter().map(|s| s.name.clone()).collect(),
-                );
-            }
-            if let ProviderEvent::ContextUsage {
-                categories,
-                window_tokens,
-            } = &event
-            {
-                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
-                app.state::<ChatRuns>()
-                    .record_context(active, categories, *window_tokens);
-            }
-            if hub.is_some() {
-                if let ProviderEvent::ThinkingDelta { text } = &event {
-                    thinking.push_str(text);
-                    thought_from.get_or_insert_with(std::time::Instant::now);
-                } else if matches!(event, ProviderEvent::ThinkingStarted) {
-                    // The thought's time counts from its start, not from its first text (T-116).
-                    thought_from.get_or_insert_with(std::time::Instant::now);
-                } else if let Some(from) = thought_from.take() {
-                    thought_for += from.elapsed();
-                }
-                if let ProviderEvent::TextDelta { text } = &event {
-                    reply.push_str(text);
-                }
-            }
-            if let Some(head) = &mut naming {
-                if let ProviderEvent::TextDelta { text } = &event {
-                    head.push_str(text);
-                }
-                let found = names::name_in_reply(head).or_else(|| match &event {
-                    ProviderEvent::Done { response } => names::name_in_reply(response),
-                    _ => None,
-                });
-                let id = created_id.as_deref().filter(|id| !id.is_empty());
-                if let (Some(name), Some(id)) = (found, id) {
-                    let chats = app.state::<ChatsState>();
-                    let key = super::archives::archive_key(tool, id);
-                    if let Err(e) = chats.names.set_auto(&key, &name) {
-                        eprintln!("central-hub: {e}");
+                    let listed = self
+                        .created_id
+                        .as_deref()
+                        .is_none_or(|id| chats.summary(self.tool, id).is_some());
+                    if listed || since.elapsed() >= Self::HOLD_LIMIT {
+                        self.release_held();
                     }
-                    chats.list();
-                    let _ = app.emit("chats-changed", ());
-                    naming = None;
-                } else if head.len() > 8000 || event.is_terminal() {
-                    naming = None;
-                }
-            }
-            if let Some(delta) = meter.observe(&event) {
-                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
-                let status = crate::usage::record_chat_usage(
-                    &app.state::<crate::usage::UsageState>(),
-                    cost_limit,
-                    active,
-                    &cost_cap_ids(&app, tool, active),
-                    &delta,
-                );
-                enforce_chat_limit(
-                    &app,
-                    &forward_id,
-                    status,
-                    &mut limit_warned,
-                    &mut limit_tripped,
-                );
-            }
-            // Free the chat as soon as its reply ends, so a quick follow-up isn't refused
-            // while the CLI spends its grace period exiting (that tree is still closed).
-            let terminal = event.is_terminal();
-            let is_done = matches!(event, ProviderEvent::Done { .. });
-            if terminal {
-                // The reply (or what the owner saw of it) is saved before the chat is listed.
-                if let Some(h) = &hub {
-                    let text = match &event {
-                        ProviderEvent::Done { response } if !response.trim().is_empty() => {
-                            response.as_str()
-                        }
-                        _ => reply.as_str(),
-                    };
-                    let mut message = StoredMessage::new(StoredRole::Assistant, text);
-                    if !thinking.trim().is_empty() {
-                        message.thinking = Some(std::mem::take(&mut thinking));
-                        message.thought_seconds = Some(thought_for.as_secs().max(1));
-                    }
-                    if let Err(e) = app.state::<ChatsState>().hub.append_message(&h.id, message) {
-                        eprintln!("central-hub: couldn't save a Hub chat's reply ({e})");
-                    }
-                    let seen = meter.seen();
-                    if is_done && !seen.is_zero() {
-                        app.state::<ChatRuns>()
-                            .last_usage
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .insert((Tool::Hub, h.id.clone()), (seen, h.source.clone()));
-                    }
-                }
-                free();
-                if let Some(id) = &created_id {
-                    let chats = app.state::<ChatsState>();
-                    chats.list();
-                    if is_done && chats.summary(tool, id).is_none() {
-                        held_terminal = Some(event);
-                        held_since = std::time::Instant::now();
-                        continue;
-                    }
-                }
-            }
-            let _ = app.emit(
-                "chat-event",
-                ChatEvent {
-                    run_id: forward_id.clone(),
-                    event,
-                },
-            );
-            if terminal && created_id.is_some() {
-                let _ = app.emit("chats-changed", ());
-            }
-            if is_done {
-                let active = created_id.as_deref().unwrap_or(&initial_chat_id);
-                if !active.is_empty() {
-                    maybe_enqueue_handoff(&app, tool, active);
                 }
             }
         }
-        // The stream closed: the process tree is gone (process::start ends the job). A cost
-        // the tool never reported (stopped, crashed) is recorded as estimated.
-        if let Some(delta) = meter.finish() {
-            let active = created_id.as_deref().unwrap_or(&initial_chat_id);
+        events.recv().ok()
+    }
+
+    /// The chat the run belongs to now.
+    fn active(&self) -> &str {
+        self.created_id.as_deref().unwrap_or(&self.initial_chat_id)
+    }
+
+    fn emit(&self, event: ProviderEvent) {
+        let _ = self.app.emit(
+            "chat-event",
+            ChatEvent {
+                run_id: self.run_id.clone(),
+                event,
+            },
+        );
+    }
+
+    /// Emits a held final event, the list change and the handoff check (once per run).
+    fn release_held(&mut self) {
+        let Some((event, _)) = self.held.take() else {
+            return;
+        };
+        let is_done = matches!(event, ProviderEvent::Done { .. });
+        self.app.state::<ChatsState>().list();
+        self.emit(event);
+        let _ = self.app.emit("chats-changed", ());
+        self.check_handoff(is_done);
+    }
+
+    fn check_handoff(&self, is_done: bool) {
+        if is_done && !self.active().is_empty() {
+            maybe_enqueue_handoff(&self.app, self.tool, self.active());
+        }
+    }
+
+    fn handle(&mut self, event: ProviderEvent) {
+        let terminal = event.is_terminal();
+        let is_done = matches!(event, ProviderEvent::Done { .. });
+        self.open = match event {
+            _ if terminal => false,
+            // After the reply these start the CLI's own next turn (T-100).
+            ProviderEvent::TextDelta { .. }
+            | ProviderEvent::ThinkingDelta { .. }
+            | ProviderEvent::ThinkingStarted
+            | ProviderEvent::ToolUse { .. } => true,
+            _ => self.open,
+        };
+        // A second final event never overwrites or doubles a held one: that one goes out first.
+        if terminal {
+            self.release_held();
+        }
+        self.note(&event);
+        self.name_chat(&event);
+        self.count(&event);
+        if terminal {
+            // The reply (or what the owner saw of it) is saved before the chat is listed.
+            self.save_hub_reply(&event);
+            // Free the chat as soon as its reply ends, so a quick follow-up isn't refused
+            // while the CLI spends its grace period exiting (that tree is still closed).
+            free_run(&self.app, &self.run_id);
+            if let Some(id) = &self.created_id {
+                let chats = self.app.state::<ChatsState>();
+                chats.list();
+                if is_done && chats.summary(self.tool, id).is_none() {
+                    self.held = Some((event, Instant::now()));
+                    return;
+                }
+            }
+        }
+        self.emit(event);
+        if terminal && self.created_id.is_some() {
+            let _ = self.app.emit("chats-changed", ());
+        }
+        self.check_handoff(is_done);
+    }
+
+    /// Passes what an event says about the run on to the state that tracks it.
+    fn note(&mut self, event: &ProviderEvent) {
+        let runs = self.app.state::<ChatRuns>();
+        match event {
+            ProviderEvent::Started { session_id, .. }
+                if self.new_chat && !session_id.is_empty() =>
+            {
+                self.adopt(session_id);
+            }
+            ProviderEvent::BackgroundTasks { tasks } => runs
+                .set_background_tasks(&self.run_id, tasks.iter().map(|t| t.id.clone()).collect()),
+            ProviderEvent::McpServers { servers } => runs.set_background_mcp(
+                &self.run_id,
+                servers.iter().map(|s| s.name.clone()).collect(),
+            ),
+            ProviderEvent::ContextUsage {
+                categories,
+                window_tokens,
+            } => runs.record_context(self.active(), categories, *window_tokens),
+            _ => {}
+        }
+        if self.hub.is_none() {
+            return;
+        }
+        match event {
+            ProviderEvent::ThinkingDelta { text } => {
+                self.thinking.push_str(text);
+                self.thought_from.get_or_insert_with(Instant::now);
+            }
+            // The thought's time counts from its start, not from its first text (T-116).
+            ProviderEvent::ThinkingStarted => {
+                self.thought_from.get_or_insert_with(Instant::now);
+            }
+            _ => {
+                if let Some(from) = self.thought_from.take() {
+                    self.thought_for += from.elapsed();
+                }
+            }
+        }
+        if let ProviderEvent::TextDelta { text } = event {
+            self.reply.push_str(text);
+        }
+    }
+
+    /// A new chat got its id: everything kept under the run moves to the chat.
+    fn adopt(&mut self, session_id: &str) {
+        self.created_id = Some(session_id.to_string());
+        let chats = self.app.state::<ChatsState>();
+        // Recorded before the chat is listed, so its first sidebar row has the tag.
+        if let Some(b) = &self.backend
+            && let Err(e) = chats.backends.set(session_id, b.clone())
+        {
+            eprintln!("central-hub: couldn't save a chat's model ({e})");
+        }
+        if let Some(mut sw) = self.pending_switch.take() {
+            sw.next_segment.chat_id = session_id.to_string();
+            if let Err(e) =
+                chats
+                    .threads
+                    .commit_switch(&sw.thread_id, sw.left_at_count, sw.next_segment)
+            {
+                eprintln!("central-hub: couldn't record model switch ({e})");
+            }
+            chats.list();
+            let _ = self.app.emit("chats-changed", ());
+        }
+        let runs = self.app.state::<ChatRuns>();
+        if let Some(r) = runs
+            .runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&self.run_id)
+        {
+            r.chat_id = session_id.to_string();
+        }
+        self.app
+            .state::<super::workspace_info::WorkspaceBaselines>()
+            .adopt(&self.run_id, self.tool, session_id);
+        runs.set_background_chat(&self.run_id, session_id);
+        self.app
+            .state::<crate::subagents::Subagents>()
+            .bind_parent_chat(&self.run_id, session_id);
+    }
+
+    /// Saves the name a new chat's model opened its first reply with. Called by `handle`, after
+    /// `note` has given the chat its id.
+    fn name_chat(&mut self, event: &ProviderEvent) {
+        let Some(head) = &mut self.naming else {
+            return;
+        };
+        if let ProviderEvent::TextDelta { text } = event {
+            head.push_str(text);
+        }
+        let found = names::name_in_reply(head).or_else(|| match event {
+            ProviderEvent::Done { response } => names::name_in_reply(response),
+            _ => None,
+        });
+        let done_looking = head.len() > 8000 || event.is_terminal();
+        match (found, self.created_id.as_deref()) {
+            (Some(name), Some(id)) if !id.is_empty() => {
+                let chats = self.app.state::<ChatsState>();
+                let key = super::archives::archive_key(self.tool, id);
+                if let Err(e) = chats.names.set_auto(&key, &name) {
+                    eprintln!("central-hub: {e}");
+                }
+                chats.list();
+                let _ = self.app.emit("chats-changed", ());
+                self.naming = None;
+            }
+            _ if done_looking => self.naming = None,
+            _ => {}
+        }
+    }
+
+    /// Records what an event cost and applies the chat's cost limit.
+    fn count(&mut self, event: &ProviderEvent) {
+        let Some(delta) = self.meter.observe(event) else {
+            return;
+        };
+        let status = crate::usage::record_chat_usage(
+            &self.app.state::<crate::usage::UsageState>(),
+            self.cost_limit,
+            self.active(),
+            &cost_cap_ids(&self.app, self.tool, self.active()),
+            &delta,
+        );
+        enforce_chat_limit(
+            &self.app,
+            &self.run_id,
+            status,
+            &mut self.limit_warned,
+            &mut self.limit_tripped,
+        );
+    }
+
+    /// Saves a Hub chat's reply when its run ends, with its thinking and last usage.
+    fn save_hub_reply(&mut self, end: &ProviderEvent) {
+        let Some(h) = &self.hub else { return };
+        let text = match end {
+            ProviderEvent::Done { response } if !response.trim().is_empty() => response.as_str(),
+            _ => self.reply.as_str(),
+        };
+        let mut message = StoredMessage::new(StoredRole::Assistant, text);
+        if !self.thinking.trim().is_empty() {
+            message.thinking = Some(std::mem::take(&mut self.thinking));
+            message.thought_seconds = Some(self.thought_for.as_secs().max(1));
+        }
+        if let Err(e) = self
+            .app
+            .state::<ChatsState>()
+            .hub
+            .append_message(&h.id, message)
+        {
+            eprintln!("central-hub: couldn't save a Hub chat's reply ({e})");
+        }
+        let seen = self.meter.seen();
+        if matches!(end, ProviderEvent::Done { .. }) && !seen.is_zero() {
+            self.app
+                .state::<ChatRuns>()
+                .last_usage
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert((Tool::Hub, h.id.clone()), (seen, h.source.clone()));
+        }
+    }
+
+    /// The stream closed: the process tree is gone (process::start ends the job).
+    fn finish(mut self) {
+        // A cost the tool never reported (stopped, crashed) is recorded as estimated.
+        if let Some(delta) = self.meter.finish() {
             crate::usage::record_chat_usage(
-                &app.state::<crate::usage::UsageState>(),
+                &self.app.state::<crate::usage::UsageState>(),
                 None,
-                active,
+                self.active(),
                 &[],
                 &delta,
             );
         }
-        free();
-        app.state::<ChatRuns>().untrack_background(&forward_id);
-        // Its process tree is gone: the subagents it started stop too (T-130).
-        app.state::<crate::subagents::Subagents>()
-            .parent_ended(&forward_id);
-        if let Some(event) = held_terminal {
-            let active = created_id.as_deref().unwrap_or(&initial_chat_id);
-            release(event, active);
-        }
-    });
-    Ok(run_id)
+        free_run(&self.app, &self.run_id);
+        self.app
+            .state::<ChatRuns>()
+            .untrack_background(&self.run_id);
+        // The subagents it started stop too (T-130).
+        self.app
+            .state::<crate::subagents::Subagents>()
+            .parent_ended(&self.run_id);
+        self.release_held();
+    }
 }
 
 fn maybe_enqueue_handoff(app: &AppHandle, tool: Tool, chat_id: &str) {
@@ -2148,7 +2256,7 @@ fn read_agy_models(roots: &Roots, runs: &ChatRuns) -> Result<Vec<ModelFamily>, S
 }
 
 /// The models the new-chat picker offers. Each CLI's come from the CLI itself (T-131).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> ModelCatalog {
     let claude_exe = find_claude(&chats.roots.home);
     if let Some(exe) = &claude_exe {
@@ -2614,7 +2722,7 @@ pub fn plan_new_local(
 
 /// Starts a new chat in the tool's own CLI (T-011); returns the run id. The chat's id
 /// arrives in the run's `started` event.
-#[tauri::command(async)]
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn start_chat(
     app: AppHandle,
@@ -2819,7 +2927,7 @@ pub(crate) fn new_uuid() -> String {
 
 /// Sends the owner's message into a running reply (T-110); see `ChatRuns::steer`. Returns
 /// the message's id, or `NOT_STEERABLE` when the chat should queue it instead.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn steer_chat_run(
     runs: State<'_, ChatRuns>,
     run_id: String,
@@ -2831,7 +2939,7 @@ pub fn steer_chat_run(
 /// Stops a run and everything it started. A run that already ended is not an error. Returns
 /// whether the run was still live here: when it was not, no `cancelled` event will come, so the
 /// chat ends the reply itself rather than show "Working" forever (T-126).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn cancel_chat_run(runs: State<'_, ChatRuns>, run_id: String) -> bool {
     cancel_run(&runs, &run_id)
 }
@@ -2885,7 +2993,7 @@ fn workers_listening(control: &Control) -> bool {
 
 /// Stops one background task of a chat's run, such as a long command or a subagent (T-055).
 /// The run's process keeps going; the task list updates when the CLI confirms.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn stop_background_task(
     runs: State<'_, ChatRuns>,
     run_id: String,
@@ -2896,7 +3004,7 @@ pub fn stop_background_task(
 
 /// Reconnects one MCP server (connector) of a chat's live run (T-074). Works only while the
 /// run's process is up; the new state arrives as a `mcp_servers` event.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn reconnect_mcp_server(
     runs: State<'_, ChatRuns>,
     run_id: String,
@@ -2906,7 +3014,7 @@ pub fn reconnect_mcp_server(
 }
 
 /// Preview of the handoff or switch-back context that would be sent when switching to `target` (T-046).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_chat_handoff(
     _app: AppHandle,
     chats: State<'_, ChatsState>,
@@ -3016,7 +3124,7 @@ pub fn get_chat_handoff(
 }
 
 /// Live context usage breakdown and reset/compact state for an open chat (T-046).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_chat_context(
     _app: AppHandle,
     chats: State<'_, ChatsState>,
@@ -3187,7 +3295,7 @@ pub fn get_chat_context(
 }
 
 /// Triggers an immediate handoff summary refresh and returns the updated `HandoffInfo` (T-046).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn refresh_chat_handoff(
     app: AppHandle,
     chats: State<'_, ChatsState>,
@@ -3213,7 +3321,7 @@ pub fn refresh_chat_handoff(
 }
 
 /// Switches an open chat to `target` with `carry` (Handoff or Full) and sends `prompt` (T-046).
-#[tauri::command(async)]
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn switch_chat_model(
     app: AppHandle,
@@ -3227,8 +3335,6 @@ pub fn switch_chat_model(
     mode: PermissionMode,
     reset_context: Option<bool>,
 ) -> Result<SwitchChatResult, String> {
-    use super::threads::Segment;
-    use crate::store::model::SwitchCarry;
     let is_reset = reset_context.unwrap_or(false);
 
     if prompt.trim().is_empty() {
@@ -3303,18 +3409,98 @@ pub fn switch_chat_model(
     let folder = thread.folder.clone().or_else(|| chat.folder.clone());
     let now = crate::usage::now_ms();
 
-    // 1. Switch-back to an earlier resumable CLI segment matching (tool, model, source, effort).
-    if !is_reset
-        && let Some(sb) = find_switch_back_candidate(
-            &chats,
-            &thread,
-            validated.tool,
-            &validated.model,
-            validated.source.as_deref(),
-            validated.effort,
-        )
-    {
-        let delta = collect_switch_back_delta(&chats, &thread, validated.tool, &sb.chat_id);
+    let request = SwitchRequest {
+        app: &app,
+        chats: &chats,
+        runs: &runs,
+        tool,
+        id,
+        thread,
+        validated,
+        carry,
+        prompt,
+        mode,
+        is_reset,
+        window,
+        folder,
+        now,
+        current_raw_len,
+        active_via,
+    };
+    let guard = &mut pending_guard;
+    if is_reset {
+        return request.new_session(guard);
+    }
+    if let Some(back) = find_switch_back_candidate(
+        &chats,
+        &request.thread,
+        request.validated.tool,
+        &request.validated.model,
+        request.validated.source.as_deref(),
+        request.validated.effort,
+    ) {
+        return request.back_to_segment(guard, back);
+    }
+    let to = request.validated.tool;
+    if carry == crate::store::model::SwitchCarry::Full && to == tool {
+        match tool {
+            Tool::Hub => return request.in_place_hub(guard),
+            Tool::ClaudeCode | Tool::Codex => return request.in_place_cli(guard),
+            _ => {}
+        }
+    }
+    request.new_session(guard)
+}
+
+/// A checked model switch, ready to start. `switch_chat_model` picks one of its four ways.
+struct SwitchRequest<'a> {
+    app: &'a AppHandle,
+    chats: &'a ChatsState,
+    runs: &'a ChatRuns,
+    tool: Tool,
+    id: String,
+    thread: super::threads::Thread,
+    validated: ValidatedTarget,
+    carry: crate::store::model::SwitchCarry,
+    prompt: String,
+    mode: PermissionMode,
+    is_reset: bool,
+    window: u64,
+    folder: Option<String>,
+    now: u64,
+    current_raw_len: usize,
+    active_via: Option<String>,
+}
+
+impl SwitchRequest<'_> {
+    /// Resumes an earlier CLI session of this chat that ran on the same model, telling it only
+    /// what happened since.
+    fn back_to_segment(
+        self,
+        pending_guard: &mut PendingRunGuard<'_>,
+        sb: SwitchBackMatch,
+    ) -> Result<SwitchChatResult, String> {
+        use super::threads::Segment;
+        use crate::store::model::SwitchCarry;
+        let SwitchRequest {
+            app,
+            chats,
+            runs,
+            tool,
+            id,
+            thread,
+            validated,
+            carry,
+            prompt,
+            mode,
+            window,
+            folder,
+            now,
+            current_raw_len,
+            active_via,
+            ..
+        } = self;
+        let delta = collect_switch_back_delta(chats, &thread, validated.tool, &sb.chat_id);
         let budget = match carry {
             SwitchCarry::Handoff => super::handoff::handoff_budget_chars(window),
             SwitchCarry::Full => super::handoff::full_history_budget_chars(window),
@@ -3325,8 +3511,8 @@ pub fn switch_chat_model(
         let old_raw_len = chats.raw_message_len(validated.tool, &sb.chat_id);
 
         let (cmd, parser, backend_update) = build_resume_switch_cmd(
-            &app,
-            &chats,
+            app,
+            chats,
             validated.tool,
             &sb.chat_id,
             &validated.model,
@@ -3355,9 +3541,9 @@ pub fn switch_chat_model(
         };
         let local = backend_update.backend();
         let run_id = launch_with_reservation(
-            &app,
-            &runs,
-            Some(&mut pending_guard),
+            app,
+            runs,
+            Some(pending_guard),
             validated.tool,
             sb.chat_id.clone(),
             Launch::SwitchResume {
@@ -3369,7 +3555,7 @@ pub fn switch_chat_model(
                 },
             },
             cli_start(
-                &app,
+                app,
                 validated.tool,
                 cmd,
                 parser,
@@ -3385,17 +3571,37 @@ pub fn switch_chat_model(
         if validated.tool != tool || sb.chat_id != id {
             runs.stop_background_of(tool, &id);
         }
-        return Ok(SwitchChatResult {
+        Ok(SwitchChatResult {
             run_id,
             thread_id: thread.id,
             active_tool: validated.tool,
             active_id: Some(sb.chat_id),
             active_via,
-        });
+        })
     }
 
-    // 2. Hub (Plain) -> Hub (Plain) Full history: update source/model in place; Handoff or reset opens a fresh seeded chat.
-    if !is_reset && carry == SwitchCarry::Full && tool == Tool::Hub && validated.tool == Tool::Hub {
+    /// Full history from one Hub model to another: the same chat goes on with the new model.
+    fn in_place_hub(
+        self,
+        pending_guard: &mut PendingRunGuard<'_>,
+    ) -> Result<SwitchChatResult, String> {
+        use super::threads::Segment;
+        use crate::store::model::SwitchCarry;
+        let SwitchRequest {
+            app,
+            chats,
+            runs,
+            tool,
+            id,
+            thread,
+            validated,
+            prompt,
+            folder,
+            now,
+            current_raw_len,
+            active_via,
+            ..
+        } = self;
         let src = validated
             .source
             .as_deref()
@@ -3407,22 +3613,12 @@ pub fn switch_chat_model(
             folder.as_deref().map(Path::new),
             Arc::new(WindowsCredentialStore),
         )?;
-        let (carry_text, carry_tokens) = match carry {
-            SwitchCarry::Handoff => {
-                let seed = build_handoff_seed(&app, &chats, tool, &id, &thread, window);
-                let tokens = super::handoff::estimate_tokens(&seed);
-                (Some(seed), Some(tokens))
-            }
-            SwitchCarry::Full => {
-                let collected = chats.collect_thread_messages(tool, &id)?;
-                let raw_tokens: u64 = collected
-                    .messages
-                    .iter()
-                    .map(|m| super::handoff::estimate_tokens(&m.text))
-                    .sum();
-                (None, Some(raw_tokens))
-            }
-        };
+        let collected = chats.collect_thread_messages(tool, &id)?;
+        let raw_tokens: u64 = collected
+            .messages
+            .iter()
+            .map(|m| super::handoff::estimate_tokens(&m.text))
+            .sum();
         let prev_hub = chats.hub.load(&id)?;
         let prev_left_at = thread.segments.last().and_then(|s| s.left_at_count);
         chats.hub.set_model(&id, src, &validated.model)?;
@@ -3434,11 +3630,11 @@ pub fn switch_chat_model(
             source: validated.source,
             engine: validated.engine,
             effort: None,
-            carry: Some(carry),
-            handoff_text: carry_text,
-            handoff_tokens: carry_tokens,
+            carry: Some(SwitchCarry::Full),
+            handoff_text: None,
+            handoff_tokens: Some(raw_tokens),
             is_switch_back: false,
-            is_reset,
+            is_reset: false,
             started_ms: now,
             start_index: current_raw_len,
             left_at_count: None,
@@ -3450,7 +3646,7 @@ pub fn switch_chat_model(
             let _ = chats.hub.set_model(&id, &prev_hub.source, &prev_hub.model);
             return Err(e);
         }
-        let run_id = match reply_hub(&app, &chats, &runs, &id, prompt, Some(&mut pending_guard)) {
+        let run_id = match reply_hub(app, chats, runs, &id, prompt, Some(pending_guard)) {
             Ok(rid) => rid,
             Err(e) => {
                 let _ = chats.hub.set_model(&id, &prev_hub.source, &prev_hub.model);
@@ -3462,21 +3658,38 @@ pub fn switch_chat_model(
         };
         chats.list();
         let _ = app.emit("chats-changed", ());
-        return Ok(SwitchChatResult {
+        Ok(SwitchChatResult {
             run_id,
             thread_id: thread.id,
             active_tool: Tool::Hub,
             active_id: Some(id),
             active_via,
-        });
+        })
     }
 
-    // 3. Same-tool Full history (Claude Code or Codex, same tool with Carry::Full): resume in place.
-    if !is_reset
-        && matches!(tool, Tool::ClaudeCode | Tool::Codex)
-        && validated.tool == tool
-        && carry == SwitchCarry::Full
-    {
+    /// Full history on the same CLI tool (Claude Code or Codex): its session resumes in place.
+    fn in_place_cli(
+        self,
+        pending_guard: &mut PendingRunGuard<'_>,
+    ) -> Result<SwitchChatResult, String> {
+        use super::threads::Segment;
+        use crate::store::model::SwitchCarry;
+        let SwitchRequest {
+            app,
+            chats,
+            runs,
+            tool,
+            id,
+            thread,
+            validated,
+            prompt,
+            mode,
+            folder,
+            now,
+            current_raw_len,
+            active_via,
+            ..
+        } = self;
         let collected = chats.collect_thread_messages(tool, &id)?;
         let raw_tokens: u64 = collected
             .messages
@@ -3484,8 +3697,8 @@ pub fn switch_chat_model(
             .map(|m| super::handoff::estimate_tokens(&m.text))
             .sum();
         let (cmd, parser, backend_update) = build_resume_switch_cmd(
-            &app,
-            &chats,
+            app,
+            chats,
             tool,
             &id,
             &validated.model,
@@ -3514,9 +3727,9 @@ pub fn switch_chat_model(
         };
         let local = backend_update.backend();
         let run_id = launch_with_reservation(
-            &app,
-            &runs,
-            Some(&mut pending_guard),
+            app,
+            runs,
+            Some(pending_guard),
             tool,
             id.clone(),
             Launch::SwitchResume {
@@ -3527,30 +3740,72 @@ pub fn switch_chat_model(
                     next_segment,
                 },
             },
-            cli_start(&app, tool, cmd, parser, mode, Some(id.clone()), local, None),
+            cli_start(app, tool, cmd, parser, mode, Some(id.clone()), local, None),
         )?;
-        return Ok(SwitchChatResult {
+        Ok(SwitchChatResult {
             run_id,
             thread_id: thread.id,
             active_tool: tool,
             active_id: Some(id),
             active_via,
-        });
+        })
     }
 
-    // 4. Handoff (any tool, same tool included) or cross-tool Full history: seed and start a new session.
-    let seed = match carry {
-        SwitchCarry::Handoff => build_handoff_seed(&app, &chats, tool, &id, &thread, window),
-        SwitchCarry::Full => {
-            let collected = chats.collect_thread_messages(tool, &id)?;
-            let budget = super::handoff::full_history_budget_chars(window);
-            super::handoff::render_full_history(&collected.messages, budget)
+    /// Everything else (a handoff, a reset, or another tool): a new session, seeded with what the
+    /// chat was about.
+    fn new_session(
+        self,
+        pending_guard: &mut PendingRunGuard<'_>,
+    ) -> Result<SwitchChatResult, String> {
+        use crate::store::model::SwitchCarry;
+        let seed = match self.carry {
+            SwitchCarry::Handoff => build_handoff_seed(
+                self.app,
+                self.chats,
+                self.tool,
+                &self.id,
+                &self.thread,
+                self.window,
+            ),
+            SwitchCarry::Full => {
+                let collected = self.chats.collect_thread_messages(self.tool, &self.id)?;
+                let budget = super::handoff::full_history_budget_chars(self.window);
+                super::handoff::render_full_history(&collected.messages, budget)
+            }
+        };
+        if self.validated.tool == Tool::Hub {
+            self.new_hub_session(pending_guard, seed)
+        } else {
+            self.new_cli_session(pending_guard, seed)
         }
-    };
-    let tokens_est = super::handoff::estimate_tokens(&seed);
-    let wrapped = super::handoff::wrap_seeded_prompt(&seed, &prompt);
+    }
 
-    if validated.tool == Tool::Hub {
+    /// `new_session` in a new Hub chat.
+    fn new_hub_session(
+        self,
+        pending_guard: &mut PendingRunGuard<'_>,
+        seed: String,
+    ) -> Result<SwitchChatResult, String> {
+        use super::threads::Segment;
+        let SwitchRequest {
+            app,
+            chats,
+            runs,
+            tool,
+            id,
+            thread,
+            validated,
+            carry,
+            prompt,
+            is_reset,
+            folder,
+            now,
+            current_raw_len,
+            active_via,
+            ..
+        } = self;
+        let tokens_est = super::handoff::estimate_tokens(&seed);
+        let wrapped = super::handoff::wrap_seeded_prompt(&seed, &prompt);
         let src = validated
             .source
             .as_deref()
@@ -3604,9 +3859,9 @@ pub fn switch_chat_model(
             return Err(e);
         }
         let run_id = match launch_with_reservation(
-            &app,
-            &runs,
-            Some(&mut pending_guard),
+            app,
+            runs,
+            Some(pending_guard),
             Tool::Hub,
             hub_chat.id,
             Launch::HubNew(hub_run),
@@ -3632,121 +3887,149 @@ pub fn switch_chat_model(
         runs.stop_background_of(tool, &id);
         chats.list();
         let _ = app.emit("chats-changed", ());
-        return Ok(SwitchChatResult {
+        Ok(SwitchChatResult {
             run_id,
             thread_id: thread.id,
             active_tool: Tool::Hub,
             active_id: Some(active_id),
             active_via,
-        });
+        })
     }
 
-    let (cmd, parser, backend) = if let Some(src) = validated.source.as_deref() {
-        let (mut cmd, parser, backend) = plan_new_local(
-            &chats.roots,
-            find_claude(&chats.roots.home),
-            &validated.local_sources,
-            src,
-            &validated.model,
-            Engine::ClaudeCode,
-            folder.as_deref(),
-            &wrapped,
+    /// `new_session` in a new session of a CLI tool.
+    fn new_cli_session(
+        self,
+        pending_guard: &mut PendingRunGuard<'_>,
+        seed: String,
+    ) -> Result<SwitchChatResult, String> {
+        use super::threads::Segment;
+        let SwitchRequest {
+            app,
+            chats,
+            runs,
+            tool,
+            id,
+            thread,
+            validated,
+            carry,
+            prompt,
             mode,
-            &WindowsCredentialStore,
-        )?;
-        // The new session continues this conversation, so it gets what is left of its cap.
-        if backend.source == "anthropic" {
-            add_budget(&app, &mut cmd, tool, &id);
-        }
-        (cmd, parser, Some(backend))
-    } else if validated.tool == Tool::Codex {
-        let (cmd, parser) = plan_new_codex(
-            &chats.roots,
-            &WindowsCredentialStore,
-            &validated.codex_models,
-            &validated.model,
-            validated.effort,
-            folder.as_deref(),
-            &wrapped,
-            mode,
-        )?;
-        (cmd, parser, None)
-    } else {
-        let (cmd, parser) = plan_new(
-            &chats.roots,
-            find_claude(&chats.roots.home),
-            &validated.agy_models,
-            validated.tool,
-            &validated.model,
-            validated.effort,
-            folder.as_deref(),
-            &wrapped,
-            mode,
-        )?;
-        (cmd, parser, None)
-    };
+            is_reset,
+            folder,
+            now,
+            current_raw_len,
+            active_via,
+            ..
+        } = self;
+        let tokens_est = super::handoff::estimate_tokens(&seed);
+        let wrapped = super::handoff::wrap_seeded_prompt(&seed, &prompt);
+        let (cmd, parser, backend) = if let Some(src) = validated.source.as_deref() {
+            let (mut cmd, parser, backend) = plan_new_local(
+                &chats.roots,
+                find_claude(&chats.roots.home),
+                &validated.local_sources,
+                src,
+                &validated.model,
+                Engine::ClaudeCode,
+                folder.as_deref(),
+                &wrapped,
+                mode,
+                &WindowsCredentialStore,
+            )?;
+            // The new session continues this conversation, so it gets what is left of its cap.
+            if backend.source == "anthropic" {
+                add_budget(app, &mut cmd, tool, &id);
+            }
+            (cmd, parser, Some(backend))
+        } else if validated.tool == Tool::Codex {
+            let (cmd, parser) = plan_new_codex(
+                &chats.roots,
+                &WindowsCredentialStore,
+                &validated.codex_models,
+                &validated.model,
+                validated.effort,
+                folder.as_deref(),
+                &wrapped,
+                mode,
+            )?;
+            (cmd, parser, None)
+        } else {
+            let (cmd, parser) = plan_new(
+                &chats.roots,
+                find_claude(&chats.roots.home),
+                &validated.agy_models,
+                validated.tool,
+                &validated.model,
+                validated.effort,
+                folder.as_deref(),
+                &wrapped,
+                mode,
+            )?;
+            (cmd, parser, None)
+        };
 
-    let next_segment = Segment {
-        tool: validated.tool,
-        chat_id: String::new(),
-        model: validated.model,
-        model_label: validated.label,
-        source: validated.source,
-        engine: validated.engine,
-        effort: validated.effort,
-        carry: Some(carry),
-        handoff_text: Some(seed),
-        handoff_tokens: Some(tokens_est),
-        is_switch_back: false,
-        is_reset,
-        started_ms: now,
-        start_index: 0,
-        left_at_count: None,
-    };
-    let budget_ids = if is_reset {
-        Vec::new()
-    } else {
-        subagent_budget_ids_for_thread(&thread)
-    };
-    // The conversation keeps its team across a model switch and a reset.
-    let team = chat_team(&app, tool, &id);
-    let local = backend.clone();
-    let run_id = launch_with_reservation(
-        &app,
-        &runs,
-        Some(&mut pending_guard),
-        validated.tool,
-        String::new(),
-        Launch::SwitchNew {
-            backend,
-            switch: PendingSwitch {
-                thread_id: thread.id.clone(),
-                left_at_count: current_raw_len,
-                next_segment,
-            },
-        },
-        cli_start_with_budget(
-            &app,
+        let next_segment = Segment {
+            tool: validated.tool,
+            chat_id: String::new(),
+            model: validated.model,
+            model_label: validated.label,
+            source: validated.source,
+            engine: validated.engine,
+            effort: validated.effort,
+            carry: Some(carry),
+            handoff_text: Some(seed),
+            handoff_tokens: Some(tokens_est),
+            is_switch_back: false,
+            is_reset,
+            started_ms: now,
+            start_index: 0,
+            left_at_count: None,
+        };
+        let budget_ids = if is_reset {
+            Vec::new()
+        } else {
+            subagent_budget_ids_for_thread(&thread)
+        };
+        // The conversation keeps its team across a model switch and a reset.
+        let team = chat_team(app, tool, &id);
+        let local = backend.clone();
+        let run_id = launch_with_reservation(
+            app,
+            runs,
+            Some(pending_guard),
             validated.tool,
-            cmd,
-            parser,
-            mode,
-            None,
-            local,
-            budget_ids,
-            team,
-        ),
-    )?;
-    // The switch started a new CLI session, so end the old session's background workers now
-    // that launch succeeded (T-127; a failed switch keeps them alive).
-    runs.stop_background_of(tool, &id);
-    Ok(SwitchChatResult {
-        run_id,
-        thread_id: thread.id,
-        active_tool: validated.tool,
-        active_id: None,
-        active_via,
-    })
+            String::new(),
+            Launch::SwitchNew {
+                backend,
+                switch: PendingSwitch {
+                    thread_id: thread.id.clone(),
+                    left_at_count: current_raw_len,
+                    next_segment,
+                },
+            },
+            cli_start_with_budget(
+                app,
+                validated.tool,
+                cmd,
+                parser,
+                mode,
+                None,
+                local,
+                budget_ids,
+                team,
+            ),
+        )?;
+        // The switch started a new CLI session, so end the old session's background workers now
+        // that launch succeeded (T-127; a failed switch keeps them alive).
+        runs.stop_background_of(tool, &id);
+        Ok(SwitchChatResult {
+            run_id,
+            thread_id: thread.id,
+            active_tool: validated.tool,
+            active_id: None,
+            active_via,
+        })
+    }
 }
 
 struct ValidatedTarget {

@@ -194,8 +194,20 @@ pub struct Task {
     /// app (tool loop, API, mock), whose output is read-only.
     #[serde(default)]
     pub takeoverable: bool,
+    /// When the agent's run ended (T-175). `updated_at` moves on after that (review note, merge,
+    /// finish), so it can't say how long the agent worked. Old snapshots don't have it.
+    #[serde(default)]
+    pub ended_at: Option<u64>,
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+impl Task {
+    /// Notes the end of the agent's run, once: a later change of status keeps the first time.
+    /// Called wherever a task leaves Queued, Running or Blocked for good.
+    pub(super) fn end_run(&mut self, now: u64) {
+        self.ended_at.get_or_insert(now);
+    }
 }
 
 /// Live state of one worker agent participating in a job.

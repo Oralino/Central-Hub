@@ -2,38 +2,44 @@
 // paragraphs, bold, lists, headings, inline code, code boxes, tables, quotes and links.
 // Used by ChatView's Reply. Raw HTML in a reply is never rendered (react-markdown's default),
 // and links open in the system browser through the opener plugin, never inside the app.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { MdTd, MdTh, PreBlock, TableBlock, TableRow } from "../files/MarkdownBlocks";
 import { InLink, InlineCode } from "../files/PathChip";
 import { useChatFolder } from "../files/folderContext";
 import { localImagePath } from "../files/directives";
 import { files } from "../files/client";
+import { openLink, useOpenExternal } from "../lib/useOpenExternal";
 
-/** Opens http(s) and mailto links outside the app; anything else is ignored. */
-function openLink(href: string | undefined) {
-  if (!href || !/^(https?:|mailto:)/i.test(href)) return;
-  if ("__TAURI_INTERNALS__" in window) void openUrl(href).catch(() => undefined);
-  else window.open(href, "_blank", "noopener,noreferrer");
+/** A link that opens outside the app, or says why it couldn't. */
+function ExternalLink({ href, className, children }: { href?: string; className: string; children: ReactNode }) {
+  const openExternal = useOpenExternal();
+  return (
+    <a
+      href={href}
+      title={href}
+      onClick={(e) => {
+        e.preventDefault();
+        openExternal(() => openLink(href));
+      }}
+      className={className}
+    >
+      {children}
+    </a>
+  );
 }
 
 const components: Components = {
   p: ({ children }) => <p className="my-3 first:mt-0 last:mb-0">{children}</p>,
   strong: ({ children }) => <strong className="font-semibold text-text">{children}</strong>,
   a: ({ href, children }) => (
-    <a
+    <ExternalLink
       href={href}
-      title={href}
-      onClick={(e) => {
-        e.preventDefault();
-        openLink(href);
-      }}
       className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
     >
       <InLink.Provider value>{children}</InLink.Provider>
-    </a>
+    </ExternalLink>
   ),
   h1: ({ children }) => <h3 className="mt-5 mb-2 font-sans text-[18px] font-semibold first:mt-0">{children}</h3>,
   h2: ({ children }) => <h3 className="mt-5 mb-2 font-sans text-[16px] font-semibold first:mt-0">{children}</h3>,
@@ -49,17 +55,12 @@ const components: Components = {
     // The app's content policy blocks pictures from the web, so one would show as a broken image.
     // A named link in its place says what it is and opens in the browser.
     src && /^https?:/i.test(src) ? (
-      <a
+      <ExternalLink
         href={src}
-        title={src}
-        onClick={(e) => {
-          e.preventDefault();
-          openLink(src);
-        }}
         className="my-3 block w-fit max-w-full truncate rounded-lg border border-line px-3 py-2 text-[13px] text-text-secondary underline underline-offset-2 hover:text-text"
       >
         {alt?.trim() || "Picture"} · image from the web, opens in your browser
-      </a>
+      </ExternalLink>
     ) : src && !/^data:/i.test(src) ? (
       <LocalImage src={src} alt={alt ?? ""} />
     ) : (

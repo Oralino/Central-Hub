@@ -6,7 +6,7 @@ const TAG = /<next-prompt>([\s\S]*?)<\/next-prompt>/g;
 /** While a reply streams: a tag not closed yet, or its opening still arriving (`<next-pr`). */
 const OPEN_TAG = "<next-prompt>";
 const OPEN_TAIL = /<next-prompt>(?![\s\S]*<\/next-prompt>)[\s\S]*$/;
-/** The name a new chat's model gives itself in its first line (T-175, `chats/names.rs`). */
+/** The name a new chat's model gives itself in its first line (T-186, `chats/names.rs`). */
 const TITLE_LINE = /^\s*<chat-title>[\s\S]*?<\/chat-title>\s*/;
 const TITLE_TAG = "<chat-title>";
 

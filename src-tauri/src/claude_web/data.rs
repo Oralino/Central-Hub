@@ -164,36 +164,40 @@ pub fn parse_explore(blob: &str) -> Result<ExploreData, String> {
 /// it again. One read at a time. Called when the Explore screen opens.
 #[tauri::command]
 pub async fn claude_explore_read(app: AppHandle) -> Result<ExploreData, String> {
-    static ONE: std::sync::OnceLock<tauri::async_runtime::Mutex<()>> = std::sync::OnceLock::new();
-    let _turn = ONE
-        .get_or_init(|| tauri::async_runtime::Mutex::new(()))
-        .lock()
+    crate::guard::answered(async move {
+        static ONE: std::sync::OnceLock<tauri::async_runtime::Mutex<()>> =
+            std::sync::OnceLock::new();
+        let _turn = ONE
+            .get_or_init(|| tauri::async_runtime::Mutex::new(()))
+            .lock()
+            .await;
+        let window = app
+            .get_window("main")
+            .ok_or("The main window isn't ready.")?;
+        if let Some(old) = app.get_webview(READER) {
+            let _ = old.close();
+        }
+        let builder = WebviewBuilder::new(READER, WebviewUrl::External(Section::Explore.url()))
+            .incognito(true)
+            .on_navigation(host_allowed)
+            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+            .on_download(|_, _| false);
+        let wv = window
+            .add_child(
+                builder,
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(1.0, 1.0),
+            )
+            .map_err(|e| format!("Couldn't start the Explore reader: {e}"))?;
+        let _ = wv.hide();
+        let outcome = poll(&app, READER, EXPLORE_JS, |v| {
+            v["blob"].as_str().map(str::to_string)
+        })
         .await;
-    let window = app
-        .get_window("main")
-        .ok_or("The main window isn't ready.")?;
-    if let Some(old) = app.get_webview(READER) {
-        let _ = old.close();
-    }
-    let builder = WebviewBuilder::new(READER, WebviewUrl::External(Section::Explore.url()))
-        .incognito(true)
-        .on_navigation(host_allowed)
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-        .on_download(|_, _| false);
-    let wv = window
-        .add_child(
-            builder,
-            LogicalPosition::new(0.0, 0.0),
-            LogicalSize::new(1.0, 1.0),
-        )
-        .map_err(|e| format!("Couldn't start the Explore reader: {e}"))?;
-    let _ = wv.hide();
-    let outcome = poll(&app, READER, EXPLORE_JS, |v| {
-        v["blob"].as_str().map(str::to_string)
+        let _ = wv.close();
+        parse_explore(&outcome.ok_or("Explore didn't load in time. Check your connection.")?)
     })
-    .await;
-    let _ = wv.close();
-    parse_explore(&outcome.ok_or("Explore didn't load in time. Check your connection.")?)
+    .await
 }
 
 /// Finds the page's data blob (it has `viewerPath` in it).
@@ -302,52 +306,55 @@ fn parse_row(title: &str, row: &str) -> (Option<String>, Option<String>, Option<
 /// hidden or shown). Called by `ClaudeArtifactsView`.
 #[tauri::command]
 pub async fn claude_artifacts_read(app: AppHandle) -> Result<MyArtifacts, String> {
-    if app.get_webview(LABEL).is_none() {
-        return Err("The Claude page isn't open.".into());
-    }
-    let seen = poll(&app, LABEL, ARTIFACTS_JS, |v| {
-        let state = v["state"].as_str()?;
-        (state == "signedOut" || (v["ready"].as_bool() == Some(true) && v["items"].is_array()))
-            .then(|| v.clone())
+    crate::guard::answered(async move {
+        if app.get_webview(LABEL).is_none() {
+            return Err("The Claude page isn't open.".into());
+        }
+        let seen = poll(&app, LABEL, ARTIFACTS_JS, |v| {
+            let state = v["state"].as_str()?;
+            (state == "signedOut" || (v["ready"].as_bool() == Some(true) && v["items"].is_array()))
+                .then(|| v.clone())
+        })
+        .await
+        .ok_or("Your artifacts didn't load in time.")?;
+        if seen["state"] == "signedOut" {
+            return Ok(MyArtifacts {
+                signed_out: true,
+                items: vec![],
+            });
+        }
+        let mut items = Vec::new();
+        for it in seen["items"].as_array().into_iter().flatten() {
+            let (Some(title), Some(href)) = (it["title"].as_str(), it["href"].as_str()) else {
+                continue;
+            };
+            let Ok(url) = tauri::Url::parse(href) else {
+                continue;
+            };
+            if !host_allowed(&url) || !url.path().starts_with("/artifact/") {
+                continue;
+            }
+            let (kind, date, access) = parse_row(title, it["row"].as_str().unwrap_or(""));
+            let thumb = it["thumb"]
+                .as_str()
+                .and_then(|t| tauri::Url::parse(t).ok())
+                .filter(|t| t.scheme() == "https" && host_allowed(t))
+                .map(|t| t.to_string());
+            items.push(MyArtifact {
+                title: title.to_string(),
+                url: url.to_string(),
+                kind,
+                date,
+                access,
+                thumb,
+            });
+        }
+        Ok(MyArtifacts {
+            signed_out: false,
+            items,
+        })
     })
     .await
-    .ok_or("Your artifacts didn't load in time.")?;
-    if seen["state"] == "signedOut" {
-        return Ok(MyArtifacts {
-            signed_out: true,
-            items: vec![],
-        });
-    }
-    let mut items = Vec::new();
-    for it in seen["items"].as_array().into_iter().flatten() {
-        let (Some(title), Some(href)) = (it["title"].as_str(), it["href"].as_str()) else {
-            continue;
-        };
-        let Ok(url) = tauri::Url::parse(href) else {
-            continue;
-        };
-        if !host_allowed(&url) || !url.path().starts_with("/artifact/") {
-            continue;
-        }
-        let (kind, date, access) = parse_row(title, it["row"].as_str().unwrap_or(""));
-        let thumb = it["thumb"]
-            .as_str()
-            .and_then(|t| tauri::Url::parse(t).ok())
-            .filter(|t| t.scheme() == "https" && host_allowed(t))
-            .map(|t| t.to_string());
-        items.push(MyArtifact {
-            title: title.to_string(),
-            url: url.to_string(),
-            kind,
-            date,
-            access,
-            thumb,
-        });
-    }
-    Ok(MyArtifacts {
-        signed_out: false,
-        items,
-    })
 }
 
 /// Collects the artifact links on the Artifacts page with the text of their row.
@@ -438,49 +445,52 @@ fn trim_source(html: &str) -> String {
 /// page can be several MB on one line. Private artifacts return 403 and are an error here.
 #[tauri::command]
 pub async fn claude_artifact_source(id: String, ver: String) -> Result<ArtifactSource, String> {
-    if !valid_id(&id) || !valid_ver(&ver) {
-        return Err("That artifact address isn't valid.".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let url = format!("https://{id}.frame.claudeusercontent.com/_f/{ver}/");
-        let tmp = std::env::temp_dir().join(format!("hub-artifact-{id}.html"));
-        let curl = std::path::PathBuf::from(
-            std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()),
-        )
-        .join("System32")
-        .join("curl.exe");
-        let args: Vec<std::ffi::OsString> = [
-            "-sS",
-            "--fail",
-            "--max-time",
-            "25",
-            "--max-filesize",
-            "8000000",
-            "-o",
-        ]
-        .iter()
-        .map(Into::into)
-        .chain([tmp.clone().into_os_string(), url.into()])
-        .collect();
-        let ran = crate::providers::process::run_collect(
-            &curl,
-            args,
-            Duration::from_secs(30),
-            "the artifact download",
-        );
-        let bytes = std::fs::read(&tmp);
-        let _ = std::fs::remove_file(&tmp);
-        ran.map_err(|e| format!("Couldn't download this artifact's code: {e}"))?;
-        let html = String::from_utf8_lossy(&bytes.map_err(|e| e.to_string())?).into_owned();
-        let kept = trim_source(&html);
-        Ok(ArtifactSource {
-            total_bytes: html.len(),
-            kept_bytes: kept.len(),
-            html: kept,
+    crate::guard::answered(async move {
+        if !valid_id(&id) || !valid_ver(&ver) {
+            return Err("That artifact address isn't valid.".into());
+        }
+        tauri::async_runtime::spawn_blocking(move || {
+            let url = format!("https://{id}.frame.claudeusercontent.com/_f/{ver}/");
+            let tmp = std::env::temp_dir().join(format!("hub-artifact-{id}.html"));
+            let curl = std::path::PathBuf::from(
+                std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()),
+            )
+            .join("System32")
+            .join("curl.exe");
+            let args: Vec<std::ffi::OsString> = [
+                "-sS",
+                "--fail",
+                "--max-time",
+                "25",
+                "--max-filesize",
+                "8000000",
+                "-o",
+            ]
+            .iter()
+            .map(Into::into)
+            .chain([tmp.clone().into_os_string(), url.into()])
+            .collect();
+            let ran = crate::providers::process::run_collect(
+                &curl,
+                args,
+                Duration::from_secs(30),
+                "the artifact download",
+            );
+            let bytes = std::fs::read(&tmp);
+            let _ = std::fs::remove_file(&tmp);
+            ran.map_err(|e| format!("Couldn't download this artifact's code: {e}"))?;
+            let html = String::from_utf8_lossy(&bytes.map_err(|e| e.to_string())?).into_owned();
+            let kept = trim_source(&html);
+            Ok(ArtifactSource {
+                total_bytes: html.len(),
+                kept_bytes: kept.len(),
+                html: kept,
+            })
         })
+        .await
+        .map_err(|e| e.to_string())?
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

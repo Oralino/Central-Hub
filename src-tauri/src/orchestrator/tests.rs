@@ -278,6 +278,11 @@ fn e2e_mock_provider_two_workers_produces_reviewable_job_branch() {
     let final_job = state.get_job(&job.id).unwrap();
     assert_eq!(final_job.status, JobStatus::Completed);
     assert!(final_job.tasks.iter().all(|t| t.status == TaskStatus::Done));
+    // Each run's end was noted when the worker stopped (T-175).
+    assert!(final_job.tasks.iter().all(|t| {
+        t.ended_at
+            .is_some_and(|e| e >= t.created_at && e <= t.updated_at)
+    }));
     assert_eq!(
         final_job.total_usage.total(),
         final_job.tasks.iter().map(|t| t.usage.total()).sum::<u64>()
@@ -1616,6 +1621,41 @@ fn raw_model_orchestrator_returning_final_without_finish_job_still_finalizes() {
         done.summary.as_deref(),
         Some("Done without calling finish_job.")
     );
+}
+
+#[test]
+fn a_crashed_orchestrator_ends_its_job_with_the_reason() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    state.set_orchestrator_launcher(Arc::new(ScriptedLauncher {
+        factory: Box::new(|_| panic!("test: the orchestrator's thread crashes")),
+    }));
+    let request = StartJobRequest {
+        goal: "Crash".into(),
+        repo_path: repo.to_string_lossy().into_owned(),
+        orchestrator_provider: Some("ollama".into()),
+        orchestrator_model: Some("m".into()),
+        workers: vec![WorkerSpec {
+            id: "w1".into(),
+            role: "Builder".into(),
+            provider: "mock".into(),
+            model: "mock-1".into(),
+            effort: None,
+            harness: None,
+            tool: None,
+            role_kind: None,
+        }],
+        ..Default::default()
+    };
+    let job = state.create_job(request, collect_sink().0).unwrap();
+    assert!(
+        state
+            .wait_for_job_idle(&job.id, Duration::from_secs(10))
+            .unwrap()
+    );
+    let done = state.get_job(&job.id).unwrap();
+    assert_eq!(done.status, JobStatus::Failed);
+    assert!(done.error.unwrap().contains("problem"));
 }
 
 // ---- Blocked state (T-090) ----

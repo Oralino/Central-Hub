@@ -124,7 +124,7 @@ const index: ChatIndex = {
 };
 
 const mockArchived = new Set<string>();
-/** chatKey -> the owner's name (T-175). */
+/** chatKey -> the owner's name (T-186). */
 const mockNames = new Map<string, string>();
 const named = (c: ChatSummary): ChatSummary => ({ ...c, title: mockNames.get(chatKey(c)) ?? c.title });
 const mockDeleted = new Set<string>();

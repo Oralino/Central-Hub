@@ -4,7 +4,7 @@
 // is kept in localStorage (folder keys, tool rows and whether Chats is open; never titles).
 // T-050 adds row Archive / Delete actions (hover/focus `···` & right-click menu), a Delete
 // confirmation Dialog, and an Archived sidebar view to inspect and unarchive chats.
-// T-175 adds Rename to the same menus; the name is Central's own (`rename_chat`).
+// T-186 adds Rename to the same menus; the name is Central's own (`rename_chat`).
 import { refreshWorktrees, useWorktrees, worktreeFor } from "./worktrees";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "./client";

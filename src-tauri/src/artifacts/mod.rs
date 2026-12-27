@@ -19,6 +19,7 @@ mod slides_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::files::percent_decode;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -920,17 +921,17 @@ pub fn commit_diff(root: &Path, sha: &str) -> Result<DiffResult, String> {
 // ---------------------------------------------------------------------------------------
 // Commands
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_tree(root: String) -> Result<TreeListing, String> {
     list_tree(&resolve_root(&root)?, MAX_TREE_FILES)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_read_file(root: String, path: String) -> Result<FileContent, String> {
     read_file(&resolve_root(&root)?, &path)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_write_file(
     root: String,
     path: String,
@@ -940,7 +941,7 @@ pub fn artifact_write_file(
     write_file(&resolve_root(&root)?, &path, &text, expected_modified_ms)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_diff(
     root: String,
     base: Option<String>,
@@ -949,7 +950,7 @@ pub fn artifact_diff(
     diff(&resolve_root(&root)?, base.as_deref(), path.as_deref())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_revert_hunk(
     state: State<'_, ArtifactsState>,
     root: String,
@@ -958,7 +959,7 @@ pub fn artifact_revert_hunk(
     revert_hunk(&resolve_root(&root)?, &state.patches_dir, &patch)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_reapply_hunk(
     state: State<'_, ArtifactsState>,
     root: String,
@@ -967,24 +968,24 @@ pub fn artifact_reapply_hunk(
     reapply_hunk(&resolve_root(&root)?, &state.patches_dir, &backup_id)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_git_log(root: String, limit: Option<usize>) -> Result<GitLog, String> {
     git_log(&resolve_root(&root)?, limit.unwrap_or(200))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_commit(root: String, sha: String) -> Result<CommitDetail, String> {
     commit_detail(&resolve_root(&root)?, &sha)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_commit_diff(root: String, sha: String) -> Result<DiffResult, String> {
     commit_diff(&resolve_root(&root)?, &sha)
 }
 
 /// Asks where to save (the Windows Save dialog) and writes the artifact's text there.
 /// Returns false when the owner cancelled.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_download(
     app: tauri::AppHandle,
     file_name: String,
@@ -995,7 +996,7 @@ pub fn artifact_download(
 
 /// Like `artifact_download`, for binary exports (an image as PNG, T-070). The bytes are
 /// the raw request body; the suggested name is in the `x-file-name` header.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_download_bytes(
     app: tauri::AppHandle,
     request: tauri::ipc::Request<'_>,
@@ -1010,27 +1011,6 @@ pub fn artifact_download_bytes(
         .map(percent_decode)
         .unwrap_or_else(|| "export".into());
     save_as(&app, &name, bytes)
-}
-
-/// `%XX` escapes back to bytes (the UI sends the name with encodeURIComponent).
-pub(crate) fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && s.is_char_boundary(i + 3)
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
-        {
-            out.push(v);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn save_as(app: &tauri::AppHandle, file_name: &str, bytes: &[u8]) -> Result<bool, String> {
@@ -1056,7 +1036,7 @@ fn save_as(app: &tauri::AppHandle, file_name: &str, bytes: &[u8]) -> Result<bool
 }
 
 /// Opens a file of the artifact (or, with no path, its folder) in its Windows app.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_open_external(
     app: tauri::AppHandle,
     root: String,

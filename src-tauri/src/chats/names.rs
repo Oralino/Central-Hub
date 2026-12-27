@@ -1,4 +1,4 @@
-//! Chat names Central keeps itself (T-175): the ones the owner typed and the ones a new chat's
+//! Chat names Central keeps itself (T-186): the ones the owner typed and the ones a new chat's
 //! model gave itself. Persisted in `<app data>/chat-names.json`, keyed like the archive index.
 //! The other tools' chat files are never written, so their own titles stay as they were.
 

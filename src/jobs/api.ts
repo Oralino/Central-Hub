@@ -80,6 +80,8 @@ export interface Task {
   held?: boolean;
   /** The agent is a process the hub can hold; false for agents that run inside the app (T-094). */
   takeoverable?: boolean;
+  /** When the agent's run ended (T-175). Absent while it runs, and on tasks saved before it. */
+  endedAt?: number | null;
   createdAt: string | number;
   updatedAt: string | number;
 }

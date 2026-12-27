@@ -9,9 +9,10 @@ mod probe;
 #[cfg(test)]
 mod tests;
 
+use crate::providers::now_ms;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -185,13 +186,6 @@ pub fn is_ollama(name: &str) -> bool {
     name.starts_with("ollama")
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 fn mb(bytes: u64) -> u64 {
     bytes.div_ceil(MB)
 }
@@ -339,19 +333,21 @@ pub fn start(app: AppHandle) {
         .spawn(move || {
             let own = std::process::id();
             loop {
-                let procs = probe::processes();
-                refresh_ollama_models(&procs);
-                let now = sample(
-                    &mut state(),
-                    own,
-                    &procs,
-                    &probe::private_bytes,
-                    &|job: &Job| job.pids(),
-                    crate::system::read_ram(),
-                    cfg!(windows),
-                    Instant::now(),
-                );
-                let _ = app.emit(EVENT, &now);
+                crate::guard::caught("the memory sampler", || {
+                    let procs = probe::processes();
+                    refresh_ollama_models(&procs);
+                    let now = sample(
+                        &mut state(),
+                        own,
+                        &procs,
+                        &probe::private_bytes,
+                        &|job: &Job| job.pids(),
+                        crate::system::read_ram(),
+                        cfg!(windows),
+                        Instant::now(),
+                    );
+                    let _ = app.emit(EVENT, &now);
+                });
                 std::thread::sleep(TICK);
             }
         })

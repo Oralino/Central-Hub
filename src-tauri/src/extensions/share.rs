@@ -14,10 +14,9 @@ use super::writer::raw_mcp_entry;
 
 /// Reads the sharing settings; a missing or broken file means nothing is shared.
 pub fn load(path: &Path) -> Shares {
-    std::fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v.get("shared").cloned())
+    crate::store::io::load_or_default::<Value>(path)
+        .get("shared")
+        .cloned()
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default()
 }
@@ -26,13 +25,8 @@ pub fn load(path: &Path) -> Shares {
 pub fn save(path: &Path, shares: &Shares) -> Result<(), String> {
     let body =
         serde_json::to_vec_pretty(&json!({ "shared": shares })).map_err(|e| e.to_string())?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("Couldn't save sharing settings: {e}."))?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, body).map_err(|e| format!("Couldn't save sharing settings: {e}."))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("Couldn't save sharing settings: {e}."))
+    crate::store::io::write_atomic_verified(path, &body)
+        .map_err(|e| format!("Couldn't save sharing settings: {e}"))
 }
 
 /// Updates one extension's sharing. Only MCP servers can be shared, and never with the

@@ -1,6 +1,6 @@
 [package]
 name = "central-hub"
-version = "0.1.12"
+version = "0.1.13"
 description = "Central desktop app"
 authors = ["Oralino"]
 edition = "2024"
@@ -73,5 +73,5 @@ windows-sys = { version = "0.61", features = [
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# No `panic = "abort"`: the crash guards (`catch_unwind`, drop guards) need unwinding (T-179).
 strip = true

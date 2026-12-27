@@ -1,10 +1,10 @@
 import ProjectsTree from "../chats/ProjectsTree";
 import { SidebarResizer } from "./SidebarResizer";
 import type { ChatRef, ChatSummary } from "../chats/api";
-import { Badge, Button, Kbd, NavItem, StatusDot, Wordmark } from "../ui";
+import { Badge, Button, Kbd, NavItem, SectionHeader, StatusDot, Wordmark } from "../ui";
 
-// Left sidebar (DESIGN.md v2 "Layout", mockups/02-chat.png): logo, new chat, nav, projects with
-// their chats, loose chats, settings. Projects and chats come from other tools' history
+// Left sidebar (DESIGN.md v2 "Layout", mockups/02-chat.png): logo, new chat, nav, Claude's own pages,
+// projects with their chats, loose chats, settings. Projects and chats come from other tools' history
 // (ProjectsTree, T-009). Its width is set by dragging the right edge (SidebarResizer, T-022).
 export type View = "chat" | "jobs" | "needsyou" | "roster" | "extensions" | "usage" | "explore" | "claude-artifacts";
 
@@ -126,7 +126,11 @@ export default function Sidebar({
           onClick={() => onView("extensions")}
         />
         <NavItem icon="usage" label="Usage" current={view === "usage"} onClick={() => onView("usage")} />
-        {/* T-088: Claude's own claude.ai pages, shown in a web view (not the side-panel artifacts). */}
+      </div>
+
+      {/* Claude's own claude.ai pages (T-088), apart from Central's (T-178). */}
+      <div data-sidebar-box className="flex shrink-0 flex-col gap-px">
+        <SectionHeader title="From Claude" className="px-1.5 pt-3 pb-1.5" />
         <NavItem icon="globe" label="Explore" current={view === "explore"} onClick={() => onView("explore")} />
         <NavItem
           icon="layers"

@@ -4,12 +4,13 @@ import { Button, ProviderMark, SectionHeader, toProvider } from "../ui";
 import { formatDuration, toTimestampMs } from "../lib/time";
 import type { AgentState, Job, Task, TaskStatus } from "./api";
 import { isJobActive, isOrchestratorAgent, jobSpan } from "./display";
+import { placeBars, taskEndMs } from "./timelineBars";
 
 const TICK_STEPS_MIN = [1, 2, 5, 10, 15, 30, 60, 120, 240];
 const TARGET_TICKS = 5;
 const MIN_BAR_PCT = 1.5;
 
-type Bar = { task: Task; leftPct: number; widthPct: number };
+type Bar = { task: Task; leftPct: number; widthPct: number; durationMs: number };
 
 export function JobTimeline({
   job,
@@ -103,7 +104,6 @@ export function JobTimeline({
               leadPct={leadPct}
               tickPcts={tickPcts}
               nowPct={nowPct}
-              nowMs={nowMs}
               selected={selected}
               onToggle={() => onAgent(selected ? null : agent.id)}
             />
@@ -126,7 +126,6 @@ function TimelineRow({
   leadPct,
   tickPcts,
   nowPct,
-  nowMs,
   selected,
   onToggle,
 }: {
@@ -136,7 +135,6 @@ function TimelineRow({
   leadPct: number | null;
   tickPcts: number[];
   nowPct: number | null;
-  nowMs: number;
   selected: boolean;
   onToggle: () => void;
 }) {
@@ -176,8 +174,8 @@ function TimelineRow({
             style={{ width: `${leadPct}%` }}
           />
         )}
-        {bars.map(({ task, leftPct, widthPct }) => (
-          <TaskBar key={task.id} task={task} leftPct={leftPct} widthPct={widthPct} nowMs={nowMs} />
+        {bars.map((bar) => (
+          <TaskBar key={bar.task.id} {...bar} />
         ))}
         {nowPct !== null && (
           <span
@@ -200,39 +198,42 @@ const BAR_STYLE: Record<Exclude<TaskStatus, "queued">, string> = {
   cancelled: "border-transparent bg-line-strong text-text-muted",
 };
 
-function TaskBar({ task, leftPct, widthPct, nowMs }: { task: Task; leftPct: number; widthPct: number; nowMs: number }) {
+function TaskBar({ task, leftPct, widthPct, durationMs }: Bar) {
   const status = task.status === "queued" ? "running" : task.status;
-  const from = toTimestampMs(task.createdAt);
-  const to = task.status === "running" || task.status === "blocked" ? nowMs : toTimestampMs(task.updatedAt);
-  const duration = formatDuration(Math.max(0, to - from));
-  const description = `${task.id} ${task.title}, ${status}, ${duration}`;
+  const description = `${task.id} ${task.title}, ${status}, ${formatDuration(durationMs)}`;
   return (
     <div
       role="listitem"
       title={description}
       aria-label={description}
-      className={`absolute top-1/2 flex h-4.5 -translate-y-1/2 items-center overflow-hidden rounded-xs border px-1.5 text-[11px] whitespace-nowrap ${BAR_STYLE[status]}`}
-      style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+      className={`absolute top-1/2 flex h-4.5 -translate-y-1/2 items-center overflow-hidden rounded-xs border text-[11px] whitespace-nowrap ${BAR_STYLE[status]}`}
+      // The 2px keep a task apart from the one its agent took right after it.
+      style={{ left: `${leftPct}%`, width: `calc(${widthPct}% - 2px)` }}
     >
-      <span className="truncate">{task.title}</span>
+      {/* The padding sits in here, so a very short bar can be narrower than it. */}
+      <span className="min-w-0 truncate px-1.5">{task.title}</span>
     </div>
   );
 }
 
+/** An agent's tasks as bars, in the order it worked on them. Called for each row by JobTimeline. */
 function barsFor(
   agent: AgentState,
   tasks: Task[],
   { startMs, nowMs, pct }: { startMs: number; nowMs: number; pct: (ms: number) => number },
 ): Bar[] {
-  return tasks
+  const spans = tasks
     .filter((task) => task.assigneeId === agent.id && task.status !== "queued")
     .map((task) => {
       const from = Math.max(startMs, toTimestampMs(task.createdAt) || startMs);
-      const to =
-        task.status === "running" || task.status === "blocked" ? nowMs : Math.max(from, toTimestampMs(task.updatedAt));
-      const leftPct = pct(from);
-      return { task, leftPct, widthPct: Math.max(MIN_BAR_PCT, Math.min(100 - leftPct, pct(to) - leftPct)) };
-    });
+      return { task, from, to: Math.max(from, taskEndMs(task, tasks, nowMs)) };
+    })
+    .sort((a, b) => a.from - b.from);
+  const places = placeBars(
+    spans.map(({ from, to }) => ({ fromPct: pct(from), toPct: pct(to) })),
+    MIN_BAR_PCT,
+  );
+  return spans.map(({ task, from, to }, i) => ({ task, durationMs: to - from, ...places[i] }));
 }
 
 /** The smallest step in TICK_STEPS_MIN that gives at most TARGET_TICKS intervals. */

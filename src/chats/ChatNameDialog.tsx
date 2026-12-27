@@ -1,4 +1,4 @@
-// Renames a chat (T-175), from a chat row's menu in the sidebar (`ProjectsTree`). The name is kept
+// Renames a chat (T-186), from a chat row's menu in the sidebar (`ProjectsTree`). The name is kept
 // by Central only; "Use original name" drops it again.
 import { useEffect, useState } from "react";
 import { Button, Dialog, Field } from "../ui";

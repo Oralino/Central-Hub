@@ -65,4 +65,4 @@ const mock: typeof real = {
   deleteAttachment: () => Promise.resolve(),
 };
 
-export const composerApi: typeof real = "__TAURI_INTERNALS__" in window ? real : mock;
+export const composerApi: typeof real = !import.meta.env.DEV || "__TAURI_INTERNALS__" in window ? real : mock;

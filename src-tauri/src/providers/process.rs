@@ -365,7 +365,7 @@ fn start_inner(
                             });
                         }
                     }
-                    if pending.len() > MAX_LINE {
+                    if pending.len() > MAX_STDERR_LINE {
                         pending.clear(); // a runaway line without a newline
                     }
                 }
@@ -441,7 +441,7 @@ fn start_inner(
         let mut init_only = false;
         if let Some(out) = stdout {
             let mut reader = BufReader::new(out);
-            while let Ok(Some(bytes)) = read_capped_line(&mut reader, MAX_LINE) {
+            while let Ok(Some(bytes)) = read_capped_line(&mut reader, MAX_LINE, limits.raw_lines) {
                 *watch.last_output.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                 if ended && ctl.is_none() {
                     continue; // keep draining so the CLI never blocks on a full pipe
@@ -676,12 +676,21 @@ struct Watch {
 
 /// Enforces `Limits` until the process exits: no output for `idle`, or still running
 /// `grace` after the reply ended, terminates the job.
-/// Longest stdout line kept; a longer one is drained to its newline and dropped.
-const MAX_LINE: usize = 256 * 1024;
+/// Longest stdout line kept. Room for a CLI's JSON event with a whole file or a screenshot in it:
+/// losing one can hide a step or the end of a reply (T-182).
+const MAX_LINE: usize = 16 * 1024 * 1024;
+/// Longest stderr line passed on, for `Limits::stderr_lines`.
+const MAX_STDERR_LINE: usize = 256 * 1024;
 
-/// Reads one line without its `\n`. Lines over `max` bytes are discarded (returned empty)
-/// after draining to the newline, so memory stays bounded. `None` at end of stream.
-fn read_capped_line<R: BufRead>(r: &mut R, max: usize) -> io::Result<Option<Vec<u8>>> {
+/// Reads one line without its `\n`, keeping at most `max` bytes so memory stays bounded; the rest
+/// is read and dropped. With `keep_start` a longer line gives its first `max` bytes (command
+/// output, where a part is still useful), else nothing (half a JSON event can't be read).
+/// `None` at end of stream.
+fn read_capped_line<R: BufRead>(
+    r: &mut R,
+    max: usize,
+    keep_start: bool,
+) -> io::Result<Option<Vec<u8>>> {
     let mut line = Vec::new();
     let mut over = false;
     let mut any = false;
@@ -698,7 +707,11 @@ fn read_capped_line<R: BufRead>(r: &mut R, max: usize) -> io::Result<Option<Vec<
         if !over {
             if line.len() + chunk.len() > max {
                 over = true;
-                line = Vec::new();
+                if keep_start {
+                    line.extend_from_slice(&chunk[..max - line.len()]);
+                } else {
+                    line = Vec::new();
+                }
             } else {
                 line.extend_from_slice(chunk);
             }
@@ -1597,13 +1610,27 @@ mod tests {
         let mut data = vec![b'x'; 1000];
         data.extend_from_slice(b"\nok\nlast");
         let mut r = io::Cursor::new(data);
-        assert_eq!(read_capped_line(&mut r, 100).unwrap(), Some(vec![]));
-        assert_eq!(read_capped_line(&mut r, 100).unwrap(), Some(b"ok".to_vec()));
+        assert_eq!(read_capped_line(&mut r, 100, false).unwrap(), Some(vec![]));
         assert_eq!(
-            read_capped_line(&mut r, 100).unwrap(),
+            read_capped_line(&mut r, 100, false).unwrap(),
+            Some(b"ok".to_vec())
+        );
+        assert_eq!(
+            read_capped_line(&mut r, 100, false).unwrap(),
             Some(b"last".to_vec())
         );
-        assert_eq!(read_capped_line(&mut r, 100).unwrap(), None);
+        assert_eq!(read_capped_line(&mut r, 100, false).unwrap(), None);
+
+        // Command output keeps the start of a long line.
+        let mut r = io::Cursor::new([vec![b'y'; 1000], b"\nok".to_vec()].concat());
+        assert_eq!(
+            read_capped_line(&mut r, 100, true).unwrap(),
+            Some(vec![b'y'; 100])
+        );
+        assert_eq!(
+            read_capped_line(&mut r, 100, true).unwrap(),
+            Some(b"ok".to_vec())
+        );
     }
 
     fn system32(exe: &str) -> PathBuf {

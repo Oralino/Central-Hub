@@ -1584,3 +1584,222 @@ fn gate_block_is_the_one_rule_for_every_state() {
     });
     assert!(gate_block(&job).is_none());
 }
+
+// ---- Unmerged work survives the end of a job (T-176) --------------------------------------------
+
+impl Rig {
+    /// `work`, with a real file committed in the task's worktree.
+    fn real_work(&self) -> String {
+        let id = self.work();
+        let folder = PathBuf::from(self.task(&id).worktree_path.unwrap());
+        std::fs::write(folder.join("feature.txt"), "real work\n").unwrap();
+        run_git_ok(&folder, ["add", "-A"]).unwrap();
+        run_git_ok(&folder, ["commit", "-m", "work"]).unwrap();
+        id
+    }
+
+    fn task(&self, id: &str) -> super::model::Task {
+        self.job().tasks.into_iter().find(|t| t.id == id).unwrap()
+    }
+
+    fn has_file(&self, branch: &str) -> bool {
+        let repo = PathBuf::from(self.job().repo_path);
+        run_git_ok(&repo, ["cat-file", "-e", &format!("{branch}:feature.txt")]).is_ok()
+    }
+}
+
+fn ungated() -> Rig {
+    let (reviewer, qa) = (FakeReviewer::new(vec![]), FakeQaRunner::new(&[]));
+    Rig::build(reviewer, qa, ("mock-rev", "r1"), false)
+}
+
+#[test]
+fn a_job_is_not_completed_while_finished_work_is_unmerged() {
+    for gated in [false, true] {
+        let rig = if gated {
+            Rig::new(vec![Ok(approved())])
+        } else {
+            ungated()
+        };
+        let id = rig.real_work();
+        if gated {
+            rig.review();
+            rig.qa_run();
+        }
+        let why = rig.finish().unwrap_err();
+        assert!(why.contains("unmerged work") && why.contains(&id), "{why}");
+        assert!(!rig.job().status.is_terminal());
+
+        rig.merge(&id).unwrap();
+        let done = rig.finish().unwrap();
+        assert_eq!(done.status, JobStatus::Completed);
+        assert!(rig.has_file(&done.job_branch));
+    }
+}
+
+#[test]
+fn ending_a_job_keeps_unmerged_work_and_says_where_it_is() {
+    for how in ["cancel", "limit", "failed"] {
+        let rig = ungated();
+        let id = rig.real_work();
+        let ended = match how {
+            "cancel" => rig.state.cancel_job(&rig.job_id),
+            "limit" => rig.state.stop_job(&rig.job_id, "Stopped: cost limit"),
+            _ => rig.state.finish_job(
+                &rig.job_id,
+                FinishJobInput {
+                    summary: "Gave up".into(),
+                    status: Some(JobStatus::Failed),
+                },
+            ),
+        }
+        .unwrap();
+        let task = rig.task(&id);
+        let branch = task.branch.unwrap();
+        assert!(rig.has_file(&branch), "{how}: the work is gone");
+        let summary = task.summary.unwrap();
+        assert!(summary.contains(&branch), "{how}: {summary}");
+        assert_eq!(ended.tasks[0].summary.as_deref(), Some(summary.as_str()));
+    }
+}
+
+#[test]
+fn an_orchestrator_that_ends_without_merging_does_not_complete_the_job() {
+    // Nobody will merge it: the job fails, naming the task, and the work stays.
+    let rig = ungated();
+    let id = rig.real_work();
+    super::driver::finalize_if_open(&rig.state, &rig.job_id, None, Some("All done"));
+    let job = rig.job();
+    assert_eq!(job.status, JobStatus::Failed);
+    assert!(job.error.unwrap().contains(&id));
+    assert!(rig.has_file(&rig.task(&id).branch.unwrap()));
+
+    // With review on, the owner's Finish still merges it, so the job stays live.
+    let rig = Rig::new(vec![Ok(approved())]);
+    rig.real_work();
+    rig.review();
+    rig.qa_run();
+    super::driver::finalize_if_open(&rig.state, &rig.job_id, None, None);
+    assert!(!rig.job().status.is_terminal());
+    let done = rig.state.complete_after_review(&rig.job_id).unwrap();
+    assert_eq!(done.status, JobStatus::Completed);
+    assert!(rig.has_file(&done.job_branch));
+}
+
+// ---- A crash in a job's thread leaves nothing waiting for it (T-183) -----------------------------
+
+struct CrashingReviewer;
+
+impl super::review::Reviewer for CrashingReviewer {
+    fn review(
+        &self,
+        _: &super::review::ReviewRequest,
+    ) -> Result<super::review::ReviewOutput, String> {
+        panic!("test: the review crashes");
+    }
+}
+
+struct CrashingQa;
+
+impl super::review::QaRunner for CrashingQa {
+    fn plan(&self, dir: &std::path::Path) -> Vec<super::review::QaPlanItem> {
+        vec![super::review::QaPlanItem {
+            name: "Check".into(),
+            command: "check".into(),
+            cwd: dir.to_path_buf(),
+        }]
+    }
+
+    fn run(&self, _: &super::review::QaPlanItem) -> super::review::QaOutcome {
+        panic!("test: QA crashes");
+    }
+}
+
+#[test]
+fn a_crashed_review_or_qa_run_ends_and_can_be_run_again() {
+    let rig = Rig::new(vec![Ok(approved())]);
+    rig.work();
+    rig.state.set_reviewer(Arc::new(CrashingReviewer));
+    let state = rig.review();
+    assert!(!state.reviewing && state.rounds.is_empty());
+    assert!(state.error.unwrap().contains("problem"));
+
+    rig.state.set_reviewer(rig.reviewer.clone());
+    assert_eq!(rig.review().latest_verdict(), Some(ReviewVerdict::Approved));
+    rig.state.set_qa_runner(Arc::new(CrashingQa));
+    let state = rig.qa_run();
+    let run = state.qa_runs.last().unwrap();
+    assert!(run.ended_at.is_some() && !run.passed);
+
+    rig.state.set_qa_runner(rig.qa.clone());
+    assert!(rig.qa_run().qa_runs.last().unwrap().passed);
+}
+
+/// A job whose UI events crash the thread that sends them when `crash` says so, with one task run.
+fn crashing_job(
+    crash: fn(&super::model::JobEvent) -> bool,
+) -> (TempDir, OrchestratorState, Job, AssignTaskInput) {
+    let tmp = TempDir::new().unwrap();
+    let repo = init_repo(&tmp);
+    let home = tmp.path().join("home");
+    let state = OrchestratorState::with_worktrees_root(
+        Roots::new(home),
+        tmp.path().join("data"),
+        tmp.path().join("wt"),
+    );
+    let request = StartJobRequest {
+        goal: "Build".into(),
+        repo_path: repo.to_string_lossy().into_owned(),
+        workers: vec![spec("writer", "Builder", "mock", "m1", None)],
+        auto_run: Some(false),
+        review: Some(false),
+        qa: Some(false),
+        ..Default::default()
+    };
+    let sink = Arc::new(move |event| {
+        if crash(&event) {
+            panic!("test: the worker's thread crashes");
+        }
+    });
+    let job = state.create_job(request, sink).unwrap();
+    let input = AssignTaskInput {
+        title: "Form".into(),
+        description: "Build it".into(),
+        agent_id: Some("writer".into()),
+        ..AssignTaskInput::default()
+    };
+    state.assign_task(&job.id, input.clone()).unwrap();
+    assert!(
+        state
+            .wait_for_job_idle(&job.id, Duration::from_secs(10))
+            .unwrap()
+    );
+    let job = state.get_job(&job.id).unwrap();
+    (tmp, state, job, input)
+}
+
+#[test]
+fn a_crashed_worker_thread_fails_its_task_and_frees_the_job() {
+    use super::model::JobEvent;
+    let (_tmp, state, job, input) = crashing_job(|e| matches!(e, JobEvent::AgentLog { .. }));
+    assert_eq!(job.tasks[0].status, TaskStatus::Failed);
+    assert!(job.tasks[0].summary.as_deref().unwrap().contains("problem"));
+    // The worker is free again, and the job can still end.
+    state.assign_task(&job.id, input).unwrap();
+    assert!(
+        state
+            .wait_for_job_idle(&job.id, Duration::from_secs(10))
+            .unwrap()
+    );
+    let ended = state.cancel_job(&job.id).unwrap();
+    assert_eq!(ended.status, JobStatus::Cancelled);
+}
+
+#[test]
+fn a_crash_after_the_work_is_done_keeps_the_result() {
+    use super::model::JobEvent;
+    let (_tmp, _state, job, _) = crashing_job(
+        |e| matches!(e, JobEvent::TaskUpdated { task, .. } if task.status == TaskStatus::Review),
+    );
+    assert_eq!(job.tasks[0].status, TaskStatus::Review);
+}

@@ -1,4 +1,4 @@
-# T-175: Rename chats, and new chats name themselves
+# T-186: Rename chats, and new chats name themselves
 
 - **Type:** feature
 - **Status:** in progress
@@ -22,7 +22,7 @@ The sidebar had no way to rename a chat, and a new chat was often titled with th
 ## Changes
 `chats/names.rs` (new), `chats/{mod,model,runs,next_prompt}.rs`, `providers/chat_guide.rs`, `lib.rs`,
 `ChatNameDialog.tsx` (new), `ProjectsTree.tsx`, `App.tsx`, `nextPrompt.ts`, `api.ts`, `devMock.ts`,
-`edit.svg` icon. Branch `feat/T-175-rename-and-name-chats`.
+`edit.svg` icon. Branch `feat/T-186-rename-and-name-chats`.
 
 ## Verification
 Dev app, dark theme, test chats in a `-scratch` folder (all archived afterwards):
@@ -31,7 +31,7 @@ Dev app, dark theme, test chats in a `-scratch` folder (all archived afterwards)
 - Rename from the row menu and from Archived; empty name, 200 characters, bad id, "Use original name";
   the chat header followed the new name.
 - Not run: a plain (local or API) chat, as Ollama and FreeLLMAPI were off; a model switch after a
-  rename in the app; light theme; narrow window.
+  rename in the app; narrow window.
 
 Checks: typecheck, lint, Prettier, `cargo fmt`, clippy, `cargo test` (1131 passed on the last run; the timing test
 `a_closed_client_closes_the_upstream_request` failed once and passed alone).
@@ -39,3 +39,7 @@ Checks: typecheck, lint, Prettier, `cargo fmt`, clippy, `cargo test` (1131 passe
 Review (Codex reviewer, GPT-6-Luna): one bug, a quoted title tag could rename a chat; fixed (the tag
 must open the reply), naming re-tested on Claude Code, and the follow-up found nothing. Only chats
 started from now on name themselves; old chats are left as they are.
+
+After merging `main` (0.1.13, the reworked run loop): 1147 Rust tests and every other check passed,
+a new chat named itself and was renamed in the dev app, and the reviewer found no regression.
+Light theme checked in the browser mock: ![menu](../shots/T-186/menu.png) ![dialog](../shots/T-186/dialog.png)

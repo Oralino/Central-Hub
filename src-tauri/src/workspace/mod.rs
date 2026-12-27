@@ -6,7 +6,7 @@
 //! worker task runs in an isolated worktree (`<worktrees_root>/hub/job-<id>/<task-id>`).
 //! Merges run only inside the integration worktree; conflicts abort cleanly. On finish
 //! or cancel, all hub-managed worktrees are removed while the reviewable `hub/job-<id>`
-//! branch remains in the target repository.
+//! branch, and every task branch with unmerged work, remain in the target repository.
 
 pub mod git;
 
@@ -108,14 +108,22 @@ pub enum MergeOutcome {
     },
 }
 
+/// Unmerged work that outlived its task's worktree (T-176).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptWork {
+    pub task_id: String,
+    pub branch: String,
+    /// The worktree folder, when its uncommitted files couldn't be saved to the branch.
+    pub folder: Option<PathBuf>,
+    /// Why they couldn't be saved.
+    pub why: Option<String>,
+}
+
 /// Summary returned when cleaning up a job's hub-managed worktrees.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleanupReport {
-    pub job_branch: String,
     pub job_branch_preserved: bool,
-    pub removed_worktrees: Vec<PathBuf>,
-    pub deleted_task_branches: Vec<String>,
+    pub kept: Vec<KeptWork>,
     pub warnings: Vec<String>,
 }
 
@@ -131,7 +139,6 @@ pub struct JobWorkspace {
     job_dir: PathBuf,
     merge_worktree: PathBuf,
     tasks: BTreeMap<String, TaskWorktree>,
-    merged_tasks: BTreeSet<String>,
     cleaned_up: bool,
 }
 
@@ -228,7 +235,6 @@ impl JobWorkspace {
             job_dir,
             merge_worktree,
             tasks: BTreeMap::new(),
-            merged_tasks: BTreeSet::new(),
             cleaned_up: false,
         })
     }
@@ -540,7 +546,6 @@ impl JobWorkspace {
                 .filter(|l| !l.is_empty())
                 .map(str::to_string)
                 .collect();
-            self.merged_tasks.insert(task_id.to_string());
             return Ok(MergeOutcome::Merged {
                 commit,
                 files_changed,
@@ -594,62 +599,140 @@ impl JobWorkspace {
         Err(WorkspaceError::GitFailed(merge.combined_error()))
     }
 
-    /// Removes one worker task worktree and optionally deletes its temporary task branch.
-    /// Never removes the job branch (`hub/job-<id>`) or the owner's branch.
-    pub fn remove_task_worktree(
-        &mut self,
-        task_id: &str,
-        delete_branch: bool,
-    ) -> Result<(), WorkspaceError> {
-        let Some(task) = self.tasks.remove(task_id) else {
-            return Ok(());
+    /// Whether `task_id` holds work the job branch doesn't have: uncommitted files or commits.
+    /// True when git can't tell, so nothing is treated as merged by mistake. Called by the
+    /// engine before a job may end as Completed (T-176).
+    pub fn has_unmerged_work(&self, task_id: &str) -> bool {
+        let Some(task) = self.tasks.get(task_id) else {
+            return false;
         };
-        remove_worktree_path(&self.repo_root, &task.path)?;
-        if delete_branch && self.can_delete_branch(&task.branch) {
-            let _ = run_git(&self.repo_root, ["branch", "-D", &task.branch]);
+        let clean = run_git_ok(&task.path, ["status", "--porcelain"]).is_ok_and(|s| s.is_empty());
+        !clean || self.unmerged_commits(task, &task.path, "HEAD")
+    }
+
+    /// Whether the task's branch or `head` (read in `dir`) has commits the job branch lacks.
+    fn unmerged_commits(&self, task: &TaskWorktree, dir: &Path, head: &str) -> bool {
+        let branch = format!("refs/heads/{}", task.branch);
+        let job = format!("refs/heads/{}", self.job_branch);
+        run_git_ok(dir, ["rev-list", "--count", &branch, head, "--not", &job])
+            .map_or(true, |n| n != "0")
+    }
+
+    /// Commits what a task left uncommitted, so its folder can go without losing it. Skips the
+    /// owner's commit hooks and signing: this only saves work, and must not fail on them.
+    fn save_leftovers(&self, task: &TaskWorktree) -> Result<(), WorkspaceError> {
+        let git_err = WorkspaceError::GitFailed;
+        let dirty = !run_git_ok(&task.path, ["status", "--porcelain"])
+            .map_err(git_err)?
+            .is_empty();
+        // Commits on a detached HEAD belong to no branch, so removing the folder loses them.
+        if run_git_ok(&task.path, ["symbolic-ref", "--quiet", "HEAD"]).is_err()
+            && (dirty || self.unmerged_commits(task, &task.path, "HEAD"))
+        {
+            return Err(WorkspaceError::GitFailed(
+                "the worktree is not on a branch".into(),
+            ));
+        }
+        if !dirty {
+            return Ok(());
+        }
+        run_git_ok(&task.path, ["add", "-A"]).map_err(git_err)?;
+        let message = format!("task({}): save unfinished work", task.task_id);
+        let commit = run_git_with_identity(
+            &task.path,
+            [
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--no-verify",
+                "-m",
+                &message,
+            ],
+        )
+        .map_err(git_err)?;
+        if !commit.success() {
+            return Err(WorkspaceError::GitFailed(commit.combined_error()));
         }
         Ok(())
     }
 
-    /// Removes all task worktrees and the job's integration worktree, deletes task branches,
-    /// and prunes git worktree metadata while keeping the reviewable `hub/job-<id>` branch.
-    /// Safe to call more than once.
+    /// Removes a task's worktree without losing work (T-176): leftovers are committed first, and
+    /// the branch is deleted only when the job branch has all of it. When the leftovers can't be
+    /// saved the folder stays too. Returns what was kept. Called by `remove_task_worktree` and
+    /// `cleanup`.
+    fn retire(&self, task: &TaskWorktree) -> Result<Option<KeptWork>, WorkspaceError> {
+        if task.path.exists()
+            && let Err(e) = self.save_leftovers(task)
+        {
+            return Ok(Some(KeptWork {
+                task_id: task.task_id.clone(),
+                branch: task.branch.clone(),
+                folder: Some(task.path.clone()),
+                why: Some(e.to_string()),
+            }));
+        }
+        let branch = format!("refs/heads/{}", task.branch);
+        let unmerged = self.unmerged_commits(task, &self.repo_root, &branch);
+        let removed = remove_worktree_path(&self.repo_root, &task.path);
+        if unmerged {
+            return Ok(Some(KeptWork {
+                task_id: task.task_id.clone(),
+                branch: task.branch.clone(),
+                folder: None,
+                why: None,
+            }));
+        }
+        removed?;
+        if self.can_delete_branch(&task.branch) {
+            let _ = run_git(&self.repo_root, ["branch", "-D", &task.branch]);
+        }
+        Ok(None)
+    }
+
+    /// Removes one worker task worktree, and its branch once its work is merged (see `retire`).
+    /// Never removes the job branch (`hub/job-<id>`) or the owner's branch.
+    pub fn remove_task_worktree(
+        &mut self,
+        task_id: &str,
+    ) -> Result<Option<KeptWork>, WorkspaceError> {
+        let Some(task) = self.tasks.get(task_id) else {
+            return Ok(None);
+        };
+        let kept = self.retire(task)?;
+        if kept.as_ref().is_none_or(|k| k.folder.is_none()) {
+            self.tasks.remove(task_id);
+        }
+        Ok(kept)
+    }
+
+    /// Removes all task worktrees and the job's integration worktree and prunes git worktree
+    /// metadata, keeping the reviewable `hub/job-<id>` branch and every task branch with
+    /// unmerged work (see `retire`). Safe to call more than once.
     pub fn cleanup(&mut self) -> Result<CleanupReport, WorkspaceError> {
-        let mut removed_worktrees = Vec::new();
-        let mut deleted_task_branches = Vec::new();
+        let mut kept = Vec::new();
         let mut warnings = Vec::new();
 
-        let tasks: Vec<TaskWorktree> = std::mem::take(&mut self.tasks).into_values().collect();
-        for task in tasks {
-            match remove_worktree_path(&self.repo_root, &task.path) {
-                Ok(()) => removed_worktrees.push(task.path),
-                Err(e) => warnings.push(format!("task {} worktree: {e}", task.task_id)),
-            }
-            if self.can_delete_branch(&task.branch) {
-                match run_git(&self.repo_root, ["branch", "-D", &task.branch]) {
-                    Ok(out) if out.success() => deleted_task_branches.push(task.branch),
-                    Ok(out) => warnings.push(format!(
-                        "delete branch {}: {}",
-                        task.branch,
-                        out.combined_error()
-                    )),
-                    Err(e) => warnings.push(format!("delete branch {}: {e}", task.branch)),
-                }
+        let ids: Vec<String> = self.tasks.keys().cloned().collect();
+        for id in ids {
+            match self.remove_task_worktree(&id) {
+                Ok(k) => kept.extend(k),
+                Err(e) => warnings.push(format!("task {id} worktree: {e}")),
             }
         }
 
-        if self.merge_worktree.exists() {
-            match remove_worktree_path(&self.repo_root, &self.merge_worktree) {
-                Ok(()) => removed_worktrees.push(self.merge_worktree.clone()),
-                Err(e) => warnings.push(format!("merge worktree: {e}")),
-            }
+        if self.merge_worktree.exists()
+            && let Err(e) = remove_worktree_path(&self.repo_root, &self.merge_worktree)
+        {
+            warnings.push(format!("merge worktree: {e}"));
         }
 
         if let Err(e) = run_git_ok(&self.repo_root, ["worktree", "prune"]) {
             warnings.push(format!("worktree prune: {e}"));
         }
 
-        if self.job_dir.exists()
+        // A task still listed has a folder that holds unsaved work: it stays.
+        if self.tasks.is_empty()
+            && self.job_dir.exists()
             && let Err(e) = std::fs::remove_dir_all(&self.job_dir)
         {
             warnings.push(format!("remove job dir: {e}"));
@@ -666,10 +749,8 @@ impl JobWorkspace {
         self.cleaned_up = true;
 
         Ok(CleanupReport {
-            job_branch: self.job_branch.clone(),
             job_branch_preserved,
-            removed_worktrees,
-            deleted_task_branches,
+            kept,
             warnings,
         })
     }
@@ -971,6 +1052,59 @@ mod tests {
             ws.create_task_worktree("t2"),
             Err(WorkspaceError::AlreadyCleanedUp)
         ));
+    }
+
+    fn branch_has(repo: &Path, branch: &str, file: &str) -> bool {
+        run_git_ok(repo, ["cat-file", "-e", &format!("{branch}:{file}")]).is_ok()
+    }
+
+    #[test]
+    fn cleanup_keeps_unmerged_work_and_deletes_merged_or_empty_branches() {
+        let (tmp, repo) = init_repo();
+        let mut ws = JobWorkspace::create(&repo, &tmp.path().join("wt"), "keep1").unwrap();
+        let [merged, committed, dirty, empty] = ["merged", "committed", "dirty", "empty"]
+            .map(|id| ws.create_task_worktree(id).unwrap());
+        for t in [&merged, &committed, &dirty] {
+            std::fs::write(t.path.join(format!("{}.txt", t.task_id)), "work\n").unwrap();
+        }
+        ws.merge_task("merged", None, true).unwrap();
+        ws.commit_task_changes("committed", "work").unwrap();
+        // The owner's hook refuses every commit; saving the leftovers must not depend on it.
+        let hooks = tmp.path().join("hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(hooks.join("pre-commit"), "#!/bin/sh\nexit 1\n").unwrap();
+        let hooks = hooks.to_string_lossy().into_owned();
+        run_git_ok(&repo, ["config", "core.hooksPath", &hooks]).unwrap();
+
+        assert!(!ws.has_unmerged_work("merged") && !ws.has_unmerged_work("empty"));
+        assert!(ws.has_unmerged_work("committed") && ws.has_unmerged_work("dirty"));
+
+        let report = ws.cleanup().unwrap();
+        let kept: Vec<&str> = report.kept.iter().map(|k| k.task_id.as_str()).collect();
+        assert_eq!(kept, ["committed", "dirty"], "{report:?}");
+        assert!(branch_has(&repo, &committed.branch, "committed.txt"));
+        assert!(branch_has(&repo, &dirty.branch, "dirty.txt"));
+        for t in [&merged, &empty] {
+            assert!(run_git_ok(&repo, ["rev-parse", "--verify", &t.branch]).is_err());
+        }
+        assert!(!ws.job_dir().exists(), "every folder is gone");
+    }
+
+    #[test]
+    fn a_worktree_whose_work_cannot_be_saved_keeps_its_folder() {
+        let (tmp, repo) = init_repo();
+        let mut ws = JobWorkspace::create(&repo, &tmp.path().join("wt"), "keep2").unwrap();
+        let t = ws.create_task_worktree("t1").unwrap();
+        run_git_ok(&t.path, ["checkout", "--detach"]).unwrap();
+        std::fs::write(t.path.join("loose.txt"), "work\n").unwrap();
+
+        let report = ws.cleanup().unwrap();
+        assert_eq!(report.kept[0].folder.as_deref(), Some(t.path.as_path()));
+        assert!(t.path.join("loose.txt").is_file());
+        assert!(!ws.merge_worktree().exists());
+        // Again: still there, never swept away by a second cleanup.
+        ws.cleanup().unwrap();
+        assert!(t.path.join("loose.txt").is_file());
     }
 
     #[test]

@@ -4,4 +4,4 @@ import * as real from "./api";
 import * as mock from "./devMock";
 
 export const api: Pick<typeof real, "listApprovals" | "answerApproval" | "onApprovalRequested" | "onApprovalResolved"> =
-  "__TAURI_INTERNALS__" in window ? real : mock;
+  !import.meta.env.DEV || "__TAURI_INTERNALS__" in window ? real : mock;

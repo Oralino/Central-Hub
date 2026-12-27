@@ -34,6 +34,7 @@ import {
 import { addVersion, baseName, isComponentFile, openArtifact, takePendingSource, type ArtifactSpec } from "./store";
 import type { BodyProps } from "./ArtifactPanel";
 import type { FileContent } from "./api";
+import { useOpenExternal } from "../lib/useOpenExternal";
 
 type CodeSpec = Extract<ArtifactSpec, { kind: "code" }>;
 
@@ -94,6 +95,7 @@ function changedLines(diffText: string): Map<number, "add" | "mod" | "del"> {
 }
 
 export default function CodeArtifact({ artifact, active }: BodyProps) {
+  const openExternal = useOpenExternal();
   const spec = artifact.spec as CodeSpec;
   const toast = useToast();
   const host = useRef<HTMLDivElement>(null);
@@ -467,7 +469,11 @@ export default function CodeArtifact({ artifact, active }: BodyProps) {
           icon="file"
           title={file.tooLarge ? "This file is too large to show here" : "This file isn't text"}
           action={
-            <Button size="sm" icon="external" onClick={() => void api.openExternal(spec.root, spec.path)}>
+            <Button
+              size="sm"
+              icon="external"
+              onClick={() => openExternal(() => api.openExternal(spec.root, spec.path))}
+            >
               Open in the Windows app
             </Button>
           }

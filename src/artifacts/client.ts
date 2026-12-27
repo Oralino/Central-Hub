@@ -4,4 +4,6 @@ import { artifactsApi } from "./api";
 import * as mock from "./devMock";
 
 export const api: typeof artifactsApi =
-  "__TAURI_INTERNALS__" in window ? artifactsApi : ({ ...artifactsApi, ...mock } as typeof artifactsApi);
+  !import.meta.env.DEV || "__TAURI_INTERNALS__" in window
+    ? artifactsApi
+    : ({ ...artifactsApi, ...mock } as typeof artifactsApi);
