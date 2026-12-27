@@ -288,25 +288,20 @@ pub fn phone_status(state: State<'_, PhoneState>) -> PhoneStatus {
 
 /// What Tailscale is doing on this PC, for the steps shown before phone access is on.
 #[tauri::command]
-pub async fn phone_tailscale() -> Result<tailscale::State, String> {
-    tauri::async_runtime::spawn_blocking(tailscale::state)
-        .await
-        .map_err(|e| e.to_string())
+pub fn phone_tailscale() -> tailscale::State {
+    tailscale::state()
 }
 
 /// Turns phone access on or off. Saved first, so off stays off even if stopping fails.
 #[tauri::command]
-pub async fn phone_set_enabled(app: AppHandle, on: bool) -> Result<(), String> {
+pub fn phone_set_enabled(app: AppHandle, on: bool) -> Result<(), String> {
     lock(&app.state::<PhoneState>().phones).set_enabled(on)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        if on {
-            turn_on(&app);
-        } else {
-            turn_off(&app);
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())
+    if on {
+        turn_on(&app);
+    } else {
+        turn_off(&app);
+    }
+    Ok(())
 }
 
 /// Opens a pairing code for ten minutes. The code is read from `phone_status`.

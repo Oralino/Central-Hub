@@ -13,6 +13,8 @@ pub enum Rule {
     Confirm,
     /// Needs it only when these arguments make it risky.
     ConfirmIf(fn(&Value) -> bool),
+    /// Needs it while the owner's build-job workers have Full access (a setting, not an argument).
+    ConfirmIfWorkersFull,
     /// Never from a phone; the text says why and is shown there.
     Desktop(&'static str),
 }
@@ -24,12 +26,27 @@ const PHONES: Rule = Rule::Desktop("Phones are managed in Central on the PC.");
 /// Full access lets an agent run any command without asking, so choosing it is confirmed. Anything
 /// but a known safe mode counts: serde also reads `{"fullAccess": null}` as Full access.
 fn full_access(args: &Value) -> bool {
-    !matches!(args["mode"].as_str(), Some("ask" | "acceptEdits" | "plan"))
+    !is_safe_mode(&args["mode"])
+}
+
+/// Also used by `server` on the workers' setting.
+pub fn is_safe_mode(mode: &Value) -> bool {
+    matches!(mode.as_str(), Some("ask" | "acceptEdits" | "plan"))
+}
+
+/// A blocked task can be retried with Full access for that run.
+fn retry_with_full_access(args: &Value) -> bool {
+    args["allowFullAccess"] != false
+}
+
+/// Turning review or QA off during a job skips them.
+fn drops_a_check(args: &Value) -> bool {
+    args["review"] != true || args["qa"] != true
 }
 
 /// The decision for `cmd`, or None when it is unknown (refused).
 pub fn rule(cmd: &str) -> Option<Rule> {
-    use Rule::{Confirm, ConfirmIf, Desktop, Yes};
+    use Rule::{Confirm, ConfirmIf, ConfirmIfWorkersFull, Desktop, Yes};
     Some(match cmd {
         // Chats: reading, talking, steering.
         "list_chats"
@@ -87,18 +104,15 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "set_chat_worktree_folder" => Confirm,
 
         // Jobs, review and pull requests.
-        "start_job"
-        | "get_job"
+        "get_job"
         | "list_jobs"
         | "cancel_job"
-        | "retry_blocked_task"
         | "dismiss_blocked_task"
         | "cancel_agent"
         | "job_take_over"
         | "job_hand_back"
         | "routing_preview"
         | "get_review_state"
-        | "set_review_config"
         | "start_review"
         | "stop_review"
         | "add_review_comment"
@@ -112,6 +126,9 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "pr_check_log"
         | "send_ci_failure_to_worker"
         | "send_diff_comments_to_worker" => Yes,
+        "start_job" => ConfirmIfWorkersFull,
+        "retry_blocked_task" => ConfirmIf(retry_with_full_access),
+        "set_review_config" => ConfirmIf(drops_a_check),
         "override_review_verdict"
         | "skip_review"
         | "skip_qa"
@@ -268,6 +285,35 @@ mod tests {
         for cmd in ["phone_set_confirm", "phone_start_pairing", "terminal_write"] {
             assert!(matches!(rule(cmd), Some(Rule::Desktop(_))), "{cmd}");
         }
+    }
+
+    #[test]
+    fn hidden_risky_options_are_confirmed() {
+        let risky = |cmd: &str, args: Value| match rule(cmd) {
+            Some(Rule::ConfirmIf(f)) => f(&args),
+            _ => panic!("{cmd}"),
+        };
+        assert!(risky(
+            "retry_blocked_task",
+            json!({ "allowFullAccess": true })
+        ));
+        assert!(risky("retry_blocked_task", json!({})));
+        assert!(!risky(
+            "retry_blocked_task",
+            json!({ "allowFullAccess": false })
+        ));
+        assert!(risky(
+            "set_review_config",
+            json!({ "review": false, "qa": true })
+        ));
+        assert!(!risky(
+            "set_review_config",
+            json!({ "review": true, "qa": true })
+        ));
+        assert!(matches!(
+            rule("start_job"),
+            Some(Rule::ConfirmIfWorkersFull)
+        ));
     }
 
     #[test]

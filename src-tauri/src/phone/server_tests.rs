@@ -8,10 +8,15 @@ const ORIGIN: &str = "https://pc.example.ts.net";
 
 /// Notes every command that got past the gate.
 #[derive(Default)]
-struct Fake(Mutex<Vec<String>>);
+struct Fake(Mutex<Vec<String>>, AtomicBool);
 
 impl Core for Fake {
     fn invoke(&self, cmd: &str, args: Value) -> Result<String, Value> {
+        if cmd == "get_settings" {
+            let full = self.1.load(Ordering::SeqCst);
+            let mode = if full { "fullAccess" } else { "acceptEdits" };
+            return Ok(json!({ "workerPermissions": mode }).to_string());
+        }
         lock(&self.0).push(format!("{cmd} {args}"));
         if cmd == "get_job" {
             return Err(json!({ "code": 7 }));
@@ -235,6 +240,17 @@ fn risky_commands_run_only_after_a_confirmation_of_exactly_that() {
         200,
         "checks turned off"
     );
+}
+
+#[test]
+fn starting_a_job_is_confirmed_only_while_workers_have_full_access() {
+    let s = setup();
+    let cookie = s.pair();
+    let job = json!({ "cmd": "start_job", "args": { "request": {} } });
+    assert_eq!(s.post("invoke", &cookie, &job).0, 200);
+    s.core.1.store(true, Ordering::SeqCst);
+    assert_eq!(s.post("invoke", &cookie, &job).0, 428);
+    assert_eq!(s.ran(), 1);
 }
 
 #[test]

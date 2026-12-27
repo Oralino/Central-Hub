@@ -445,6 +445,13 @@ fn invoke(body: &Value, phone: &Phone, confirm: bool, origin: &str, shared: &Sha
         Some(Rule::Yes) => false,
         Some(Rule::Confirm) => true,
         Some(Rule::ConfirmIf(is_risky)) => is_risky(&args),
+        // Unreadable settings count as Full access.
+        Some(Rule::ConfirmIfWorkersFull) => !shared
+            .core
+            .invoke("get_settings", json!({}))
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .is_some_and(|s| policy::is_safe_mode(&s["workerPermissions"])),
     };
     if risky
         && confirm

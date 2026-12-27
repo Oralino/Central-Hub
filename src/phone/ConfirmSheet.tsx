@@ -15,40 +15,56 @@ interface PendingConfirmation {
   reject: (err: Error) => void;
 }
 
-const ACTION_TITLES: Record<string, string> = {
-  cancel_job: "Stop this job?",
-  cancel_agent: "Stop this agent?",
-  delete_chat: "Delete this chat?",
-  chat_worktree_merge: "Merge this worktree?",
-  chat_worktree_create_pr: "Open a pull request?",
-  remove_chat_worktree: "Remove this worktree?",
-  merge_subagent: "Merge subagent changes?",
-  switch_branch: "Switch branch?",
-  create_branch: "Create branch?",
+/** Every command phone/policy.rs may ask to confirm: what the owner is about to do, and what follows. */
+const ACTIONS: Record<string, [title: string, detail: string]> = {
+  send_chat_message: ["Send with Full access?", "The agent can run any command on your PC without asking."],
+  start_chat: ["Start with Full access?", "The agent can run any command on your PC without asking."],
+  switch_chat_model: ["Continue with Full access?", "The agent can run any command on your PC without asking."],
+  delete_chat: ["Delete this chat?", "It is removed from your PC for good."],
+  merge_subagent: ["Merge these changes?", "The subagent's changes go into the chat's folder on your PC."],
+  chat_worktree_create_pr: ["Open a pull request?", "The branch is pushed to GitHub, where others may see it."],
+  chat_worktree_merge: ["Merge this worktree?", "Its changes go into the branch you picked on your PC."],
+  remove_chat_worktree: ["Remove this worktree?", "Its folder is deleted from your PC."],
+  set_chat_worktree_setup: ["Change the setup command?", "Your PC runs it for every new worktree in this project."],
+  set_chat_worktree_folder: ["Change the worktree folder?", "New worktrees go there."],
+  start_job: ["Start a job with Full access?", "Your build-job workers can run any command on your PC without asking."],
+  retry_blocked_task: [
+    "Retry with Full access?",
+    "For this run, the agent can run any command on your PC without asking.",
+  ],
+  set_review_config: ["Turn off this check?", "The job goes on without review, QA or both."],
+  override_review_verdict: ["Accept without an approval?", "The job goes on as if the review had passed."],
+  skip_review: ["Skip the review?", "The job goes on without one."],
+  skip_qa: ["Skip QA?", "The job goes on without testing."],
+  complete_job_after_review: ["Finish this job?", "Its pull request can be opened after this."],
+  create_pr: ["Open a pull request?", "The job's branch is pushed to GitHub, where others may see it."],
+  merge_pr: ["Merge this pull request?", "Its changes go into the main branch on GitHub."],
+  set_github_account: ["Change the GitHub account?", "New pull requests for this project use it."],
+  delete_roster: ["Delete this team?", "It is removed from the Roster."],
+  save_settings: ["Save these settings?", "They change how Central works on your PC."],
+  set_provider_key: ["Save this API key?", "It is kept in Windows Credential Manager on your PC."],
+  delete_provider_key: ["Remove this API key?", "Models that need it stop working."],
+  tool_set_path: ["Change where this tool is?", "Your PC runs the program at the new place."],
+  tool_clear_path: ["Forget where this tool is?", "Central looks for it again."],
+  tool_install: ["Install this tool?", "Your PC downloads and installs it."],
+  tool_check_updates: ["Update the tools?", "Your PC installs the updates it finds."],
+  tool_update_now: ["Update this tool?", "Your PC downloads and installs the update."],
+  install_update: ["Update Central?", "Central restarts, and the phone reconnects after that."],
+  apply_change: ["Save this extension change?", "The tool's settings on your PC change. A backup is made first."],
+  set_shared: ["Change who can use this extension?", "Agents on the chosen tools get it."],
 };
 
-/** Turns a gated command name and its arguments into a readable title and detail line. */
+/** Names what a confirmation is for, in words the owner can judge. */
 function describeAction(req: ConfirmRequest): { title: string; detail: string } {
-  const friendly = ACTION_TITLES[req.cmd] ?? `Confirm ${req.cmd.replace(/_/g, " ")}?`;
+  const label = unlockLabel();
   if (req.setup) {
     return {
-      title: `Set up ${unlockLabel()} first`,
-      detail: `This step requires ${unlockLabel()} confirmation. Set up a passkey on this phone to continue.`,
+      title: `Set up ${label} first`,
+      detail: `This step asks for your ${label}. Your phone saves a passkey for Central once, then you can go on.`,
     };
   }
-  const argKeys = Object.keys(req.args);
-  if (argKeys.length === 0) {
-    return { title: friendly, detail: "Central asks you to confirm this step on your PC." };
-  }
-  const summary = argKeys
-    .slice(0, 3)
-    .map((k) => {
-      const val = req.args[k];
-      const text = typeof val === "string" ? val : JSON.stringify(val);
-      return `${k}: ${text.length > 60 ? `${text.slice(0, 59)}…` : text}`;
-    })
-    .join(", ");
-  return { title: friendly, detail: summary };
+  const [title, detail] = ACTIONS[req.cmd] ?? ["Go on with this step?", "It changes something on your PC."];
+  return { title, detail };
 }
 
 /**

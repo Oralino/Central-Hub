@@ -79,7 +79,7 @@ export function MoreScreen() {
           <div className="flex flex-col gap-3 p-3.5">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="text-sm text-text">{`${unlock} passkey`}</div>
+                <div className="text-sm text-text">{unlock === "Face ID" ? "Face ID" : "Fingerprint"}</div>
                 <div className="text-xs text-text-muted">
                   {session.passkey ? "Ready to confirm risky steps" : "Not set up on this phone yet"}
                 </div>

@@ -34,6 +34,23 @@ Events: first `{ "type": "hello", "boot", "lastId", "gap" }`, then `{ "id", "nam
 
 The pairing code is 8 characters, from `ABCDEFGHJKMNPQRSTVWXYZ23456789`, valid for 10 minutes, once, and cancelled after 5 wrong tries. The QR code holds `https://<pc>.ts.net/#pair=CODE`. An iPhone keeps a home-screen app's storage apart from Safari's, so there the page explains installing first and the code is used inside the installed app.
 
+### Which commands ask first
+Merges, deletes, pull requests, keys, settings, tools, extensions, updates, skipping review or QA, Full access in a chat or a retry, and starting a job while workers have Full access. Answering an agent's request does not: quick Allow and Deny is the point of the app. Files, terminal and browser are closed to phones until their own step, because they take a folder or an id from the page.
+
 ## Changes
+Branch `feat/T-187-phone-app`.
+- PC side: `src-tauri/src/phone/` (`mod`, `server`, `policy`, `pairing`, `passkey`, `tailscale`), commands in `lib.rs`, `ring` and `base64` in `Cargo.toml` (already in the lock file).
+- Phone side: `phone.html`, `src/phone/`, `public/phone*`, a second page in `vite.config.ts`, Button size `touch`.
+- Tests: 22 in Rust, `tests/phoneTransport.test.ts`.
+- Mockup of Settings, Phones: [phones-settings.png](../../../design/mockups/phones-settings.png) (waits for the owner).
 
 ## Verification
+2026-12-27, in the dev app through its debug port, with headless Chrome at phone size as the phone, over the real Tailscale address:
+- Turned on, paired with a link, and saw the real chats and jobs. The cookie isn't readable by the page, and a request without it gets 401.
+- `terminal_open`, `phone_set_confirm` and a plugin command were refused.
+- A risky command (with a job id that doesn't exist) opened the confirm sheet. Cancel ran nothing; confirming with a simulated fingerprint ran exactly that command.
+- Removing the phone while it was connected put it back on the pairing screen. Turning access off closed the port and removed the Tailscale address.
+- Checks: typecheck, lint, format, frontend tests, build, clippy, all 1172 Rust tests.
+- Review by Codex (GPT-6-Luna): three findings. Two fixed (retrying with Full access, starting jobs while workers have it), one kept on purpose (answering requests, see above). A follow-up finding about unreadable settings was wrong: they already ask.
+
+Not tested yet: this step on the owner's real phone, an iPhone, light theme, a real waiting request in Needs you, and long chats over a weak connection.
