@@ -1,10 +1,11 @@
 # T-192: A Phone button with a QR code
 
 - **Type:** feature
-- **Status:** in progress
+- **Status:** done
 - **Opened:** 2026-12-27
-- **Closed:** -
+- **Closed:** 2026-12-27
 - **GitHub Issue:** -
+- **PR:** #170, merged as `f8ac9b2` (commits `92c813d`, `4371846`)
 
 ## Summary
 Adding a phone should be quick. A Phone button at the bottom of the side panel's rail opens a popup with a QR code. The code holds `https://<pc>.ts.net/#pair=CODE`, so scanning it pairs the phone. The phone then offers to install Central.
