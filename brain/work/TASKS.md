@@ -4,10 +4,6 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## In progress
 - [T-192 A Phone button with a QR code](tickets/in-progress/T-192-phone-qr-button.md): scan it to pair a phone and install Central
-- [T-187 Central on the phone](tickets/in-progress/T-187-phone-app.md): built, in review as PR #168; T-188, T-189 and T-190 are its steps
-- [T-188 Phone connection, pairing and the first live screens](tickets/in-progress/T-188-phone-connection.md): the PC side and the first screens
-- [T-189 Central's screens and tools on the phone](tickets/in-progress/T-189-phone-screens-and-tools.md): in review, PR #168
-- [T-190 Notifications on the phone](tickets/in-progress/T-190-phone-notifications.md): in review, PR #168
 - [T-186 Rename chats, and new chats name themselves](tickets/in-progress/T-186-rename-and-name-chats.md): in review
 
 ## Open

@@ -1,9 +1,10 @@
 # T-190: Notifications on the phone
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-27, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-27, **Closed:** 2026-12-27
 - **GitHub Issue:** -
+- **PR:** #168, merged as `89eb0a6`
 
 ## Summary
 Step 3 of the phone app ([T-187](T-187-phone-app.md)): a paired phone gets the notifications Windows shows, can answer Allow or Deny on them, and can follow a running job's count. Written afterwards on 2026-12-27: the commit named this ticket before the file existed.

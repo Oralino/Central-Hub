@@ -1,9 +1,10 @@
 # T-188: Phone connection, pairing and the first live screens
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-27, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-27, **Closed:** 2026-12-27
 - **GitHub Issue:** -
+- **PR:** #168, merged as `89eb0a6`
 
 ## Summary
 Step 1 of the phone app ([T-187](T-187-phone-app.md)): Central serves the phone app on the owner's Tailscale network, pairs phones, gates every command, asks for a fingerprint or face on risky ones, and shows Needs you with real data. Off by default.

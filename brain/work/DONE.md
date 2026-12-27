@@ -3,6 +3,10 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-27: [T-190 Notifications on the phone](tickets/done/T-190-phone-notifications.md), PR #168
+- 2026-12-27: [T-189 Central's screens and tools on the phone](tickets/done/T-189-phone-screens-and-tools.md), PR #168
+- 2026-12-27: [T-188 Phone connection, pairing and the first live screens](tickets/done/T-188-phone-connection.md), PR #168
+- 2026-12-27: [T-187 Central on the phone](tickets/done/T-187-phone-app.md), PR #168
 - 2026-12-26: [T-185 Load older messages in a chat](tickets/done/T-185-load-older-messages.md), PR #165
 - 2026-12-26: [T-184 "Open in browser" buttons did nothing when Windows couldn't open the link](tickets/done/T-184-silent-external-links.md), PR #164
 - 2026-12-26: [T-183 A crash in a background thread left things waiting forever](tickets/done/T-183-recover-from-crashes.md), PR #164
