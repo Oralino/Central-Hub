@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.14](https://github.com/Oralino/Central-Hub/compare/v0.1.13...v0.1.14) (2026-12-27)
+
+
+### Features
+
+* rename chats, and new chats name themselves (T-175) ([7e81793](https://github.com/Oralino/Central-Hub/commit/7e817932f412e795cb004eee4b1a82927adbaf58))
+* rename chats, and new chats name themselves (T-186) ([06aac70](https://github.com/Oralino/Central-Hub/commit/06aac705b8d12548955818deb8a78484586914e3))
+
+
+### Bug Fixes
+
+* keep the title line hidden and a chat's own title through a model switch (T-186) ([ed37f75](https://github.com/Oralino/Central-Hub/commit/ed37f7523dfb4d1ef19ef0ddb9c735c20122eb50))
+* name a new chat in a call of its own when its model skips the title (T-186) ([4a4f24e](https://github.com/Oralino/Central-Hub/commit/4a4f24e1c81c4d562590da08775e112e8ac74e32))
+
 ## [0.1.13](https://github.com/Oralino/Central-Hub/compare/v0.1.12...v0.1.13) (2026-12-27)
 
 
