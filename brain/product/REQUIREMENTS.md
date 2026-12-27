@@ -47,6 +47,9 @@ Raw-model workers (Ollama, Strata, and any API model) do coding work through a h
 ## Owner decisions (2026-12-21)
 - **Models and tools stay current by themselves:** model lists are read from each CLI and API (T-131). The CLIs, Ollama included, are updated automatically while nothing uses them, on by default with a switch in Settings (T-132). First installs still ask.
 
+## Owner decisions (2026-12-27)
+- **Central on the phone** (T-187): a home-screen app for iPhone and Android, served by Central on the PC and reached through Tailscale, with every feature that makes sense on a phone. New desktop features get a phone version when that makes sense. Risky steps ask for Face ID or fingerprint by default, with a setting to turn that off. A native app may follow later.
+
 ## Out of scope (for now)
 - Mac/Linux.
 - Shared chat room where all agents see one conversation.

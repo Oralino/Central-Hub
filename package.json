@@ -8,6 +8,7 @@
     "dev": "vite",
     "dev:debug": "node scripts/cdp/dev-debug.mjs",
     "dev:debug:stop": "node scripts/cdp/dev-debug-stop.mjs",
+    "phone:test": "node scripts/phone-test/server.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
