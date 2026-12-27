@@ -1,6 +1,6 @@
 // Root shell for the Central phone web app (T-188). Manages hash routing, live data refresh
 // across approvals/needs/jobs/chats, offline banner, bottom tabs and the 428 confirmation sheet.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalRequest } from "../approvals/api";
 import { api as approvalsApi } from "../approvals/client";
 import type { ChatIndex } from "../chats/api";
@@ -9,15 +9,24 @@ import type { Job } from "../jobs/api";
 import { api as jobsApi } from "../jobs/client";
 import type { NeedsYouItem } from "../needsyou/api";
 import { api as needsYouApi } from "../needsyou/client";
-import { EmptyState, Icon, Spinner, ToastProvider, type IconName } from "../ui";
+import { blockedChatIds } from "../needsyou/display";
+import type { RosterPreset } from "../roster/api";
+import { api as rosterApi } from "../roster/client";
+import type { AppSettings } from "../settings/api";
+import { api as settingsApi } from "../settings/client";
+import { Button, Icon, Spinner, ToastProvider, type IconName } from "../ui";
+import { allChats, ChatsScreen } from "./ChatsScreen";
 import { ConfirmSheetHost } from "./ConfirmSheet";
 import { HomeScreen } from "./HomeScreen";
 import { MoreScreen } from "./MoreScreen";
 import { NeedsScreen, partitionNeedsItems } from "./NeedsScreen";
 import { PairScreen } from "./PairScreen";
+import { PhoneScreen } from "./PhoneScreen";
+import { parentOf, readRoute, type PhoneTab, type Route } from "./routes";
 import { useSession } from "./session";
 
-type PhoneTab = "home" | "chats" | "jobs" | "needs" | "more";
+// The desktop's own screens are loaded when first opened, so Home appears fast on a phone.
+const DeskScreen = lazy(() => import("./DeskScreen"));
 
 const TABS: { id: PhoneTab; label: string; icon: IconName }[] = [
   { id: "home", label: "Home", icon: "monitor" },
@@ -27,21 +36,23 @@ const TABS: { id: PhoneTab; label: string; icon: IconName }[] = [
   { id: "more", label: "More", icon: "more" },
 ];
 
-const TITLES: Record<PhoneTab, string> = {
+const TITLES: Partial<Record<Route["screen"], string>> = {
   home: "Central",
   chats: "Chats",
+  "new-chat": "New chat",
   jobs: "Jobs",
+  job: "Jobs",
   needs: "Needs you",
   more: "More",
+  usage: "Usage and plans",
+  roster: "Roster",
+  extensions: "Extensions",
+  computer: "This computer",
+  settings: "Settings",
+  phone: "This phone",
 };
 
 const REFRESH_DEBOUNCE_MS = 150;
-
-function readTabFromHash(): PhoneTab {
-  const raw = window.location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
-  if (raw === "chats" || raw === "jobs" || raw === "needs" || raw === "more") return raw;
-  return "home";
-}
 
 /** Loads and refreshes live approvals, needs-you items, jobs and chats while paired. */
 function usePhoneLiveData(enabled: boolean) {
@@ -108,6 +119,8 @@ function usePhoneLiveData(enabled: boolean) {
       }),
     );
 
+    register(chatsApi.onChatsChanged(() => scheduleRefresh()));
+
     const onReload = () => refresh();
     window.addEventListener("central-phone-reload", onReload);
 
@@ -123,27 +136,61 @@ function usePhoneLiveData(enabled: boolean) {
   return { approvals, needsItems, jobs, chatIndex, loading, error, refresh };
 }
 
-function PhoneShell() {
-  const session = useSession();
-  const [tab, setTab] = useState<PhoneTab>(() => readTabFromHash());
-  const mainRef = useRef<HTMLElement>(null);
-
+/** The teams and settings the shared chat and job screens take, read when a screen opens. */
+function useDeskData(enabled: boolean, screen: string) {
+  const [teams, setTeams] = useState<RosterPreset[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
   useEffect(() => {
-    const onHash = () => {
-      setTab(readTabFromHash());
-      mainRef.current?.scrollTo({ top: 0 });
+    if (!enabled) return;
+    let alive = true;
+    Promise.all([rosterApi.listRosters(), settingsApi.getSettings()])
+      .then(([list, current]) => {
+        if (!alive) return;
+        const first = list.find((t) => t.id === current.defaultRosterId);
+        setTeams(first ? [first, ...list.filter((t) => t !== first)] : list);
+        setSettings(current);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
     };
+  }, [enabled, screen]);
+  return { teams, settings };
+}
+
+function useRoute(): Route {
+  const [route, setRoute] = useState<Route>(() => readRoute(window.location.hash));
+  useEffect(() => {
+    const onHash = () => setRoute(readRoute(window.location.hash));
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+  return route;
+}
 
-  const live = usePhoneLiveData(session.status === "paired");
+const go = (hash: string) => {
+  window.location.hash = hash;
+};
+
+function PhoneShell() {
+  const session = useSession();
+  const route = useRoute();
+  const tab = parentOf(route);
+  const mainRef = useRef<HTMLElement>(null);
+  const where = JSON.stringify(route);
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [where]);
+
+  const paired = session.status === "paired";
+  const live = usePhoneLiveData(paired);
+  const desk = useDeskData(paired, route.screen);
   const { blocked, unmatchedApprovals } = partitionNeedsItems(live.approvals, live.needsItems);
   const needsCount = live.approvals.length + blocked.length + unmatchedApprovals.length;
-
-  const navigate = (next: PhoneTab) => {
-    window.location.hash = `#/${next}`;
-  };
+  const waitingIds = useMemo(
+    () => blockedChatIds(live.jobs, live.approvals, live.needsItems),
+    [live.jobs, live.approvals, live.needsItems],
+  );
 
   if (session.status === "loading") {
     return (
@@ -166,11 +213,42 @@ function PhoneShell() {
     );
   }
 
+  const chat =
+    route.screen === "chat" || route.screen === "tools"
+      ? (allChats(live.chatIndex).find((c) => c.tool === route.tool && c.id === route.id) ?? null)
+      : null;
+  const title = chat?.title ?? TITLES[route.screen] ?? "Chat";
+  const isTab = route.screen === tab;
+  // These screens bring their own scrolling and padding from the desktop.
+  const full = !["home", "chats", "needs", "more", "computer", "phone"].includes(route.screen);
+
   return (
     <div className="flex h-full justify-center bg-surface-sunk">
       <div className="phone-shell relative flex w-full flex-col overflow-hidden bg-bg sm:border-x sm:border-line-strong">
-        <header className="phone-header flex min-h-13 shrink-0 items-center border-b border-line px-4 pb-1">
-          <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-text">{TITLES[tab]}</h1>
+        <header className="phone-header flex min-h-13 shrink-0 items-center gap-1 border-b border-line px-2 pb-1">
+          {!isTab && (
+            <Button
+              size="touch"
+              variant="ghost"
+              iconOnly
+              icon="arrow-left"
+              aria-label="Back"
+              onClick={() => (window.history.length > 1 ? window.history.back() : go(`#/${tab}`))}
+            />
+          )}
+          <h1 className={`min-w-0 flex-1 truncate text-base font-semibold text-text ${isTab ? "pl-2" : ""}`}>
+            {title}
+          </h1>
+          {(route.screen === "home" || route.screen === "chats") && (
+            <Button
+              size="touch"
+              variant="ghost"
+              iconOnly
+              icon="plus"
+              aria-label="New chat"
+              onClick={() => go("#/new-chat")}
+            />
+          )}
         </header>
 
         {!session.online && (
@@ -183,27 +261,25 @@ function PhoneShell() {
           </div>
         )}
 
-        <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-6">
-          {tab === "home" && (
+        <main
+          ref={mainRef}
+          data-screen={route.screen}
+          className={full ? "phone-desk flex min-h-0 flex-1 flex-col" : "min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-6"}
+        >
+          {route.screen === "home" && (
             <HomeScreen
               needsCount={needsCount}
               jobs={live.jobs}
               chatIndex={live.chatIndex}
+              waitingIds={waitingIds}
               loading={live.loading}
-              onNavigate={navigate}
+              onNavigate={(next) => go(`#/${next}`)}
             />
           )}
-          {tab === "chats" && (
-            <EmptyState icon="chat" title="Chats">
-              Coming in the next step
-            </EmptyState>
+          {route.screen === "chats" && (
+            <ChatsScreen index={live.chatIndex} loading={live.loading} waitingIds={waitingIds} />
           )}
-          {tab === "jobs" && (
-            <EmptyState icon="jobs" title="Jobs">
-              Coming in the next step
-            </EmptyState>
-          )}
-          {tab === "needs" && (
+          {route.screen === "needs" && (
             <NeedsScreen
               approvals={live.approvals}
               needsItems={live.needsItems}
@@ -212,7 +288,25 @@ function PhoneShell() {
               onRefresh={live.refresh}
             />
           )}
-          {tab === "more" && <MoreScreen />}
+          {route.screen === "more" && <MoreScreen />}
+          {route.screen === "phone" && <PhoneScreen />}
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center">
+                <Spinner />
+              </div>
+            }
+          >
+            <DeskScreen
+              route={route}
+              index={live.chatIndex}
+              jobs={live.jobs}
+              needsItems={live.needsItems}
+              waitingIds={waitingIds}
+              teams={desk.teams}
+              settings={desk.settings}
+            />
+          </Suspense>
         </main>
 
         <nav
