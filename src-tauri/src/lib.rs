@@ -21,6 +21,7 @@ pub mod harness;
 mod memory;
 pub mod notify;
 pub mod orchestrator;
+pub mod phone;
 pub mod providers;
 pub mod ram;
 pub mod rules;
@@ -248,6 +249,7 @@ pub fn run() {
                 providers::strata_runtime::StrataRuntime::watch_idle(app.handle().clone());
             }
             app.manage(usage::UsageState::new(roots.clone(), data_dir.clone()));
+            let phone_dir = data_dir.clone();
             let jobs = orchestrator::OrchestratorState::new(roots.clone(), data_dir);
             // Real workers (T-012): Claude Code, Antigravity and the raw-model providers.
             orchestrator::launchers::register_real_providers(
@@ -332,6 +334,9 @@ pub fn run() {
             tools::updates::start(app.handle().clone());
             // RAM of the hub, its agents and local models, every few seconds (T-063).
             ram::start(app.handle().clone());
+            // Central on the owner's phone (T-188): starts only when the owner turned it on.
+            app.manage(phone::PhoneState::new(&phone_dir));
+            phone::resume(app.handle());
             tray::setup_tray(app)?;
             Ok(())
         })
@@ -530,6 +535,13 @@ pub fn run() {
             approvals::list_approvals,
             approvals::answer_approval,
             notify::needs_you_list,
+            phone::phone_status,
+            phone::phone_tailscale,
+            phone::phone_set_enabled,
+            phone::phone_start_pairing,
+            phone::phone_stop_pairing,
+            phone::phone_remove,
+            phone::phone_set_confirm,
         ]))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

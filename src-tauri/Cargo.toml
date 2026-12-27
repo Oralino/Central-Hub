@@ -42,6 +42,11 @@ portable-pty = "0.9.0"
 # Cargo.lock through the updater; only the deflate decoder is enabled. Also the slides artifact (T-069).
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
+# Phone access (T-188): passkey signatures and random codes. Both are already in Cargo.lock
+# through the updater.
+ring = "0.17"
+base64 = "0.23"
+
 [dev-dependencies]
 tempfile = "3"
 # Writes .xlsx fixtures for the spreadsheet artifact tests (T-068).

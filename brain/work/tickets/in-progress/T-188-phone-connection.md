@@ -30,7 +30,7 @@ Same origin. All bodies are JSON. The page is `/phone.html`, also served at `/`.
 
 `proof` is `{ challenge, id, clientData, authData, signature }`. Binary values are base64url without padding; `publicKey` is SPKI DER.
 
-Events: first `{ "type": "hello", "boot", "lastId", "gap" }`, then `{ "id", "name", "payload" }` for each core event (`chat-event`, `job-event`, `approval-requested` and so on). The phone rejoins with the last `boot` and `id` it saw. `gap: true` means events were lost (Central restarted, or the phone was away too long): reload everything on screen. A comment line arrives every 10 s, so 25 s of silence means the connection is gone.
+Events: first `{ "type": "hello", "boot", "lastId", "gap" }`, then `{ "id", "name", "payload" }` for each core event (`chat-event`, `job-event`, `approval-requested` and so on). The phone rejoins with the last `boot` and `id` it saw. `gap: true` means events were lost (Central restarted, or the phone was away too long): reload everything on screen. `{ "type": "ping" }` arrives every 10 s (a message, because browsers hide comment lines from the page), so 25 s of silence means the connection is gone.
 
 The pairing code is 8 characters, from `ABCDEFGHJKMNPQRSTVWXYZ23456789`, valid for 10 minutes, once, and cancelled after 5 wrong tries. The QR code holds `https://<pc>.ts.net/#pair=CODE`. An iPhone keeps a home-screen app's storage apart from Safari's, so there the page explains installing first and the code is used inside the installed app.
 
