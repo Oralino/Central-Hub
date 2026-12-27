@@ -739,7 +739,7 @@ pub struct RulesOverview {
 }
 
 /// Reads a linked file's headings for the Settings page. Only a file Settings would accept.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_rules_overview(path: String) -> Result<RulesOverview, String> {
     crate::store::model::check_rules_file(&path)?;
     let path = PathBuf::from(path);
@@ -764,7 +764,7 @@ pub fn get_rules_overview(path: String) -> Result<RulesOverview, String> {
 }
 
 /// Rule files the tools already keep in the home folder, offered as one-click links in Settings.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn suggested_rule_files() -> Vec<String> {
     let Some(home) = PLACE.get().map(|p| &p.home) else {
         return Vec::new();
@@ -785,7 +785,7 @@ pub fn suggested_rule_files() -> Vec<String> {
 }
 
 /// The rules the open chat's next reply gets, for the Rules row in the context panel.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_chat_rules(
     chats: tauri::State<'_, crate::chats::ChatsState>,
     tool: Tool,

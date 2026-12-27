@@ -1,95 +1,49 @@
-// A message waiting for its Strata model to load (T-047). Kept here, outside ChatView, so it
-// survives leaving the chat view (ChatView unmounts on Jobs or Settings) and so the send runs
-// exactly once: the store changes synchronously, before React re-renders.
+// Messages waiting for their Strata model to load (T-047), one per chat (T-180). Kept here,
+// outside ChatView, so they survive leaving the chat view (ChatView unmounts on Jobs or Settings)
+// and so each send runs exactly once: the store (queuedStore.ts) changes synchronously, before
+// React re-renders.
 import { useSyncExternalStore } from "react";
 import type { StrataRun } from "../strata/api";
 import { api as strataApi } from "../strata/client";
 import { openStrataLoad, STRATA_LOAD_CLOSED_EVENT, type StrataLoadClosed } from "../system/localLoad";
+import { createQueuedStore, type QueuedControl, type QueuedSend } from "./queuedStore";
 
-export interface QueuedSend {
-  /** The chat it belongs to (`chatKey`), null for a new chat */
-  key: string | null;
-  text: string;
-  model: string;
-  /** When it was queued or retried, Unix ms */
-  since: number;
-  /** Why it wasn't sent, once the load failed or was cancelled */
-  failed: string | null;
-  /** The send it runs once the model is ready */
-  go: (text: string) => void;
+export type { QueuedSend };
+
+const store = createQueuedStore(watch);
+
+/** That chat's queued message, if any. Used by ChatView. */
+export function useQueuedSend(key: string | null): QueuedSend | null {
+  return useSyncExternalStore(store.subscribe, () => store.get(key));
 }
 
-let current: QueuedSend | null = null;
-const listeners = new Set<() => void>();
-const emit = () => listeners.forEach((l) => l());
-const subscribe = (l: () => void) => {
-  listeners.add(l);
-  return () => void listeners.delete(l);
-};
-
-/** The queued message, if any. Used by ChatView. */
-export function useQueuedSend(): QueuedSend | null {
-  return useSyncExternalStore(subscribe, () => current);
-}
-
-/** Queues `text` for `model` (replacing any earlier one) and starts watching Strata. */
+/** Queues `text` for `model` (replacing the same chat's earlier one) and starts watching Strata. */
 export function queueSend(q: { key: string | null; text: string; model: string; go: (t: string) => void }) {
-  current = { ...q, since: Date.now(), failed: null };
-  emit();
-  watch();
+  store.queue(q);
 }
 
-/** Marks the waiting message not sent (Cancel). */
-export function cancelQueued() {
-  fail("you cancelled it");
+/** Marks the chat's waiting message not sent (Cancel). */
+export function cancelQueued(key: string | null) {
+  store.fail(key, "you cancelled it");
 }
 
 /** Waits again and reopens the Load form (Try again). */
-export function retryQueued() {
-  if (!current) return;
-  current = { ...current, failed: null, since: Date.now() };
-  emit();
-  watch();
-  openStrataLoad(current.model);
+export function retryQueued(key: string | null) {
+  const model = store.retry(key);
+  if (model !== null) openStrataLoad(model);
 }
 
-/** Drops the queued message and returns its text, for Edit message. */
-export function takeQueuedText(): string | null {
-  const text = current?.text ?? null;
-  current = null;
-  emit();
-  unwatch();
-  return text;
+/** Drops the chat's queued message and returns its text, for Edit message. */
+export function takeQueuedText(key: string | null): string | null {
+  return store.take(key);
 }
 
-function fail(why: string) {
-  if (!current || current.failed) return;
-  current = { ...current, failed: why };
-  emit();
-  unwatch();
-}
-
-function send() {
-  const q = current;
-  if (!q || q.failed) return;
-  current = null;
-  emit();
-  unwatch();
-  q.go(q.text);
-}
-
-let stop: (() => void) | null = null;
-
-/** Listens for the queued model's run and the Load form's close; one set of listeners at a time. */
-function watch() {
-  unwatch();
-  const q = current;
-  if (!q || q.failed) return;
-  const model = q.model;
-  const since = q.since;
+/** Listens for one entry's model run and the Load form's close; returns the stop. The store
+ * starts one per waiting chat, so chats waiting for the same model each send their own. */
+function watch({ model, since }: QueuedSend, { isCurrent, send, fail }: QueuedControl): () => void {
   let alive = true;
   let unlisten: (() => void) | null = null;
-  const mine = () => alive && current !== null && !current.failed && current.model === model;
+  const mine = () => alive && isCurrent();
   const onRun = (run: StrataRun, live: boolean) => {
     if (!mine() || run.id !== model) return;
     if (run.state === "ready") send();
@@ -123,14 +77,9 @@ function watch() {
       });
   };
   window.addEventListener(STRATA_LOAD_CLOSED_EVENT, onClosed);
-  stop = () => {
+  return () => {
     alive = false;
     unlisten?.();
     window.removeEventListener(STRATA_LOAD_CLOSED_EVENT, onClosed);
   };
-}
-
-function unwatch() {
-  stop?.();
-  stop = null;
 }

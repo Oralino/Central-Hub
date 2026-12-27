@@ -335,6 +335,23 @@ fn transcript_keeps_prompts_text_and_tool_names_and_joins_assistant_blocks() {
 }
 
 #[test]
+fn a_further_page_brings_back_older_messages() {
+    let h = home();
+    let lines: Vec<String> = (0..(claude::TRANSCRIPT_KEEP + 5))
+        .map(|i| user(CWD, &format!("q{i}")))
+        .collect();
+    let p = session(h.path(), "p", "a1", &lines);
+    let (msgs, hidden, _) = claude::read_transcript_from(&p, Some(0)).unwrap();
+    assert_eq!(hidden, 0);
+    assert_eq!(msgs.len(), claude::TRANSCRIPT_KEEP + 5);
+    assert_eq!(msgs[0].text, "q0");
+    // A start already shown stays, however many messages arrived after it.
+    let (msgs, hidden, _) = claude::read_transcript_from(&p, Some(2)).unwrap();
+    assert_eq!((hidden, msgs[0].text.as_str()), (2, "q2"));
+    assert_eq!(msgs.len(), claude::TRANSCRIPT_KEEP + 3);
+}
+
+#[test]
 fn transcript_keeps_only_the_newest_messages() {
     let h = home();
     let lines: Vec<String> = (0..(claude::TRANSCRIPT_KEEP + 5))
@@ -1897,4 +1914,78 @@ fn scratch_named_folders_go_to_chats_not_projects() {
         projects,
         ["C:\\work\\llm-from-scratch", "C:\\scratch\\my-app"]
     );
+}
+
+/// T-186: a rename made before or after a model switch shows everywhere, and dropping it gives
+/// back the first title, not the name the chat had when it switched.
+#[test]
+fn a_renamed_chat_keeps_its_original_title_through_a_model_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = ChatsState::new(Roots::new(dir.path().to_path_buf()), dir.path());
+    let chat = |text: &str| state.hub.create(None, "ollama", "m", text).unwrap().id;
+    let seg = |id: &str, started_ms| threads::Segment {
+        tool: Tool::Hub,
+        chat_id: id.into(),
+        model: "m".into(),
+        model_label: "m".into(),
+        source: Some("ollama".into()),
+        engine: Some(runs::Engine::Plain),
+        effort: None,
+        carry: None,
+        handoff_text: None,
+        handoff_tokens: None,
+        is_switch_back: false,
+        is_reset: false,
+        started_ms,
+        start_index: 0,
+        left_at_count: None,
+    };
+    let title = |id: &str| {
+        state.list();
+        let shown = state.summary(Tool::Hub, id).unwrap().title;
+        assert_eq!(state.title(Tool::Hub, id).as_ref(), Some(&shown));
+        assert_eq!(state.thread_title(&state.threads.all()[0]), shown);
+        shown
+    };
+    let first = chat("Original question");
+    state.rename(Tool::Hub, &first, Some("Mine")).unwrap();
+    state.list();
+    assert_eq!(state.summary(Tool::Hub, &first).unwrap().title, "Mine");
+    let own = state.own_summary(Tool::Hub, &first).unwrap();
+    let thread = state.threads.ensure_thread(&own, seg(&first, 1)).unwrap();
+    let second = chat("handoff");
+    state
+        .threads
+        .commit_switch(&thread.id, 1, seg(&second, 2))
+        .unwrap();
+    assert_eq!(title(&second), "Mine");
+    state.rename(Tool::Hub, &second, Some("Later")).unwrap();
+    assert_eq!(title(&second), "Later");
+    state.rename(Tool::Hub, &second, None).unwrap();
+    assert_eq!(title(&second), "Original question");
+
+    // An archived chat shows its new name too, though the last scan doesn't hold it.
+    state.set_archived(Tool::Hub, &second, true).unwrap();
+    state.rename(Tool::Hub, &second, Some("Archived")).unwrap();
+    assert_eq!(title(&second), "Archived");
+    assert_eq!(state.list_archived().chats[0].title, "Archived");
+}
+
+/// T-186: search neither finds nor shows the hidden title line.
+#[test]
+fn search_leaves_out_the_title_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = ChatsState::new(Roots::new(dir.path().to_path_buf()), dir.path());
+    let chat = state.hub.create(None, "ollama", "m", "How long?").unwrap();
+    let reply = "<chat-title>Pasta tips</chat-title>\nBoil it.";
+    state
+        .hub
+        .append_message(
+            &chat.id,
+            hub::StoredMessage::new(hub::StoredRole::Assistant, reply),
+        )
+        .unwrap();
+    assert!(state.search("title", &|| false).hits.is_empty());
+    let hits = state.search("boil", &|| false).hits;
+    assert_eq!(hits[0].snippet.as_deref(), Some("Boil it."));
 }

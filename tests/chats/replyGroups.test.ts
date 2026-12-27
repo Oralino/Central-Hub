@@ -200,3 +200,22 @@ test("rich content: fences, a bare question line and pictures count; plain text 
   assert.ok(!hasRichContent('I will ask about {"question": later'));
   assert.ok(!hasRichContent("```python\nprint(1)\n```"));
 });
+
+test("a title line written before the first tool step is no step of its own", () => {
+  const tool: Message = { role: "tool", text: "Read", detail: "a.ts" };
+  const only = replies(
+    groupReplies([user("fix it"), asst("<chat-title>Fix login</chat-title>"), tool, asst("Done.")], [], false),
+  )[0];
+  assert.deepEqual(
+    only.steps.map((s) => s.kind),
+    ["step"],
+  );
+  const more = replies(
+    groupReplies(
+      [user("fix it"), asst("<chat-title>Fix login</chat-title>\nLooking."), tool, asst("Done.")],
+      [],
+      false,
+    ),
+  )[0];
+  assert.deepEqual(more.steps[0], { kind: "update", text: "Looking." });
+});

@@ -35,6 +35,16 @@ function sandboxRuntime(): Plugin {
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss(), sandboxRuntime()],
 
+  build: {
+    rolldownOptions: {
+      treeshake: {
+        // The browser mocks are only used in dev builds (each `client.ts` checks `DEV`). Calling
+        // them free of side effects lets a release drop their data (T-177).
+        moduleSideEffects: (id) => !/[\\/](devMock\w*|mockGate|mockStates)\.tsx?$/.test(id),
+      },
+    },
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

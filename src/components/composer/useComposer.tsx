@@ -464,8 +464,10 @@ export function useComposer(o: ComposerOptions) {
     }
     unknownWarned.current = null;
     const out = withAttachments(text, attachments);
-    sentRef.current =
-      attachments.length > 0 ? { scope: attachScopeRef.current, at: Date.now(), list: attachments } : null;
+    // A message that waited for its model can go out while another chat is open: that chat's files
+    // and microphone are not part of it (T-180).
+    if (attachScopeRef.current !== attachScope) return out;
+    sentRef.current = attachments.length > 0 ? { scope: attachScope, at: Date.now(), list: attachments } : null;
     setAttachments([]);
     voice.cancel();
     return out;

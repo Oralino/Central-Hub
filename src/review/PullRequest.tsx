@@ -2,7 +2,6 @@
 // and CI checks afterwards, and the dialogs that send a failure to the agent or merge. The answer at the top
 // (ReviewAnswer) holds the buttons; nothing here pushes or merges without a click there. Used by ReviewTab.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Badge,
   Button,
@@ -25,12 +24,7 @@ import { reviewApi } from "./client";
 import { checkTally, ciFailureText } from "./display";
 import { openChatWith } from "../claudeweb/seed";
 import { errorText } from "./ReviewPanels";
-
-export function openLink(url: string) {
-  if (!/^https?:/i.test(url)) return;
-  if ("__TAURI_INTERNALS__" in window) void openUrl(url).catch(() => undefined);
-  else window.open(url, "_blank", "noopener,noreferrer");
-}
+import { openLink, useOpenExternal } from "../lib/useOpenExternal";
 
 /** The repository's GitHub account: a name only, the token stays with `gh`. Undefined while it is read. */
 export function useAccount(repoPath: string) {
@@ -204,6 +198,7 @@ function AccountField({
 
 /** Once the pull request exists: its number, branches, state and description. */
 export function PullRequestCard({ job }: { job: Job }) {
+  const openExternal = useOpenExternal();
   const pr = job.pr!;
   return (
     <section aria-label="Pull request" className="flex max-w-215 flex-col gap-3">
@@ -229,7 +224,7 @@ export function PullRequestCard({ job }: { job: Job }) {
         <Button
           size="sm"
           icon="external"
-          onClick={() => openLink(pr.url)}
+          onClick={() => openExternal(() => openLink(pr.url))}
           aria-label={`Open pull request #${pr.number} on GitHub`}
         >
           GitHub

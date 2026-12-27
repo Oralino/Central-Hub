@@ -285,7 +285,7 @@ pub fn read_slice(path: &Path, max: u64) -> Result<TextSlice, String> {
 // Commands
 
 /// One card per path: does it exist, how big, or why it can't be opened.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn file_probe(root: String, paths: Vec<String>) -> Result<Vec<FileProbe>, String> {
     let root = guard::checked_root(&root)?;
     Ok(paths
@@ -296,7 +296,7 @@ pub fn file_probe(root: String, paths: Vec<String>) -> Result<Vec<FileProbe>, St
 }
 
 /// The first `max_bytes` (at most 2 MB) of a text file.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn file_read_text(
     root: String,
     path: String,
@@ -312,7 +312,7 @@ pub fn file_read_text(
 
 /// Lets the page stream one checked file (image, PDF, audio, video) through the asset
 /// protocol and returns its absolute path for `convertFileSrc`. Only that exact file is allowed.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn file_serve(app: tauri::AppHandle, root: String, path: String) -> Result<String, String> {
     let root = guard::checked_root(&root)?;
     let (_, full) = resolve_file(&root, &path)?;
@@ -348,7 +348,7 @@ pub fn check_servable(full: &Path) -> Result<(), String> {
 }
 
 /// Entries of a zip-like archive (zip, docx, pptx, xlsx, jar ...); other archive types say so.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn file_archive_list(root: String, path: String) -> Result<docs::ArchiveListing, String> {
     let root = guard::checked_root(&root)?;
     let (_, full) = resolve_file(&root, &path)?;
@@ -356,7 +356,7 @@ pub fn file_archive_list(root: String, path: String) -> Result<docs::ArchiveList
 }
 
 /// Best-effort plain text of a docx or pptx.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn file_doc_text(root: String, path: String) -> Result<docs::DocText, String> {
     let root = guard::checked_root(&root)?;
     let (_, full) = resolve_file(&root, &path)?;
@@ -364,7 +364,7 @@ pub fn file_doc_text(root: String, path: String) -> Result<docs::DocText, String
 }
 
 /// Rows of one sheet of an xlsx (first sheet by default), capped.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn file_sheet(
     root: String,
     path: String,
@@ -376,7 +376,7 @@ pub fn file_sheet(
 }
 
 /// A TOML file as JSON, for the data tree.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn file_toml_json(root: String, path: String) -> Result<serde_json::Value, String> {
     let root = guard::checked_root(&root)?;
     let (_, full) = resolve_file(&root, &path)?;
@@ -390,7 +390,7 @@ pub fn file_toml_json(root: String, path: String) -> Result<serde_json::Value, S
 }
 
 /// Shows the file selected in Windows Explorer.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn file_reveal(app: tauri::AppHandle, root: String, path: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     let root = guard::checked_root(&root)?;

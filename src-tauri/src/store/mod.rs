@@ -265,14 +265,12 @@ fn persist_rosters(path: &Path, presets: &[RosterPreset]) -> Result<(), String> 
 // Tauri commands ready to be wired into `src-tauri/src/lib.rs`.
 
 #[tauri::command]
-pub async fn list_rosters(
-    state: tauri::State<'_, StoreState>,
-) -> Result<Vec<RosterPreset>, String> {
+pub fn list_rosters(state: tauri::State<'_, StoreState>) -> Result<Vec<RosterPreset>, String> {
     Ok(state.list_rosters())
 }
 
 #[tauri::command]
-pub async fn save_roster(
+pub fn save_roster(
     state: tauri::State<'_, StoreState>,
     preset: RosterPreset,
 ) -> Result<RosterPreset, String> {
@@ -280,17 +278,17 @@ pub async fn save_roster(
 }
 
 #[tauri::command]
-pub async fn delete_roster(state: tauri::State<'_, StoreState>, id: String) -> Result<(), String> {
+pub fn delete_roster(state: tauri::State<'_, StoreState>, id: String) -> Result<(), String> {
     state.delete_roster(&id)
 }
 
 #[tauri::command]
-pub async fn get_settings(state: tauri::State<'_, StoreState>) -> Result<AppSettings, String> {
+pub fn get_settings(state: tauri::State<'_, StoreState>) -> Result<AppSettings, String> {
     Ok(state.get_settings())
 }
 
 #[tauri::command]
-pub async fn save_settings(
+pub fn save_settings(
     state: tauri::State<'_, StoreState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {

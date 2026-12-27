@@ -7,6 +7,7 @@ import { Button, Icon, ProviderLogo, StatusDot, toProvider, type IconName } from
 import type { AgentState, Job, Task } from "./api";
 import { bucketTasks, gateBlock, isJobActive } from "./display";
 import type { LogEntry } from "./LiveLog";
+import { taskEndMs } from "./timelineBars";
 
 interface Column {
   key: string;
@@ -27,12 +28,15 @@ const ENDED_CAP = 8;
 
 export function TaskBoard({
   job,
+  allTasks,
   logs,
   nowMs,
   openId,
   onOpen,
 }: {
   job: Job;
+  /** The job's tasks with the replaced tries, which `job` leaves out: they tell when an agent moved on. */
+  allTasks: Task[];
   logs: LogEntry[];
   nowMs: number;
   openId: string | null;
@@ -145,7 +149,7 @@ export function TaskBoard({
                       task={task}
                       agent={task.assigneeId ? agents.get(task.assigneeId) : undefined}
                       doing={task.status === "running" && !task.held ? doingNow(task) : null}
-                      nowMs={nowMs}
+                      ms={taskMs(task, allTasks, nowMs)}
                       quiet={!!col.quiet}
                       open={task.id === openId}
                       onOpen={() => onOpen(task.id)}
@@ -175,7 +179,7 @@ function TaskCard({
   task,
   agent,
   doing,
-  nowMs,
+  ms,
   quiet,
   open,
   onOpen,
@@ -184,7 +188,8 @@ function TaskCard({
   agent?: AgentState;
   /** What the agent is doing right now. */
   doing: string | null;
-  nowMs: number;
+  /** How long the agent worked on it; null before it starts. */
+  ms: number | null;
   quiet: boolean;
   open: boolean;
   onOpen: () => void;
@@ -198,7 +203,6 @@ function TaskCard({
         : open
           ? "border-text-muted"
           : "border-line hover:border-line-strong";
-  const ms = taskMs(task, nowMs);
   return (
     <button
       type="button"
@@ -240,12 +244,11 @@ const newestFirst = (tasks: Task[]) =>
   [...tasks].sort((a, b) => toTimestampMs(b.updatedAt) - toTimestampMs(a.updatedAt));
 
 /** How long a task took, or has taken so far; null before it starts. */
-function taskMs(task: Task, nowMs: number): number | null {
+function taskMs(task: Task, tasks: Task[], nowMs: number): number | null {
   if (task.status === "queued") return null;
   const from = toTimestampMs(task.createdAt);
   if (!from) return null;
-  const to = task.status === "running" || task.status === "blocked" ? nowMs : toTimestampMs(task.updatedAt);
-  return Math.max(0, to - from);
+  return taskEndMs(task, tasks, nowMs) - from;
 }
 
 /** The last tool line ("Edit src/api/retry.ts") of each task, or of its agent for lines without a task. */

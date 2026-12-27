@@ -339,7 +339,7 @@ pub fn chat_limit_status(
 
 /// Returns token and API-cost totals for the requested period. `today_start_ms` is the
 /// owner's local midnight, so "Today" follows the PC's clock rather than UTC.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_usage_summary(
     state: State<'_, UsageState>,
     period: UsagePeriod,
@@ -351,7 +351,7 @@ pub fn get_usage_summary(
 /// Returns input and output tokens per 15-minute bucket for the period, split by `by`
 /// (T-042, T-157). For `UsageGroupBy::Chat`, resolves chat, thread, subagent and job titles
 /// from managed state after the ledger lock has been dropped.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_usage_series(
     app: tauri::AppHandle,
     state: State<'_, UsageState>,
@@ -396,10 +396,11 @@ fn collect_chat_names(app: &tauri::AppHandle) -> names::ChatNames {
         // keeps its live chat title so later renames still show.
         for thread in chats.threads.all() {
             if thread.segments.len() >= 2 {
+                let title = chats.thread_title(&thread);
                 for seg in thread.segments {
                     if !seg.chat_id.is_empty() {
                         out.conversations
-                            .insert(seg.chat_id, (thread.id.clone(), thread.title.clone()));
+                            .insert(seg.chat_id, (thread.id.clone(), title.clone()));
                     }
                 }
             }
@@ -420,7 +421,7 @@ fn collect_chat_names(app: &tauri::AppHandle) -> names::ChatNames {
 
 /// Reads remaining 5-hour and weekly quotas for installed plan/quota providers. `refresh` names
 /// the providers to ask afresh ("antigravity", "codex"); the rest are the last readings (T-124).
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_provider_quotas(
     state: State<'_, UsageState>,
     refresh: Option<Vec<String>>,
@@ -430,7 +431,7 @@ pub fn get_provider_quotas(
 
 /// Runs a tiny Claude Code request for a fresh 5-hour and weekly reading (Usage tab "Check
 /// now"). Spends a few plan tokens; see `quota::check_claude_quota`.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn check_claude_quota(state: State<'_, UsageState>) -> ProviderQuota {
     quota::check_claude_quota(&state.roots.home)
 }

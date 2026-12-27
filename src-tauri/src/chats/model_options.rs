@@ -61,7 +61,7 @@ pub fn set_model_options(
 /// nothing (returns false) while any hub run, job or handoff writer uses that model, or when
 /// the model is not loaded. Used for chats that run Claude Code on Ollama, where the request
 /// cannot carry `keep_alive`.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn ollama_apply_keep_alive(
     app: AppHandle,
     _runs: State<'_, ChatRuns>,

@@ -426,22 +426,8 @@ pub fn set_session_archived(
             std::fs::write(&bak, &bytes)
                 .map_err(|e| format!("Couldn't back up Claude metadata: {e}."))?;
         }
-        let save = || -> Result<(), String> {
-            let tmp = path.with_extension("json.tmp");
-            {
-                use std::io::Write;
-                let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-                f.write_all(&out).map_err(|e| e.to_string())?;
-                f.sync_all().map_err(|e| e.to_string())?;
-            }
-            std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
-        };
-        save()
-            .or_else(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                save()
-            })
-            .map_err(|e| format!("Couldn't update Claude Desktop metadata: {e}."))?;
+        crate::store::io::write_atomic_verified(&path, &out)
+            .map_err(|e| format!("Couldn't update Claude Desktop metadata: {e}"))?;
         updated = true;
     }
     Ok(updated)
@@ -671,11 +657,52 @@ pub fn read_transcript(path: &Path) -> std::io::Result<(Vec<Message>, bool)> {
 }
 
 /// Like `read_transcript`, also returning the last `message.model` seen in assistant turns.
-/// Called by `ChatsState::transcript` and `runs::switch_chat_model` (T-046).
+/// Called by `runs::switch_chat_model` (T-046).
 pub fn read_transcript_with_model(
     path: &Path,
 ) -> std::io::Result<(Vec<Message>, bool, Option<String>)> {
-    read_transcript_inner(path, Some(TRANSCRIPT_KEEP))
+    read_transcript_inner(path, Some(Window::new(None, TRANSCRIPT_KEEP)))
+        .map(|(messages, hidden, model)| (messages, hidden > 0, model))
+}
+
+/// Which messages a reader keeps: at most `keep`, unless that would leave out more than
+/// `max_hidden` of the oldest (T-185).
+#[derive(Debug, Clone, Copy)]
+pub struct Window {
+    keep: usize,
+    max_hidden: usize,
+}
+
+impl Window {
+    /// With `from`, everything from that message on, so what the view already shows never drops
+    /// off as new replies arrive; without it, the newest `keep`. A reader still holds one message
+    /// back while it reads, for text that joins the one before.
+    pub fn new(from: Option<usize>, keep: usize) -> Self {
+        match from {
+            Some(max_hidden) => Self {
+                keep: 1,
+                max_hidden,
+            },
+            None => Self {
+                keep,
+                max_hidden: usize::MAX,
+            },
+        }
+    }
+
+    /// Whether the oldest held message is to be left out.
+    pub fn drops(&self, held: usize, hidden: usize) -> bool {
+        held > self.keep && hidden < self.max_hidden
+    }
+}
+
+/// The messages from index `from` (the newest `TRANSCRIPT_KEEP` without one), and how many older
+/// ones were left out, for the chat view (T-185). Called by `ChatsState::transcript_from`.
+pub fn read_transcript_from(
+    path: &Path,
+    from: Option<usize>,
+) -> std::io::Result<(Vec<Message>, usize, Option<String>)> {
+    read_transcript_inner(path, Some(Window::new(from, TRANSCRIPT_KEEP)))
 }
 
 /// Reads every message in a session file without `TRANSCRIPT_KEEP` truncation, plus the last
@@ -687,11 +714,11 @@ pub fn read_transcript_full(path: &Path) -> std::io::Result<(Vec<Message>, Optio
 
 fn read_transcript_inner(
     path: &Path,
-    keep: Option<usize>,
-) -> std::io::Result<(Vec<Message>, bool, Option<String>)> {
+    keep: Option<Window>,
+) -> std::io::Result<(Vec<Message>, usize, Option<String>)> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut out: VecDeque<Message> = VecDeque::new();
-    let mut truncated = false;
+    let mut hidden = 0;
     let mut last_model: Option<String> = None;
     let mut last_time: Option<u64> = None;
     let mut buf = Vec::new();
@@ -705,11 +732,11 @@ fn read_transcript_inner(
             return;
         }
         out.push_back(msg);
-        if let Some(limit) = keep
-            && out.len() > limit
+        if let Some(window) = keep
+            && window.drops(out.len(), hidden)
         {
             out.pop_front();
-            truncated = true;
+            hidden += 1;
         }
     };
     loop {
@@ -798,7 +825,7 @@ fn read_transcript_inner(
             _ => {}
         }
     }
-    Ok((out.into(), truncated, last_model))
+    Ok((out.into(), hidden, last_model))
 }
 
 /// The line's `timestamp` in Unix milliseconds, found without parsing the whole line.

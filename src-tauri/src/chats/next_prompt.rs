@@ -9,6 +9,7 @@
 //! and Plain chats (the system message). `strip_note` stays so older Antigravity and Codex
 //! transcripts that were written with a trailing `<hub-note>` still read cleanly.
 
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The Settings switch, mirrored here so the run builders (pure, no app handle) can read it.
@@ -65,12 +66,13 @@ pub fn strip_note(text: &str) -> &str {
     }
 }
 
-/// A reply without its closing `<next-prompt>…</next-prompt>` line, for text handed to another
-/// model (handoffs and carried history on a model switch).
-pub fn strip_reply(text: &str) -> &str {
+/// A reply without its title line and its closing `<next-prompt>…</next-prompt>` line, for text
+/// handed to another model (handoffs and carried history on a model switch) and for search.
+pub fn strip_reply(text: &str) -> Cow<'_, str> {
+    let text = super::names::strip_title(text);
     let trimmed = text.trim_end();
     match trimmed.rfind(TAG_OPEN) {
-        Some(i) if trimmed.ends_with(TAG_CLOSE) => text[..i].trim_end(),
+        Some(i) if trimmed.ends_with(TAG_CLOSE) => text[..i].trim_end().to_string().into(),
         _ => text,
     }
 }

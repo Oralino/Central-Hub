@@ -185,7 +185,7 @@ function newXterm(options: { cursorBlink?: boolean; disableStdin?: boolean } = {
   term.loadAddon(
     new WebLinksAddon((event, uri) => {
       event.preventDefault();
-      void api.openExternal(uri);
+      void api.openExternal(uri).catch((e) => console.error("Couldn't open a terminal link", e));
     }),
   );
   return { term, fit };
@@ -336,10 +336,6 @@ export async function terminalBusy(tabId: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-export function hasTerminal(tabId: string): boolean {
-  return entries.has(tabId);
 }
 
 /** The artifact's terminal object, for the component (selection, clear, focus). */

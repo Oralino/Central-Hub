@@ -252,7 +252,8 @@ export function TaskPanel({
         onCancel={() => setConfirmStop(false)}
       >
         <p>
-          The task ends as cancelled. Work the agent has not committed in its folder is lost. The other agents carry on.
+          The task ends as cancelled. What the agent has done so far is kept on the task's own branch. The other agents
+          carry on.
         </p>
       </ConfirmDialog>
     </section>

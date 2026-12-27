@@ -409,6 +409,7 @@ function Jobs({
               <JobFacts job={job} nowMs={now} limits={limitConfig} onOpenSettings={onOpenSettings} />
               <TaskBoard
                 job={current}
+                allTasks={job.tasks}
                 logs={logs}
                 nowMs={now}
                 openId={task?.id ?? null}
@@ -446,7 +447,8 @@ function Jobs({
         onCancel={() => setConfirmCancel(false)}
       >
         <p>
-          All agents stop now. Finished tasks stay on the job's branch, but work an agent has not committed yet is lost.
+          All agents stop now. Merged work stays on the job's branch. Work that isn't merged yet is kept on each task's
+          own branch.
         </p>
       </ConfirmDialog>
       {startJobDialog}

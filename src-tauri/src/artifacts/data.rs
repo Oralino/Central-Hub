@@ -481,13 +481,13 @@ pub fn read_workbook(path: &Path) -> Result<Workbook, String> {
 // ---------------------------------------------------------------------------------------
 // Commands
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_sqlite_schema(root: String, path: String) -> Result<SqliteSchema, String> {
     let root = resolve_root(&root)?;
     sqlite_schema(&resolve_in_root(&root, &path, true)?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_sqlite_query(
     root: String,
     path: String,
@@ -497,7 +497,7 @@ pub fn artifact_sqlite_query(
     sqlite_query(&resolve_in_root(&root, &path, true)?, &sql)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn artifact_read_workbook(root: String, path: String) -> Result<Workbook, String> {
     let root = resolve_root(&root)?;
     read_workbook(&resolve_in_root(&root, &path, true)?)

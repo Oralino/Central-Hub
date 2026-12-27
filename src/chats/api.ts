@@ -60,11 +60,14 @@ export interface ChatIndex {
   via: Record<string, string>;
   /** Number of archived chats across tools (T-050). */
   archivedCount?: number;
+  /** `chatKey`s of the chats the owner renamed (T-186). */
+  renamed: string[];
 }
 
 export interface ArchivedChats {
   chats: ChatSummary[];
   via: Record<string, string>;
+  renamed: string[];
 }
 
 export interface ArchiveResult {
@@ -142,6 +145,8 @@ export interface Transcript {
   messages: Message[];
   /** True when older messages were left out */
   truncated: boolean;
+  /** How many older messages were left out (T-185); absent in the browser mock. */
+  hidden?: number;
   /** False when the hub can't reply here (Codex; Antigravity chats started in the app) */
   canContinue: boolean;
   /** Active model id, display label, local source, engine, and thread id (T-046). */
@@ -194,11 +199,20 @@ export const searchChats = (query: string) =>
     }),
   );
 export const archiveChat = (tool: ChatTool, id: string) => invoke<ArchiveResult>("archive_chat", { tool, id });
+/** Longest name `rename_chat` keeps, as in `chats/names.rs`. */
+export const NAME_CHARS = 120;
+/** The owner's own name for a chat, kept by Central only; null goes back to the chat's title (T-186). */
+export const renameChat = (tool: ChatTool, id: string, name: string | null) =>
+  invoke<void>("rename_chat", { tool, id, name });
+/** A chat's title as shown now, without a new scan; null when the chat is gone (T-186). */
+export const chatTitle = (tool: ChatTool, id: string) => invoke<string | null>("chat_title", { tool, id });
 export const unarchiveChat = (tool: ChatTool, id: string) => invoke<ArchiveResult>("unarchive_chat", { tool, id });
 export const previewDeleteChat = (tool: ChatTool, id: string) =>
   invoke<DeletePreview>("preview_delete_chat", { tool, id });
 export const deleteChat = (tool: ChatTool, id: string) => invoke<void>("delete_chat", { tool, id });
-export const loadTranscript = (tool: ChatTool, id: string) => invoke<Transcript>("load_transcript", { tool, id });
+/** `from` is the first message to show, to keep or bring back older ones; without it, the newest (T-185). */
+export const loadTranscript = (tool: ChatTool, id: string, from?: number) =>
+  invoke<Transcript>("load_transcript", { tool, id, from });
 /** Copies an Antigravity app chat for the CLI so the hub can continue it (T-024); returns the new transcript. */
 export const copyAntigravityChat = (id: string) => invoke<Transcript>("copy_antigravity_chat", { id });
 

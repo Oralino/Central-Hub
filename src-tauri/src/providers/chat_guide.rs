@@ -44,7 +44,10 @@ the options, then end your turn: the answer comes as the user's next message.";
 
 /// The chart and picture rules plus file paths: what every agent shares.
 fn common() -> String {
-    format!("{FILES} {CHARTS} {IMAGES}")
+    format!(
+        "{FILES} {CHARTS} {IMAGES} {}",
+        crate::chats::names::INSTRUCTION
+    )
 }
 
 /// Claude Code (Claude plans and Local · API models on the Claude Code engine): it asks with

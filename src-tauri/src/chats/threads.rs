@@ -3,15 +3,16 @@
 //! Stores ids, titles, folders, segment boundaries and handoff summaries only — never secrets.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
 use super::model::{ChatSummary, Tool};
 use super::runs::Engine;
 use crate::providers::Effort;
+use crate::store::io::JsonFile;
 use crate::store::model::SwitchCarry;
 
 /// One conversation thread across one or more model segments.
@@ -70,11 +71,9 @@ struct ThreadsFile {
 
 /// Thread-safe persistent store of switched chat threads in `<data_dir>/chat-threads.json`.
 pub struct ThreadStore {
-    path: PathBuf,
+    file: JsonFile,
     threads: Mutex<Vec<Thread>>,
     counter: AtomicU64,
-    /// Set when the file existed but could not be read: saves refuse so it is never overwritten.
-    read_only: AtomicBool,
 }
 
 impl ThreadStore {
@@ -82,50 +81,11 @@ impl ThreadStore {
     /// `.bad`, and an unreadable file (after a few retries) makes the store read-only so a later
     /// save cannot overwrite it. Called by `ChatsState::new`.
     pub fn load(data_dir: &Path) -> Self {
-        let path = data_dir.join("chat-threads.json");
-        let mut read_only = false;
-        let mut attempt = 0;
-        let threads = loop {
-            match std::fs::read(&path) {
-                Ok(bytes) => {
-                    break serde_json::from_slice::<ThreadsFile>(&bytes)
-                        .map(|f| f.threads)
-                        .unwrap_or_else(|e| {
-                            eprintln!(
-                                "central-hub: chat-threads.json is unreadable ({e}); kept as .bad"
-                            );
-                            let ms = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis())
-                                .unwrap_or(0);
-                            // If the corrupt file can't be moved aside, never overwrite it.
-                            if std::fs::rename(&path, path.with_extension(format!("{ms}.json.bad")))
-                                .is_err()
-                            {
-                                read_only = true;
-                            }
-                            Vec::new()
-                        });
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break Vec::new(),
-                Err(e) => {
-                    attempt += 1;
-                    if attempt >= 4 {
-                        eprintln!(
-                            "central-hub: chat-threads.json can't be read ({e}); thread saves are disabled this session"
-                        );
-                        read_only = true;
-                        break Vec::new();
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-            }
-        };
+        let (file, saved) = JsonFile::open::<ThreadsFile>(data_dir.join("chat-threads.json"));
         Self {
-            path,
-            threads: Mutex::new(threads),
+            file,
+            threads: Mutex::new(saved.threads),
             counter: AtomicU64::new(0),
-            read_only: AtomicBool::new(read_only),
         }
     }
 
@@ -135,7 +95,7 @@ impl ThreadStore {
     }
 
     pub fn is_read_only(&self) -> bool {
-        self.read_only.load(Ordering::SeqCst)
+        self.file.is_read_only()
     }
 
     /// Looks up a thread by its own id.
@@ -312,32 +272,9 @@ impl ThreadStore {
         format!("thr-{nanos:x}{:x}{n:x}", std::process::id())
     }
 
-    /// Atomic `.tmp` (synced) + rename write with a 200ms Windows retry (same pattern as
-    /// `backends.rs`); refuses when the existing file could not be read at load.
     fn save_vec(&self, threads: &[Thread]) -> Result<(), String> {
-        if self.read_only.load(Ordering::SeqCst) {
-            return Err("The saved chat threads couldn't be read, so changes aren't saved. Restart the app.".into());
-        }
-        let file = ThreadsFile {
+        self.file.save(&ThreadsFile {
             threads: threads.to_vec(),
-        };
-        let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
-        let save = || -> Result<(), String> {
-            if let Some(dir) = self.path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            }
-            let tmp = self.path.with_extension("json.tmp");
-            {
-                use std::io::Write;
-                let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-                f.write_all(&bytes).map_err(|e| e.to_string())?;
-                f.sync_all().map_err(|e| e.to_string())?;
-            }
-            std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
-        };
-        save().or_else(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            save()
         })
     }
 }
@@ -547,7 +484,7 @@ mod tests {
         let quarantined = std::fs::read_dir(dir.path())
             .unwrap()
             .filter_map(Result::ok)
-            .any(|e| e.file_name().to_string_lossy().ends_with(".json.bad"));
+            .any(|e| e.file_name().to_string_lossy().ends_with(".bad"));
         assert!(quarantined);
     }
 

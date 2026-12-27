@@ -4,6 +4,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## In progress
 - [T-187 Central on the phone](tickets/in-progress/T-187-phone-app.md): mockup and phone test ready, (owner) tries it on a real phone
+- [T-186 Rename chats, and new chats name themselves](tickets/in-progress/T-186-rename-and-name-chats.md): in review
 
 ## Open
 - [T-166 A pull request stays "failed" when its folder is gone](tickets/open/T-166-pull-request-without-its-folder.md): Central can only refresh it from inside the folder

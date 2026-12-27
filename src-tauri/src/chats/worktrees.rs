@@ -26,6 +26,8 @@
 //! - Every path the UI sends must be a worktree this store created, under its own root, and one
 //!   write runs at a time.
 
+use crate::providers::now_ms;
+use crate::store::io::JsonFile;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -139,7 +141,7 @@ impl Data {
 /// The record file `<app data>/chat-worktrees.json` and the folder worktrees live in,
 /// `<app data>/worktrees/chats` (next to the build jobs' worktrees).
 pub struct WorktreeStore {
-    file: PathBuf,
+    file: JsonFile,
     /// `<app data>/worktrees/chats`, used unless the owner chose another folder.
     default_root: PathBuf,
     data: Mutex<Data>,
@@ -230,10 +232,6 @@ pub struct WorktreeSettings {
     pub location: String,
 }
 
-fn now_ms() -> u64 {
-    crate::providers::now_ms()
-}
-
 fn heads(name: &str) -> String {
     format!("refs/heads/{name}")
 }
@@ -241,15 +239,7 @@ fn heads(name: &str) -> String {
 impl WorktreeStore {
     /// Loads the record file; a missing one starts empty, a corrupt one is kept as `.bad`.
     pub fn load(data_dir: &Path) -> Self {
-        let file = data_dir.join("chat-worktrees.json");
-        let data = match std::fs::read(&file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                eprintln!("central-hub: chat-worktrees.json is unreadable ({e}); kept as .bad");
-                let _ = std::fs::rename(&file, file.with_extension("json.bad"));
-                Data::default()
-            }),
-            Err(_) => Data::default(),
-        };
+        let (file, data) = JsonFile::open(data_dir.join("chat-worktrees.json"));
         Self {
             file,
             default_root: real_path_lenient(&data_dir.join("worktrees").join("chats")),
@@ -263,13 +253,9 @@ impl WorktreeStore {
     }
 
     fn save(&self, data: &Data) -> Result<(), String> {
-        if let Some(dir) = self.file.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't save worktrees: {e}."))?;
-        }
-        let json = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
-        let tmp = self.file.with_extension("json.tmp");
-        std::fs::write(&tmp, json).map_err(|e| format!("Couldn't save worktrees: {e}."))?;
-        std::fs::rename(&tmp, &self.file).map_err(|e| format!("Couldn't save worktrees: {e}."))
+        self.file
+            .save(data)
+            .map_err(|e| format!("Couldn't save worktrees: {e}"))
     }
 
     /// Every record, for the sidebar and the picker.
@@ -1873,12 +1859,12 @@ fn set_folder(store: &WorktreeStore, choice: Option<&str>) -> Result<WorktreeFol
 use super::ChatsState;
 use tauri::State;
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn list_chat_worktrees(chats: State<'_, ChatsState>) -> Vec<ChatWorktree> {
     chats.worktrees.all()
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn create_chat_worktree(
     chats: State<'_, ChatsState>,
     folder: String,
@@ -1888,7 +1874,7 @@ pub fn create_chat_worktree(
     create(&chats.worktrees, &folder, &base, &title)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_status(
     chats: State<'_, ChatsState>,
     path: String,
@@ -1897,7 +1883,7 @@ pub fn chat_worktree_status(
     status_with_size(&chats.worktrees, &path, include_size.unwrap_or(true))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_create_pr(
     app: tauri::AppHandle,
     chats: State<'_, ChatsState>,
@@ -1916,7 +1902,7 @@ fn github_account(app: &tauri::AppHandle, repo: &str) -> Option<String> {
         .cloned()
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_merge_targets(
     chats: State<'_, ChatsState>,
     path: String,
@@ -1924,7 +1910,7 @@ pub fn chat_worktree_merge_targets(
     merge_targets(&chats.worktrees, &path)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_merge(
     chats: State<'_, ChatsState>,
     path: String,
@@ -1933,7 +1919,7 @@ pub fn chat_worktree_merge(
     merge_to(&chats.worktrees, &path, &target)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_branch_fate(
     app: tauri::AppHandle,
     chats: State<'_, ChatsState>,
@@ -1942,7 +1928,7 @@ pub fn chat_worktree_branch_fate(
     branch_fate(&chats.worktrees, &path, &|repo| github_account(&app, repo))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn remove_chat_worktree(
     app: tauri::AppHandle,
     chats: State<'_, ChatsState>,
@@ -1951,12 +1937,12 @@ pub fn remove_chat_worktree(
     remove(&chats.worktrees, &path, &|repo| github_account(&app, repo))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_settings(chats: State<'_, ChatsState>, folder: String) -> WorktreeSettings {
     settings_of(&chats.worktrees, &folder)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn set_chat_worktree_setup(
     chats: State<'_, ChatsState>,
     folder: String,
@@ -1965,12 +1951,12 @@ pub fn set_chat_worktree_setup(
     chats.worktrees.set_setup_command(&folder, &command)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn chat_worktree_folder(chats: State<'_, ChatsState>) -> WorktreeFolder {
     folder_of(&chats.worktrees)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn set_chat_worktree_folder(
     chats: State<'_, ChatsState>,
     path: Option<String>,

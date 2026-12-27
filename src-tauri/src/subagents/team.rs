@@ -207,10 +207,7 @@ pub fn of<'a>(teams: &'a ChatTeams, ids: &'a [String]) -> impl Iterator<Item = &
 }
 
 pub fn load(dir: &Path) -> ChatTeams {
-    std::fs::read(dir.join("chat-teams.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    crate::store::io::load_or_default(&dir.join("chat-teams.json"))
 }
 
 pub fn save(dir: &Path, teams: &ChatTeams) {

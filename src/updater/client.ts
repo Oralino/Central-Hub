@@ -2,4 +2,4 @@
 import * as real from "./api";
 import * as mock from "./devMock";
 
-export const api: typeof real = "__TAURI_INTERNALS__" in window ? real : { ...real, ...mock };
+export const api: typeof real = !import.meta.env.DEV || "__TAURI_INTERNALS__" in window ? real : { ...real, ...mock };
