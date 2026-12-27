@@ -15,7 +15,7 @@ The readers keep only the newest 300 messages (400 for Central's own and switche
 A "Load older messages" button between two lines (the owner picked mockup B, [T-185-load-older.png](../../../design/mockups/T-185-load-older.png)). Each click reads 300 more messages and keeps the view where it was. The view remembers where it starts (`from`), so a reload after a reply never drops messages already shown. Finished replies and the owner's messages are memoised: the whole transcript was redrawn for every chunk of a streaming reply, which loading older messages made worse. Rejected: not counting tool steps, or a higher limit, which only move the cut.
 
 ## Changes
-`load_transcript` takes `from` and returns `hidden` (`chats/mod.rs`, the four readers), `ChatView.tsx`, `replyGroups.ts` (keys stay with their blocks), branch `fix/T-185-load-older`.
+`load_transcript` takes `from` and returns `hidden` (`chats/mod.rs`, the four readers), `ChatView.tsx`, `replyGroups.ts` (keys stay with their blocks), branch `fix/T-185-load-older`, PR #165.
 
 ## Verification
 - Checks: typecheck, lint, Prettier, `cargo fmt --check`, clippy with warnings as errors, `cargo test` (1130 passed, 14 ignored).
