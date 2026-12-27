@@ -1,8 +1,8 @@
 # T-183: A crash in a background thread left things waiting forever
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-26 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-26 · **Closed:** 2026-12-26
 - **GitHub Issue:** -
 
 ## Summary
@@ -20,7 +20,7 @@ Those threads released their state only as their last step, which a panic skips.
 - Commands (a click, a send) always answer: Tauri drops the call of a command that panics, so the UI would wait forever. `run_command` in `lib.rs` runs every plain command on a blocking thread inside `caught` and rejects the call after a crash; an `async fn` command wraps its body in `guard::answered`. A test in `guard.rs` fails when a command skips this. Commands that ran on the UI thread no longer do, so they can't freeze the window.
 
 ## Changes
-Branch `fix/T-176-keep-unmerged-work`. New `src-tauri/src/guard.rs`; `chats/runs.rs`, `orchestrator/engine.rs`, `orchestrator/review.rs`, `tools/`, `updater.rs`, `github/mod.rs`, `providers/strata_runtime.rs`, `ram/mod.rs`, `browser/memory.rs`; every command's attribute, and the body of the `async fn` ones.
+Branch `fix/T-176-keep-unmerged-work`. New `src-tauri/src/guard.rs`; `chats/runs.rs`, `orchestrator/engine.rs`, `orchestrator/review.rs`, `tools/`, `updater.rs`, `github/mod.rs`, `providers/strata_runtime.rs`, `ram/mod.rs`, `browser/memory.rs`; every command's attribute, and the body of the `async fn` ones. PR #164 (merged). Commits: 7c5c71a "fix: release what a crashed background thread was holding (T-183)", 58f53ac "fix: answer every UI call even when its command crashes (T-183)".
 
 ## Verification
 - New tests that really panic: a worker's thread (the task fails, the worker is free, the job can end), the same after the work was done (its result is kept), an orchestrator, a review and a QA run (both can be run again).

@@ -1,8 +1,8 @@
 # T-180: Waiting messages could get lost or stuck
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-26 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-26 · **Closed:** 2026-12-26
 - **GitHub Issue:** -
 
 ## Summary
@@ -15,7 +15,7 @@ Sending a message in one chat dropped the one waiting for a Strata model in anot
 One waiting message per chat, each with its own watcher. A follow-up that did not go out is freed: it goes when the owner comes back to the chat, or shows as held when the send failed in the open chat.
 
 ## Changes
-Branch `fix/T-176-keep-unmerged-work`. `src/chats/queuedSend.ts`, `src/components/ChatView.tsx`, tests.
+Branch `fix/T-176-keep-unmerged-work`. `src/chats/queuedSend.ts`, `src/components/ChatView.tsx`, tests. PR #164 (merged). Commits: 4c740f1 "fix: keep one waiting message per chat and never lose a queued one (T-180)".
 
 ## Verification
 - New tests for the per-chat store: two chats and the new chat each keep their message, one send, replace, fail, retry, take, a watcher that sends at once.

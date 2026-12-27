@@ -1,8 +1,8 @@
 # T-181: Job logs glued words together
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-26 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-26 · **Closed:** 2026-12-26
 - **GitHub Issue:** -
 
 ## Summary
@@ -15,7 +15,7 @@
 The space is kept while a line is still open and trimmed when it closes.
 
 ## Changes
-Branch `fix/T-176-keep-unmerged-work`. `src/jobs/useJobFeed.ts`, the joining rule in its own file with tests.
+Branch `fix/T-176-keep-unmerged-work`. `src/jobs/useJobFeed.ts`, the joining rule in its own file with tests. PR #164 (merged). Commits: 007092b "fix: keep spaces between streamed pieces in job logs (T-181)".
 
 ## Verification
 - New tests for the joining rule.

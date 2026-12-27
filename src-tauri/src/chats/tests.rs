@@ -335,6 +335,23 @@ fn transcript_keeps_prompts_text_and_tool_names_and_joins_assistant_blocks() {
 }
 
 #[test]
+fn a_further_page_brings_back_older_messages() {
+    let h = home();
+    let lines: Vec<String> = (0..(claude::TRANSCRIPT_KEEP + 5))
+        .map(|i| user(CWD, &format!("q{i}")))
+        .collect();
+    let p = session(h.path(), "p", "a1", &lines);
+    let (msgs, hidden, _) = claude::read_transcript_from(&p, Some(0)).unwrap();
+    assert_eq!(hidden, 0);
+    assert_eq!(msgs.len(), claude::TRANSCRIPT_KEEP + 5);
+    assert_eq!(msgs[0].text, "q0");
+    // A start already shown stays, however many messages arrived after it.
+    let (msgs, hidden, _) = claude::read_transcript_from(&p, Some(2)).unwrap();
+    assert_eq!((hidden, msgs[0].text.as_str()), (2, "q2"));
+    assert_eq!(msgs.len(), claude::TRANSCRIPT_KEEP + 3);
+}
+
+#[test]
 fn transcript_keeps_only_the_newest_messages() {
     let h = home();
     let lines: Vec<String> = (0..(claude::TRANSCRIPT_KEEP + 5))

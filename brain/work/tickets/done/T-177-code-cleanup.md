@@ -1,8 +1,8 @@
 # T-177: Mock data in the release, copied helpers and huge functions
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-26 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-26 · **Closed:** 2026-12-26
 - **GitHub Issue:** -
 
 ## Summary
@@ -18,7 +18,7 @@ An audit found code that costs more than it gives: over 5,000 lines of browser m
 - Kept: the PowerPoint, design token and canvas viewers, which the owner uses, and Settings gets no note about writers running code (owner, 2026-12-26).
 
 ## Changes
-Branch `fix/T-176-keep-unmerged-work` (its own commit).
+Branch `fix/T-176-keep-unmerged-work` (its own commit). PR #164 (merged). Commits: 87b440a "refactor: drop mocks from the release, one JSON store, smaller functions (T-177)".
 
 ## Verification
 - Release build: the mock strings are gone from `dist/assets`; the main bundle went from 1,453 KB to 1,309 KB.

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags};
 
-use super::claude::TRANSCRIPT_KEEP;
+use super::claude::{TRANSCRIPT_KEEP, Window};
 use super::model::{Message, Role};
 
 /// Step types (`steps.step_type`) the hub shows. Others (101 system or subagent messages,
@@ -34,7 +34,16 @@ const TOOL_PREFIX_BYTES: i64 = 8192;
 /// Reads a conversation file into chat messages (the newest `TRANSCRIPT_KEEP`), and
 /// whether older ones were left out. Steps it can't decode are skipped, not fatal.
 pub fn read_transcript(path: &Path) -> Result<(Vec<Message>, bool), String> {
-    read_transcript_inner(path, Some(TRANSCRIPT_KEEP))
+    read_transcript_inner(path, Some(Window::new(None, TRANSCRIPT_KEEP)))
+        .map(|(messages, hidden)| (messages, hidden > 0))
+}
+
+/// The messages from index `from`, and how many older ones were left out (T-185).
+pub fn read_transcript_from(
+    path: &Path,
+    from: Option<usize>,
+) -> Result<(Vec<Message>, usize), String> {
+    read_transcript_inner(path, Some(Window::new(from, TRANSCRIPT_KEEP)))
 }
 
 /// Reads every decoded message in a conversation file without `TRANSCRIPT_KEEP` truncation.
@@ -43,7 +52,10 @@ pub fn read_transcript_full(path: &Path) -> Result<Vec<Message>, String> {
     read_transcript_inner(path, None).map(|(msgs, _)| msgs)
 }
 
-fn read_transcript_inner(path: &Path, keep: Option<usize>) -> Result<(Vec<Message>, bool), String> {
+fn read_transcript_inner(
+    path: &Path,
+    keep: Option<Window>,
+) -> Result<(Vec<Message>, usize), String> {
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -74,7 +86,7 @@ fn read_transcript_inner(path: &Path, keep: Option<usize>) -> Result<(Vec<Messag
         .map_err(|e| e.to_string())?;
 
     let mut out: VecDeque<Message> = VecDeque::new();
-    let mut truncated = false;
+    let mut hidden = 0;
     for row in rows {
         let Ok((kind, Some(payload), idx)) = row else {
             continue;
@@ -93,14 +105,14 @@ fn read_transcript_inner(path: &Path, keep: Option<usize>) -> Result<(Vec<Messag
             continue;
         }
         out.push_back(message);
-        if let Some(limit) = keep
-            && out.len() > limit
+        if let Some(window) = keep
+            && window.drops(out.len(), hidden)
         {
             out.pop_front();
-            truncated = true;
+            hidden += 1;
         }
     }
-    Ok((out.into(), truncated))
+    Ok((out.into(), hidden))
 }
 
 /// The tool steps that ended because they weren't allowed (T-140): status 7 (failed) with

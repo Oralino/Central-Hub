@@ -1,6 +1,6 @@
 // What a chat shows of its messages: the owner's bubbles, model switch markers and each reply with its
 // fold, answer and notes. Used by ChatView.
-import { useMemo, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { stripHubNote, stripNextPrompt } from "../../chats/nextPrompt";
 import { DecidedGroup, useDecided } from "../../approvals/ApprovalCards";
 import { AnsweredGroup, useAnsweredQuestions } from "../QuestionCards";
@@ -19,9 +19,11 @@ import { isBareQuestion, lastQuestionSource } from "../../files/questions";
 import { ReplyWithFiles } from "../../files/ReplyFiles";
 import { Button, Icon, ReplyFold, type FoldItem, type IconName } from "../../ui";
 
+// Memoised (T-185): a streaming reply redraws the chat for every chunk, and a long one has
+// hundreds of finished messages that must not be drawn again.
 /** A sent message, with a "Steering" status while a message sent into a running reply is unread (T-110). The file list the hub adds for Claude Code (`withAttachments`) is shown as file
  * chips, not as the instruction text the agent reads. */
-export function UserBubble({ text, steering = false }: { text: string; steering?: boolean }) {
+export const UserBubble = memo(function UserBubble({ text, steering = false }: { text: string; steering?: boolean }) {
   const { text: typed, files } = splitAttached(stripHubNote(text));
   return (
     <>
@@ -54,14 +56,16 @@ export function UserBubble({ text, steering = false }: { text: string; steering?
       )}
     </>
   );
-}
+});
 
 /** A reply's text as the chat draws it (T-121): Codex embed lines become file paths, and a bare
  * question object a model wrote without its fence becomes a question block. */
 export const replyText = (text: string) => fenceBareQuestions(cleanEmbeds(text), isBareQuestion);
 
+// Memoised (T-185): a streaming reply redraws the chat for every chunk, and a long one has
+// hundreds of finished messages that must not be drawn again.
 /** An agent's reply, rendered as Markdown (T-026) in the serif voice. */
-function Reply({ text, live = false }: { text: string; live?: boolean }) {
+const Reply = memo(function Reply({ text, live = false }: { text: string; live?: boolean }) {
   const root = useChatFolder();
   return (
     <StreamingReply.Provider value={live}>
@@ -72,7 +76,7 @@ function Reply({ text, live = false }: { text: string; live?: boolean }) {
       />
     </StreamingReply.Provider>
   );
-}
+});
 
 function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; refused?: boolean }) {
   return (

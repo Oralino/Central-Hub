@@ -1,0 +1,27 @@
+<!doctype html><html class="dark"><head><meta charset="utf-8"><title>Load older messages</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+body{margin:0;padding:24px;background:#000;color:var(--text);font:13px/1.55 "Geist","Segoe UI",sans-serif;display:grid;grid-template-columns:1fr 1fr;gap:24px}
+h2{font-size:14px;margin:0 0 8px}
+.chat{background:var(--surface-sunk);border:1px solid var(--line-strong);border-radius:var(--radius-lg);padding:20px;display:flex;flex-direction:column;gap:16px}
+.btn{display:inline-flex;gap:6px;align-items:center;height:28px;padding:0 10px;border-radius:var(--radius-md);border:1px solid var(--line-strong);background:var(--surface-raised);color:var(--text-secondary);font:500 12px "Segoe UI",sans-serif}
+.centre{display:flex;justify-content:center}
+.rule{display:flex;align-items:center;gap:10px}.rule i{flex:1;height:1px;background:var(--line-strong)}
+.me{align-self:flex-end;max-width:75%;background:var(--surface-raised);border:1px solid var(--line);border-radius:var(--radius-lg);padding:8px 12px}
+.reply{color:var(--text-secondary)}
+</style></head><body>
+<section><h2>A: button only</h2><div class="chat">
+<div class="centre"><button class="btn">&#8593; Load older messages</button></div>
+<div class="me">Can you fix the sidebar so long names don't overflow?</div>
+<div class="reply">Done. Long names now shorten with an ellipsis, and the full name shows when you hover.</div>
+<div class="me">Great, now check the narrow window too.</div>
+<div class="reply">Checked at 1000 px: nothing leaves the sidebar.</div>
+</div></section>
+<section><h2>B: button between lines</h2><div class="chat">
+<div class="rule"><i></i><button class="btn">&#8593; Load older messages</button><i></i></div>
+<div class="me">Can you fix the sidebar so long names don't overflow?</div>
+<div class="reply">Done. Long names now shorten with an ellipsis, and the full name shows when you hover.</div>
+<div class="me">Great, now check the narrow window too.</div>
+<div class="reply">Checked at 1000 px: nothing leaves the sidebar.</div>
+</div></section>
+</body></html>

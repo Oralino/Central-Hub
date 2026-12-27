@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
 import { INSERT_INTO_COMPOSER, type InsertIntoComposer } from "../chats/composerEvents";
 import { useFindInChat } from "../chats/findInChat";
@@ -115,6 +115,9 @@ export interface ChatLead {
   provider: string;
   label: string;
 }
+
+/** How many more messages one "Load older messages" asks for (T-185). */
+const OLDER_STEP = 300;
 
 // Main chat screen from DESIGN.md "Chat (home)". With `chat` set it shows an imported chat's
 // history (T-009) and continues it from the hub (T-010): replies stream in from the tool's
@@ -440,6 +443,22 @@ export default function ChatView({
   const waitingForNewTranscript = waitingForNew && !hasThread;
   const runningRef = useRef(running);
   runningRef.current = running;
+  // T-185: where the shown messages start, per chat, so a reload after a reply keeps what was
+  // loaded and another chat starts at the newest. "Load older messages" asks for an earlier start;
+  // `n` counts the clicks. `firstKey` keeps the shown blocks' keys when older ones arrive above.
+  const loadKey = chatTool && chatId ? `${chatTool}:${chatId}` : "";
+  const [wanted, setWanted] = useState({ key: "", from: 0, n: 0 });
+  const [shown, setShown] = useState({ key: "", from: 0, n: 0, firstKey: 0 });
+  const wantedRef = useRef(wanted);
+  wantedRef.current = wanted;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const shownMessages = useRef<Transcript["messages"]>([]);
+  shownMessages.current = transcript?.messages ?? [];
+  /** How far above the end of the chat the view was when older messages arrived. */
+  const fromEnd = useRef<number | null>(null);
+  /** The scrolling box the messages are in, taken from the clicked button. */
+  const feed = useRef<Element | null>(null);
   // Chat key whose transcript is currently loaded (or carried across a same-thread model switch).
   const transcriptLoadedKeyRef = useRef<string | null>(null);
   // Set by adoptSwitchedChat right before onOpenChat so the reset effect keeps prior history visible.
@@ -451,6 +470,9 @@ export default function ChatView({
     const adoptedSameThread = currentChatKey !== null && adoptedKeyRef.current === currentChatKey;
     adoptedKeyRef.current = null;
     if (adoptedSameThread && chat) {
+      // The same thread goes on under a new chat id: what was loaded stays loaded (T-185).
+      shownRef.current = { ...shownRef.current, key: `${chat.tool}:${chat.id}` };
+      setShown(shownRef.current);
       // Keep the prior messages visible while the switched session runs; refresh session metadata
       // so the composer pill and tool checks reflect the newly adopted model/tool.
       if (transcriptLoadedKeyRef.current !== null) {
@@ -531,10 +553,15 @@ export default function ChatView({
     // running and we already have its pre-run transcript on screen. Re-runs when `running` flips
     // to false so a finished, failed, or cancelled run loads the full stitched history.
     if (waitingForNewTranscript) return;
-    if (runningRef.current && transcriptLoadedKeyRef.current === key) return;
+    const last = shownRef.current;
+    const asked = wantedRef.current;
+    const mine = last.key === key;
+    const older = mine && asked.key === key && asked.n > last.n;
+    const from = mine ? (older ? Math.min(last.from, asked.from) : last.from) : undefined;
+    if (runningRef.current && transcriptLoadedKeyRef.current === key && !older) return;
     let alive = true;
     api
-      .loadTranscript(chatTool, chatId)
+      .loadTranscript(chatTool, chatId, from)
       .then((t) => {
         if (!alive) return;
         const stillRunning = runningRef.current;
@@ -570,14 +597,42 @@ export default function ChatView({
         }
         // Whenever the live items stay, the history leaves out the turns they show, or the prompt
         // and its reply appear twice (T-128).
-        setTranscript(clear ? t : trimShownByLive(t, liveItemsRef.current));
+        const next_ = clear ? t : trimShownByLive(t, liveItemsRef.current);
+        const before = shownRef.current;
+        let firstKey = before.key === key ? before.firstKey : 0;
+        const start = t.hidden ?? 0;
+        if (before.key === key && start < before.from) {
+          // The end of the chat is what was already shown, so the difference is what arrived above.
+          firstKey -= groupReplies(next_.messages, [], false).length;
+          firstKey += groupReplies(shownMessages.current, [], false).length;
+          const box = feed.current;
+          if (box) fromEnd.current = box.scrollHeight - box.scrollTop;
+        }
+        setShown({ key, from: start, n: asked.n, firstKey });
+        setTranscript(next_);
         if (clear) clearItems({ tool: chatTool, id: chatId });
       })
       .catch((e) => alive && setError(typeof e === "string" ? e : "Couldn't load this chat."));
     return () => {
       alive = false;
     };
-  }, [chatTool, chatId, live.doneCount, waitingForNewTranscript, running]);
+  }, [chatTool, chatId, live.doneCount, waitingForNewTranscript, running, wanted.n]);
+
+  // T-185: older messages were added above, so keep the owner's place. Before paint, so no jump.
+  useLayoutEffect(() => {
+    const box = feed.current;
+    if (box && fromEnd.current !== null) box.scrollTop = box.scrollHeight - fromEnd.current;
+    fromEnd.current = null;
+  }, [transcript]);
+  const loadingOlder = wanted.key === loadKey && shown.key === loadKey && wanted.n > shown.n && !error;
+  // The browser keeps the messages in place when the error appears above them, so bring it into view.
+  const showError = useCallback((el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" }), []);
+  const loadOlder = (e: React.MouseEvent) => {
+    feed.current = e.currentTarget.closest(".overflow-y-auto");
+    stopFollowing();
+    setError(null);
+    setWanted((w) => ({ key: loadKey, from: Math.max(0, shown.from - OLDER_STEP), n: w.n + 1 }));
+  };
 
   useEffect(
     () =>
@@ -591,14 +646,16 @@ export default function ChatView({
     [onOpenChat],
   );
 
-  const { end, onFeedScroll, stepsRequest, newestFoldOpen, setNewestFoldOpen, showSteps } = useFollowEnd({
-    openChat: currentChatKey,
-    transcript,
-    items: live.items,
-    jobCount: chatJobs.length,
-    askedCount,
-    trayRoom,
-  });
+  const { end, stopFollowing, onFeedScroll, stepsRequest, newestFoldOpen, setNewestFoldOpen, showSteps } = useFollowEnd(
+    {
+      openChat: currentChatKey,
+      transcript,
+      items: live.items,
+      jobCount: chatJobs.length,
+      askedCount,
+      trayRoom,
+    },
+  );
 
   const handleCancelJob = async (jobId: string) => {
     if (cancellingJobIds.has(jobId)) return;
@@ -1440,7 +1497,12 @@ ${d}`
     });
   };
 
-  const blocks = groupReplies(transcript?.messages ?? [], live.items, live.run !== null);
+  const blocks = groupReplies(
+    transcript?.messages ?? [],
+    live.items,
+    live.run !== null,
+    shown.key === loadKey ? shown.firstKey : 0,
+  );
   const lastLive = live.items[live.items.length - 1];
   // Task list (T-048): this session's live list; on open, the transcript's only while unfinished
   // (an old, finished plan stays hidden); none once a new message was sent until the run reports one.
@@ -1622,12 +1684,23 @@ ${d}`
             className="hub-chat-column mx-auto flex flex-col gap-4"
             ariaLive="polite"
           >
-            {error && <p className="text-danger">{error}</p>}
             {!transcript && !error && !waitingForNew && live.items.length === 0 && (
               <p className="text-text-muted">Loading this chat…</p>
             )}
             {transcript?.truncated && (
-              <p className="text-center font-mono text-[11px] text-text-muted">Older messages aren't shown.</p>
+              <div className="flex items-center gap-2.5">
+                <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
+                <Button size="sm" icon="chev-u" busy={loadingOlder} onClick={loadOlder}>
+                  {loadingOlder ? "Loading…" : "Load older messages"}
+                </Button>
+                <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
+              </div>
+            )}
+            {/* Under "Load older messages", so a failed load shows where it was clicked (T-185). */}
+            {error && (
+              <p ref={showError} className="text-danger">
+                {error}
+              </p>
             )}
             {transcript && !transcript.historyAvailable && (
               <p className="rounded-lg border border-line bg-surface-card px-3.5 py-2.5 text-text-tertiary">
