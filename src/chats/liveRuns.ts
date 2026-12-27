@@ -140,6 +140,15 @@ function rememberSeenSteer(id: string) {
   seenSteerIds.add(id);
   if (seenSteerIds.size > 100) seenSteerIds.delete(seenSteerIds.values().next().value as string);
 }
+/** Steers sent from this device. Every device shows a steer, but only the one that sent it may put it
+ * back in its queue; otherwise each would send it again (T-187). */
+const ownSteerIds = new Set<string>();
+/** Puts this device's own steers among `items` back at the front of its queue, in order (T-110). */
+function requeueOwnSteers(key: string, items: LiveItem[]) {
+  for (const i of [...items].reverse())
+    if (i.kind === "user" && i.steer && (i.steer.id === null || ownSteerIds.has(i.steer.id)))
+      queueFollowUpFirst(key, i.text);
+}
 /** Remote new/switched runs before `Started { session_id }` names their chat key (T-187). */
 const remotePending = new Map<string, { tool: ChatTool; mode: PermissionMode; fromKey?: string }>();
 const listeners = new Set<() => void>();
@@ -208,7 +217,7 @@ function withoutUnreadSteers(items: LiveItem[]): LiveItem[] {
 function restoreUnreadSteers(key: string) {
   const unread = unreadSteers(chats.get(key)?.items ?? []);
   if (unread.length === 0) return;
-  for (const i of unread.reverse()) if (i.kind === "user") queueFollowUpFirst(key, i.text);
+  requeueOwnSteers(key, unread);
   update(key, (c) => ({ ...c, items: withoutUnreadSteers(c.items) }));
 }
 
@@ -235,8 +244,7 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
   // A stopped or failed reply holds the chat's queued messages instead of sending them (T-110).
   // Steers it never read go back to the front of the queue, in order, so they can be resent.
   if (ev.kind === "failed" || ev.kind === "cancelled") {
-    const unread = unreadSteers(chats.get(key)?.items ?? []);
-    for (const i of unread.reverse()) if (i.kind === "user") queueFollowUpFirst(key, i.text);
+    requeueOwnSteers(key, unreadSteers(chats.get(key)?.items ?? []));
     pauseFollowUps(key, ev.kind === "failed" ? "failed" : "stopped");
   }
   update(key, (c) => {
@@ -418,6 +426,7 @@ export async function steerMessage(chat: ChatRef, text: string): Promise<string 
   try {
     const id = await api.steerChatRun(runId, text);
     rememberSeenSteer(id);
+    ownSteerIds.add(id);
     if (readEarly.delete(id) || recentReadSteers.has(id)) {
       patch((i) => {
         const { steer: _steer, ...rest } = i as Extract<LiveItem, { kind: "user" }>;
@@ -476,6 +485,7 @@ function applySteered(key: string, id: string, text: string, atMs: number, fromS
   const optimistic = items.findIndex((i) => i.kind === "user" && i.steer && i.steer.id === null && i.text === text);
   const alreadyRead = readEarly.delete(id) || recentReadSteers.has(id);
   if (optimistic >= 0) {
+    ownSteerIds.add(id);
     update(key, (c) => ({
       ...c,
       items: c.items.map((item, idx) => {
@@ -496,6 +506,29 @@ function applySteered(key: string, id: string, text: string, atMs: number, fromS
       alreadyRead ? { kind: "user", text, atMs } : { kind: "user", text, atMs, steer: { ref: ++nextSteerRef, id } },
     ],
   }));
+}
+
+/** Adds or updates one subagent row (T-087). Used by onEvent and when a snapshot is replayed. */
+function applySubagent(key: string, event: Extract<ProviderEvent, { kind: "subagent" }>) {
+  const { kind: _kind, ...sub } = event;
+  update(key, (c) => {
+    const list = c.subagents ?? [];
+    const at = list.findIndex((s) => s.id === sub.id);
+    if (at < 0) {
+      // A late "done" for a subagent a newer message already cleared must not come back as a row.
+      if (sub.status !== "spawning" && sub.status !== "running") return c;
+      return { ...c, subagents: [...list, { ...sub, startedMs: sub.startedMs || Date.now() }] };
+    }
+    // An update may not know the start time or the details the first report had.
+    const old = list[at];
+    const merged: Subagent = {
+      ...sub,
+      startedMs: old.startedMs,
+      description: sub.description || old.description,
+      agentType: sub.agentType || old.agentType,
+    };
+    return { ...c, subagents: list.map((s, i) => (i === at ? merged : s)) };
+  });
 }
 
 /** Applies a `run_started` event from the core, binding an optimistic local send or hydrating a remote one. */
@@ -615,23 +648,7 @@ function applySnapshotEvent(key: string, runId: string, event: ProviderEvent) {
     return;
   }
   if (event.kind === "subagent") {
-    const { kind: _kind, ...sub } = event;
-    update(key, (c) => {
-      const list = c.subagents ?? [];
-      const at = list.findIndex((s) => s.id === sub.id);
-      if (at < 0) {
-        if (sub.status !== "spawning" && sub.status !== "running") return c;
-        return { ...c, subagents: [...list, { ...sub, startedMs: sub.startedMs || Date.now() }] };
-      }
-      const old = list[at];
-      const merged: Subagent = {
-        ...sub,
-        startedMs: old.startedMs,
-        description: sub.description || old.description,
-        agentType: sub.agentType || old.agentType,
-      };
-      return { ...c, subagents: list.map((s, i) => (i === at ? merged : s)) };
-    });
+    applySubagent(key, event);
     return;
   }
   if (event.kind === "mcp_servers") {
@@ -826,25 +843,7 @@ function onEvent(msg: ChatEvent) {
   }
   if (key && event.kind === "subagent") {
     if (seq != null) rememberSeq(runId, seq);
-    const { kind: _kind, ...sub } = event;
-    update(key, (c) => {
-      const list = c.subagents ?? [];
-      const at = list.findIndex((s) => s.id === sub.id);
-      if (at < 0) {
-        // A late "done" for a subagent a newer message already cleared must not come back as a row.
-        if (sub.status !== "spawning" && sub.status !== "running") return c;
-        return { ...c, subagents: [...list, { ...sub, startedMs: sub.startedMs || Date.now() }] };
-      }
-      // An update may not know the start time or the details the first report had.
-      const old = list[at];
-      const merged: Subagent = {
-        ...sub,
-        startedMs: old.startedMs,
-        description: sub.description || old.description,
-        agentType: sub.agentType || old.agentType,
-      };
-      return { ...c, subagents: list.map((s, i) => (i === at ? merged : s)) };
-    });
+    applySubagent(key, event);
     return;
   }
   if (key && event.kind === "mcp_servers") {

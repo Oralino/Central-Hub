@@ -414,37 +414,18 @@ impl LiveRunState {
                     self.push_bounded(ProviderEvent::Usage(*u));
                 }
             }
-            ProviderEvent::Tasks { .. } => {
-                if let Some(slot) = self
+            // Each of these holds the whole list, so the newest replaces the one before.
+            ProviderEvent::Tasks { .. }
+            | ProviderEvent::BackgroundTasks { .. }
+            | ProviderEvent::McpServers { .. } => {
+                let same = std::mem::discriminant(event);
+                match self
                     .events
                     .iter_mut()
-                    .find(|e| matches!(e, ProviderEvent::Tasks { .. }))
+                    .find(|e| std::mem::discriminant(*e) == same)
                 {
-                    *slot = event.clone();
-                } else {
-                    self.push_bounded(event.clone());
-                }
-            }
-            ProviderEvent::BackgroundTasks { .. } => {
-                if let Some(slot) = self
-                    .events
-                    .iter_mut()
-                    .find(|e| matches!(e, ProviderEvent::BackgroundTasks { .. }))
-                {
-                    *slot = event.clone();
-                } else {
-                    self.push_bounded(event.clone());
-                }
-            }
-            ProviderEvent::McpServers { .. } => {
-                if let Some(slot) = self
-                    .events
-                    .iter_mut()
-                    .find(|e| matches!(e, ProviderEvent::McpServers { .. }))
-                {
-                    *slot = event.clone();
-                } else {
-                    self.push_bounded(event.clone());
+                    Some(slot) => *slot = event.clone(),
+                    None => self.push_bounded(event.clone()),
                 }
             }
             ProviderEvent::Subagent(sub) => {
@@ -1643,6 +1624,7 @@ fn launch_with_reservation(
         initial_chat_id: chat_id,
         // A Hub chat is rescanned after every run, new or reply, as its file just changed.
         created_id: hub.as_ref().map(|h| h.id.clone()),
+        unlisted: new_chat && hub.is_none(),
         hub,
         backend,
         pending_switch,
@@ -1756,6 +1738,8 @@ struct RunForwarder {
     initial_chat_id: String,
     /// The id of a chat this run created, or of a Hub chat.
     created_id: Option<String>,
+    /// A new CLI chat whose list entry hasn't been announced yet.
+    unlisted: bool,
     hub: Option<HubRun>,
     backend: Option<ChatBackend>,
     pending_switch: Option<PendingSwitch>,
@@ -1873,15 +1857,15 @@ impl RunForwarder {
     fn handle(&mut self, event: ProviderEvent) {
         let terminal = event.is_terminal();
         let is_done = matches!(event, ProviderEvent::Done { .. });
-        self.open = match event {
-            _ if terminal => false,
-            // After the reply these start the CLI's own next turn (T-100).
+        let output = matches!(
+            event,
             ProviderEvent::TextDelta { .. }
-            | ProviderEvent::ThinkingDelta { .. }
-            | ProviderEvent::ThinkingStarted
-            | ProviderEvent::ToolUse { .. } => true,
-            _ => self.open,
-        };
+                | ProviderEvent::ThinkingDelta { .. }
+                | ProviderEvent::ThinkingStarted
+                | ProviderEvent::ToolUse { .. }
+        );
+        // After the reply, output starts the CLI's own next turn (T-100).
+        self.open = !terminal && (output || self.open);
         // A second final event never overwrites or doubles a held one: that one goes out first.
         if terminal {
             self.release_held();
@@ -1904,8 +1888,11 @@ impl RunForwarder {
                 }
             }
         }
+        // A tool writes its chat's file by its first output. Other views learn of the chat then, not
+        // only when its reply ends, or a phone would say it doesn't exist (T-187).
         self.emit(event);
-        if terminal {
+        if terminal || (self.unlisted && output) {
+            self.unlisted = false;
             let _ = self.app.emit("chats-changed", ());
         }
         self.check_handoff(is_done);
