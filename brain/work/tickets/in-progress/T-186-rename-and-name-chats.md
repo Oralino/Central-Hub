@@ -14,9 +14,16 @@ The sidebar had no way to rename a chat, and a new chat was often titled with th
 - The name is Central's own (`chat-names.json`), shared by every segment of a switched chat.
   Claude Code, Codex and Antigravity files are not written, so they keep their own titles.
 - A new chat's model opens its first reply with `<chat-title>…</chat-title>`, the same inline way
-  as the next-message suggestion (T-101): no extra model call. The owner's name always wins.
+  as the next-message suggestion (T-101), so most names need no extra call. The owner's name always wins.
   The instruction is in every chat's system prompt, not only the first turn's, so the prompt cache holds.
-- Rejected: a second model call to name the chat (costs quota); editing the tools' chat files.
+- **Backup call** (owner: it has to work for everyone, every time). Models skip the title line now and
+  then; Codex did in more than half of 15 test chats. When a new chat's first reply has no name, `chats/naming.rs` asks
+  that chat's own provider in a call of its own: Haiku for Claude Code, else the chat's own model.
+  It tries three times, and again after the chat's next reply if the provider was busy, offline or
+  Central was closed (`unnamed` in `chat-names.json`). Other chat apps (Open WebUI, LibreChat,
+  OpenCode) name chats with a separate call too. A stronger instruction did not help Codex.
+- Rejected: only the separate call (a call for every chat instead of just the missed ones); editing
+  the tools' chat files.
 - Folder (project) headings keep their folder names.
 
 ## Changes
@@ -30,7 +37,7 @@ Dev app, dark theme, test chats in a `-scratch` folder (all archived afterwards)
   after a reload, and a second turn didn't name it again.
 - Rename from the row menu and from Archived; empty name, 200 characters, bad id, "Use original name";
   the chat header followed the new name.
-- Not run: a plain (local or API) chat, as Ollama and FreeLLMAPI were off; narrow window.
+- Not run: a chat on a paid API; narrow window.
 
 Checks: typecheck, lint, Prettier, `cargo fmt`, clippy, `cargo test` (1131 passed on the last run; the timing test
 `a_closed_client_closes_the_upstream_request` failed once and passed alone).
@@ -62,3 +69,9 @@ search for the tag found nothing; an archived chat's rename reached the open hea
 archived. Checks: 1149 Rust tests, 206 UI tests, clippy, fmt, lint, typecheck, build, Prettier.
 Second review: one mismatch in counting emoji between the UI and the core, fixed.
 PR: https://github.com/Oralino/Central-Hub/pull/166
+
+### Backup call
+Dev app, with the instruction taken out for the test so every first reply missed: 12 of 12 chats got a
+name (Codex on two models, Claude Code, Antigravity), one of them after Central was closed before it
+was named and then continued. With the final code: 7 of 7, also on a local Ollama model. The slowest
+took about a minute, while the provider refused calls for coming too fast (12 test chats at once).

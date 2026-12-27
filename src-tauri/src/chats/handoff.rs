@@ -444,7 +444,7 @@ pub fn wrap_seeded_prompt(seed: &str, user_prompt: &str) -> String {
 
 /// A message as its writer meant it: the owner's without a handoff wrapper, a reply without the
 /// hidden lines written for Central.
-fn spoken_text(m: &Message) -> std::borrow::Cow<'_, str> {
+pub(super) fn spoken_text(m: &Message) -> std::borrow::Cow<'_, str> {
     if m.role == Role::User {
         strip_seeded_prompt(&m.text).into()
     } else {
@@ -1087,7 +1087,14 @@ fn execute_job(job: &QueuedJob, inner: &Arc<HandoffInner>) -> Result<(), String>
             let _ollama = (ctx.active_source.as_deref() == Some("ollama")
                 && matches!(ctx.active_tool, Tool::Hub | Tool::ClaudeCode))
             .then(|| OllamaWriterGuard::new(inner, &ctx.active_model));
-            run_chat_model_writer(&job.app, &chats, &settings, &ctx, &prompt)?
+            run_chat_model_writer(
+                &job.app,
+                &chats,
+                &settings,
+                &ctx,
+                WRITER_SYSTEM_PROMPT,
+                &prompt,
+            )?
         }
     };
 
@@ -1114,20 +1121,21 @@ fn execute_job(job: &QueuedJob, inner: &Arc<HandoffInner>) -> Result<(), String>
     Ok(())
 }
 
-struct WriterContext {
-    summary: ChatSummary,
-    thread: Option<super::threads::Thread>,
-    initial_segment: Segment,
-    messages: Vec<Message>,
-    total_chars: usize,
-    incomplete: bool,
-    active_tool: Tool,
-    active_source: Option<String>,
-    active_model: String,
-    active_effort: Option<Effort>,
+#[derive(Clone)]
+pub(super) struct WriterContext {
+    pub(super) summary: ChatSummary,
+    pub(super) thread: Option<super::threads::Thread>,
+    pub(super) initial_segment: Segment,
+    pub(super) messages: Vec<Message>,
+    pub(super) total_chars: usize,
+    pub(super) incomplete: bool,
+    pub(super) active_tool: Tool,
+    pub(super) active_source: Option<String>,
+    pub(super) active_model: String,
+    pub(super) active_effort: Option<Effort>,
 }
 
-fn collect_writer_context(
+pub(super) fn collect_writer_context(
     chats: &ChatsState,
     tool: Tool,
     id: &str,
@@ -1371,7 +1379,7 @@ fn run_local_writer(
     Ok((text, format!("Local ({display})")))
 }
 
-fn handoff_temp_dir() -> Result<PathBuf, String> {
+pub(super) fn handoff_temp_dir() -> Result<PathBuf, String> {
     let cwd = std::env::temp_dir().join("central-hub-handoff");
     std::fs::create_dir_all(&cwd).map_err(|e| format!("Couldn't prepare handoff folder: {e}."))?;
     Ok(cwd)
@@ -1423,11 +1431,14 @@ fn run_haiku_writer(roots: &Roots, prompt: &str) -> Result<(String, String), Str
     Ok((text, "Haiku".into()))
 }
 
-fn run_chat_model_writer(
+/// One call outside the chat to its own model, with `system` as the instructions and no tools.
+/// Called by `execute_job` for a handoff and by `naming` for a chat's name.
+pub(super) fn run_chat_model_writer(
     app: &AppHandle,
     chats: &ChatsState,
     settings: &AppSettings,
     ctx: &WriterContext,
+    system: &str,
     prompt: &str,
 ) -> Result<(String, String), String> {
     match ctx.active_tool {
@@ -1448,7 +1459,7 @@ fn run_chat_model_writer(
             let _strata_use = (src == "strata")
                 .then(|| crate::providers::strata_runtime::StrataUse::new(app.clone()));
             let task = provider.start(TaskRequest {
-                prompt: format!("{WRITER_SYSTEM_PROMPT}\n\n{prompt}"),
+                prompt: format!("{system}\n\n{prompt}"),
                 model: model.clone(),
                 history: Vec::new(),
             });
@@ -1485,7 +1496,7 @@ fn run_chat_model_writer(
                 model_arg.as_str(),
                 "--no-session-persistence",
                 "--system-prompt",
-                WRITER_SYSTEM_PROMPT,
+                system,
                 "--tools",
                 "",
                 "--strict-mcp-config",
@@ -1576,7 +1587,7 @@ fn run_chat_model_writer(
                 exe,
                 &model_id,
                 cwd,
-                &format!("{WRITER_SYSTEM_PROMPT}\n\n{prompt}"),
+                &format!("{system}\n\n{prompt}"),
                 PermissionMode::Plan,
             );
             let mut parser = antigravity::Parser::default();
@@ -1601,7 +1612,7 @@ fn drain_task_text(task: crate::providers::RunningTask) -> Result<String, String
 }
 
 /// Like `drain_task_text`, recording the writer's usage in the ledger through `meter` (T-073).
-fn drain_metered(
+pub(super) fn drain_metered(
     app: &AppHandle,
     task: crate::providers::RunningTask,
     mut meter: crate::usage::RunMeter,

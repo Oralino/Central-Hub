@@ -3,7 +3,7 @@
 //! The other tools' chat files are never written, so their own titles stay as they were.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -22,7 +22,8 @@ const TAG_OPEN: &str = "<chat-title>";
 const TAG_CLOSE: &str = "</chat-title>";
 
 /// Told to every chat's model (`providers::chat_guide`). It is always there, not only on the
-/// first turn, so the system prompt stays the same and the prompt cache holds.
+/// first turn, so the system prompt stays the same and the prompt cache holds. A model that skips
+/// it is asked again by `naming`.
 pub const INSTRUCTION: &str = "Begin your first reply of a new conversation, and only that one, \
 with one line <chat-title>NAME</chat-title> before anything else, where NAME is a short name for \
 the chat, 3 to 6 words, taken from what the user asked. Write it yourself as plain text, never \
@@ -36,6 +37,9 @@ struct NamesFile {
     /// Given by the chat's own model on its first reply.
     #[serde(default)]
     auto: HashMap<String, String>,
+    /// New chats no model has named yet: `naming` tries again after their next reply.
+    #[serde(default)]
+    unnamed: HashSet<String>,
 }
 
 /// One line of at most `NAME_CHARS` characters, or None when nothing is left.
@@ -75,6 +79,36 @@ pub fn name_in_reply(reply: &str) -> Option<String> {
         return None;
     }
     clean(name)
+}
+
+/// The name in the answer to `naming`'s request: the title line, or the bare name a small model
+/// may give instead. An answer that reads as a sentence or more is none.
+pub fn name_in_answer(answer: &str) -> Option<String> {
+    // Some local models write their reasoning into the answer.
+    let answer = answer
+        .rsplit_once("</think>")
+        .map_or(answer, |(_, rest)| rest);
+    if let (Some(from), true) = (answer.find(TAG_OPEN), answer.contains(TAG_CLOSE)) {
+        return name_in_reply(&answer[from..]);
+    }
+    let mut lines = answer.lines().map(str::trim).filter(|l| !l.is_empty());
+    let line = lines.next()?;
+    let marks = |c: char| c.is_whitespace() || "\"'`*#_“”".contains(c);
+    let line = line.trim_matches(marks);
+    let line = ["title:", "name:", "chat title:", "chat name:"]
+        .iter()
+        .find_map(|p| {
+            line.get(..p.len())
+                .filter(|head| head.eq_ignore_ascii_case(p))
+                .map(|_| &line[p.len()..])
+        })
+        .unwrap_or(line)
+        .trim_matches(marks)
+        .trim_end_matches('.');
+    if lines.next().is_some() || line.split_whitespace().count() > 10 || line.contains('<') {
+        return None;
+    }
+    clean(line)
 }
 
 /// A reply without its title line. Called by `next_prompt::strip_reply`.
@@ -135,10 +169,35 @@ impl NameStore {
         })
     }
 
-    pub fn set_auto(&self, key: &str, name: &str) -> Result<(), String> {
+    /// Keeps a model's name for the chat with these keys, under its newest segment.
+    pub fn set_auto(&self, keys: &[String], name: &str) -> Result<(), String> {
         self.update(|f| {
-            f.auto.insert(key.to_string(), name.to_string());
+            for k in keys {
+                f.unnamed.remove(k);
+            }
+            if let Some(k) = keys.last() {
+                f.auto.insert(k.clone(), name.to_string());
+            }
         })
+    }
+
+    /// Notes that a new chat's first reply ended without a name.
+    pub fn set_unnamed(&self, key: &str) -> Result<(), String> {
+        self.update(|f| {
+            f.unnamed.insert(key.to_string());
+        })
+    }
+
+    /// Stops asking for a name for this chat.
+    pub fn give_up(&self, keys: &[String]) -> Result<(), String> {
+        self.update(|f| f.unnamed.retain(|k| !keys.contains(k)))
+    }
+
+    /// Whether a chat still waits for a model's name. Chats from before names existed never do.
+    pub fn is_unnamed(&self, keys: &[String]) -> bool {
+        let names = self.lock();
+        keys.iter().any(|k| names.unnamed.contains(k))
+            && !keys.iter().any(|k| names.renamed.contains_key(k))
     }
 
     /// Drops the names of deleted chats.
@@ -147,6 +206,7 @@ impl NameStore {
             for k in keys {
                 f.renamed.remove(k);
                 f.auto.remove(k);
+                f.unnamed.remove(k);
             }
         })
     }
@@ -176,7 +236,10 @@ mod tests {
         let dir = tmp.path();
         let keys = vec!["hub:a".to_string(), "claudeCode:b".to_string()];
         let store = NameStore::load(dir);
-        store.set_auto("claudeCode:b", "From the model").unwrap();
+        store.set_unnamed("hub:a").unwrap();
+        assert!(NameStore::load(dir).is_unnamed(&keys));
+        store.set_auto(&keys, "From the model").unwrap();
+        assert!(!store.is_unnamed(&keys));
         store.rename(&keys, Some("Mine")).unwrap();
         let again = NameStore::load(dir);
         assert_eq!(again.get(&keys).as_deref(), Some("Mine"));
@@ -205,5 +268,32 @@ mod tests {
         assert_eq!(strip_title(code), code);
         assert_eq!(clean("   "), None);
         assert_eq!(clean(&"é".repeat(150)).unwrap().chars().count(), NAME_CHARS);
+    }
+
+    #[test]
+    fn a_naming_answer_gives_its_name_and_nothing_else_does() {
+        for answer in [
+            "<chat-title>Fix the login</chat-title>",
+            "<think>Title? <chat-title>no</chat-title></think>\n<chat-title>Fix the login</chat-title>",
+            "Here it is: <chat-title>Fix the login</chat-title>",
+            "\"Fix the login\"",
+            "**Title: Fix the login.**",
+        ] {
+            assert_eq!(
+                name_in_answer(answer).as_deref(),
+                Some("Fix the login"),
+                "{answer}"
+            );
+        }
+        for answer in [
+            "",
+            "<think>cut off",
+            "To fix the login, open the settings page and then check that the token is right",
+            "Fix the login\nThen test it",
+            "<chat-title></chat-title>",
+            "<fix-the-login</fix-the-login>",
+        ] {
+            assert_eq!(name_in_answer(answer), None, "{answer}");
+        }
     }
 }

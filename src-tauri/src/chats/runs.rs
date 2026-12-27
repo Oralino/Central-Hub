@@ -1609,10 +1609,17 @@ impl RunForwarder {
     /// `note` has given the chat its id.
     fn name_chat(&mut self, event: &ProviderEvent) {
         let Some(head) = &mut self.naming else {
+            // A chat that couldn't be named before (no connection, no quota, the app closed).
+            if matches!(event, ProviderEvent::Done { .. }) && !self.active().is_empty() {
+                super::naming::name_later(&self.app, self.tool, self.active());
+            }
             return;
         };
         if let ProviderEvent::TextDelta { text } = event {
-            head.push_str(text);
+            // The title line comes at the start: the rest of a long reply isn't kept.
+            if head.len() < 8000 {
+                head.push_str(text);
+            }
         } else if matches!(event, ProviderEvent::ToolUse { .. }) {
             // Text after a tool is a new piece, so a title there still starts its own line.
             head.push('\n');
@@ -1621,18 +1628,33 @@ impl RunForwarder {
             ProviderEvent::Done { response } => names::name_in_reply(response),
             _ => None,
         });
-        let done_looking = head.len() > 8000 || event.is_terminal();
+        let done_looking = event.is_terminal();
         match (found, self.created_id.as_deref()) {
             (Some(name), Some(id)) if !id.is_empty() => {
                 let chats = self.app.state::<ChatsState>();
                 let key = super::archives::archive_key(self.tool, id);
-                if let Err(e) = chats.names.set_auto(&key, &name) {
+                if let Err(e) = chats.names.set_auto(&[key], &name) {
                     eprintln!("central-hub: {e}");
                 }
                 let _ = self.app.emit("chats-changed", ());
                 self.naming = None;
             }
-            _ if done_looking => self.naming = None,
+            (_, id) if done_looking => {
+                // Models skip the title line now and then: ask for a name in a call of its own.
+                // Not after a failure, which that call would meet too, nor over the cost limit:
+                // the chat's next reply asks then.
+                if let Some(id) = id.filter(|id| !id.is_empty()) {
+                    let chats = self.app.state::<ChatsState>();
+                    let key = super::archives::archive_key(self.tool, id);
+                    if let Err(e) = chats.names.set_unnamed(&key) {
+                        eprintln!("central-hub: {e}");
+                    }
+                    if !matches!(event, ProviderEvent::Failed { .. }) && !self.limit_tripped {
+                        super::naming::name_later(&self.app, self.tool, id);
+                    }
+                }
+                self.naming = None;
+            }
             _ => {}
         }
     }

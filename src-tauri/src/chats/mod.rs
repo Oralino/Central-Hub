@@ -17,6 +17,7 @@ pub mod hub;
 pub mod model;
 pub mod model_options;
 pub mod names;
+mod naming;
 pub mod next_prompt;
 pub mod runs;
 pub mod search;
@@ -237,6 +238,11 @@ impl ChatsState {
             }
         }
         renamed
+    }
+
+    /// Whether a new chat still waits for a name from a model (`naming`).
+    fn is_unnamed(&self, tool: Tool, id: &str) -> bool {
+        self.names.is_unnamed(&self.name_keys(tool, id))
     }
 
     /// A chat's title as shown, without a new scan. For an open chat's header (`chat_title`).
