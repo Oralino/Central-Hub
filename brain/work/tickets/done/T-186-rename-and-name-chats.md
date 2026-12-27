@@ -1,9 +1,10 @@
 # T-186: Rename chats, and new chats name themselves
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-27 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-27, **Closed:** 2026-12-27
 - **GitHub Issue:** -
+- **PR:** #166, merged as `06aac70`
 
 ## Summary
 The sidebar had no way to rename a chat, and a new chat was often titled with the whole first message.

@@ -3,8 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-- [T-192 A Phone button with a QR code](tickets/in-progress/T-192-phone-qr-button.md): scan it to pair a phone and install Central
-- [T-186 Rename chats, and new chats name themselves](tickets/in-progress/T-186-rename-and-name-chats.md): in review
+Nothing right now.
 
 ## Open
 - [T-191 The handoff text shows in the chat after a switch in Plan mode](tickets/open/T-191-handoff-text-after-plan-switch.md): the hidden context is part of the owner's message
