@@ -41,7 +41,7 @@ export function PairScreen() {
     setError(null);
     try {
       await pairPhone(cleanCode, cleanName);
-      window.location.hash = "#/home";
+      window.location.replace("#/install");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -54,16 +54,22 @@ export function PairScreen() {
       <div className="flex flex-col items-center gap-3 text-center">
         <LogoMark size={36} />
         <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold text-text">Pair with Central</h1>
-          <p className="text-sm text-text-muted">Connect this phone to Central on your PC over Tailscale.</p>
+          <h1 className="text-xl font-semibold text-text">
+            {needsInstallFirst ? "Add Central to your home screen" : "Pair with Central"}
+          </h1>
+          <p className="text-sm text-text-muted">
+            {needsInstallFirst
+              ? "Do this first. The code is used inside the app."
+              : "Connect this phone to Central on your PC over Tailscale."}
+          </p>
         </div>
       </div>
 
       {needsInstallFirst ? (
         <Card className="flex flex-col gap-4 p-4">
           <Callout tone="warning">
-            Add Central to your Home Screen first. Safari and the Home Screen app keep separate storage, so pairing here
-            would use up the code before you install.
+            Safari and the Home Screen app keep separate storage, so pairing here would use up the code before you
+            install.
           </Callout>
           <ol className="flex flex-col gap-2 text-sm text-text-secondary">
             <li className="flex items-start gap-2">

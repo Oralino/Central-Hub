@@ -5,6 +5,7 @@ import type { PointerEvent } from "react";
 import type { ChatRef, ChatTool } from "../chats/api";
 import { api } from "../chats/client";
 import { useLiveChat } from "../chats/liveRuns";
+import { PhoneButton } from "../phones/PhoneButton";
 import { Button, Rail, RailButton, ShareRing } from "../ui";
 import { PANEL_TOOLS, type PanelTool } from "./panelTools";
 import { useChatPanelData } from "./useChatPanelData";
@@ -21,6 +22,7 @@ export function PanelRail({
   onTool,
   onDragTool,
   onToggle,
+  onOpenPhoneSettings,
 }: {
   chat: ChatRef | null;
   /** Share of the model's context in use; null while it isn't known. */
@@ -32,6 +34,7 @@ export function PanelRail({
   onTool: (tool: PanelTool) => void;
   onDragTool?: (tool: PanelTool, e: PointerEvent<HTMLButtonElement>) => void;
   onToggle: () => void;
+  onOpenPhoneSettings: () => void;
 }) {
   const live = useLiveChat(chat);
   const changes = useChatPanelData(chat ?? NO_CHAT, changesOf);
@@ -81,6 +84,7 @@ export function PanelRail({
           {...signal(t.id)}
         />
       ))}
+      <PhoneButton onOpenSettings={onOpenPhoneSettings} />
     </Rail>
   );
 }
