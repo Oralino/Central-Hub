@@ -20,6 +20,7 @@ const ACTIONS: Record<string, [title: string, detail: string]> = {
   send_chat_message: ["Send with Full access?", "The agent can run any command on your PC without asking."],
   start_chat: ["Start with Full access?", "The agent can run any command on your PC without asking."],
   switch_chat_model: ["Continue with Full access?", "The agent can run any command on your PC without asking."],
+  steer_chat_run: ["Send into a Full access reply?", "The agent can run any command on your PC without asking."],
   delete_chat: ["Delete this chat?", "It is removed from your PC for good."],
   delete_chat_attachment: ["Delete this attachment?", "The file is removed from the chat's folder on your PC."],
   merge_subagent: ["Merge these changes?", "The subagent's changes go into the chat's folder on your PC."],
@@ -36,7 +37,10 @@ const ACTIONS: Record<string, [title: string, detail: string]> = {
   browser_phone_view: ["Use this page?", "It runs on your PC and may be signed in to your accounts."],
   browser_phone_touch: ["Use this page?", "It runs on your PC and may be signed in to your accounts."],
   browser_go: ["Use this page?", "It runs on your PC and may be signed in to your accounts."],
-  start_job: ["Start a job with Full access?", "Your build-job workers can run any command on your PC without asking."],
+  start_job: [
+    "Start this job?",
+    "Review or QA is off, or its workers have Full access and can run any command on your PC without asking.",
+  ],
   retry_blocked_task: [
     "Retry with Full access?",
     "For this run, the agent can run any command on your PC without asking.",

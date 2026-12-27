@@ -13,8 +13,11 @@ pub enum Rule {
     Confirm,
     /// Needs it only when these arguments make it risky.
     ConfirmIf(fn(&Value) -> bool),
-    /// Needs it while the owner's build-job workers have Full access (a setting, not an argument).
-    ConfirmIfWorkersFull,
+    /// Starts a job: needs it when review or QA is off, or while the owner's build-job workers have
+    /// Full access (a setting, not an argument).
+    StartsJob,
+    /// Talks into a running reply: needs it when that reply has Full access.
+    Steers,
     /// Files: only in a folder Central works in, named by this argument (or `x-folder` header).
     InFolder(&'static str),
     /// The same, and a confirmation: writing a file can put code on the PC.
@@ -55,9 +58,16 @@ fn drops_a_check(args: &Value) -> bool {
     args["review"] != true || args["qa"] != true
 }
 
+/// A job can also be started with review or QA off; left out, they are on.
+pub fn starts_without_a_check(args: &Value) -> bool {
+    ["review", "qa"]
+        .iter()
+        .any(|check| args["request"][check] == false)
+}
+
 /// The decision for `cmd`, or None when it is unknown (refused).
 pub fn rule(cmd: &str) -> Option<Rule> {
-    use Rule::{Confirm, ConfirmIf, ConfirmIfWorkersFull, Desktop, Yes};
+    use Rule::{Confirm, ConfirmIf, Desktop, Yes};
     Some(match cmd {
         // Chats: reading, talking, steering.
         "list_chats"
@@ -72,7 +82,6 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "preview_delete_chat"
         | "cancel_chat_run"
         | "list_active_chat_runs"
-        | "steer_chat_run"
         | "list_composer_commands"
         | "get_chat_rules"
         | "check_team"
@@ -95,6 +104,7 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "get_chat_stats"
         | "refresh_chat_handoff" => Yes,
         "send_chat_message" | "start_chat" | "switch_chat_model" => ConfirmIf(full_access),
+        "steer_chat_run" => Rule::Steers,
         "delete_chat" | "merge_subagent" => Confirm,
         "list_chat_files" | "save_chat_attachment" => Rule::InFolder("folder"),
         "delete_chat_attachment" => Rule::InFolderConfirm("folder"),
@@ -139,7 +149,7 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "pr_check_log"
         | "send_ci_failure_to_worker"
         | "send_diff_comments_to_worker" => Yes,
-        "start_job" => ConfirmIfWorkersFull,
+        "start_job" => Rule::StartsJob,
         "retry_blocked_task" => ConfirmIf(retry_with_full_access),
         "set_review_config" => ConfirmIf(drops_a_check),
         "override_review_verdict"
@@ -369,10 +379,8 @@ mod tests {
             "set_review_config",
             json!({ "review": true, "qa": true })
         ));
-        assert!(matches!(
-            rule("start_job"),
-            Some(Rule::ConfirmIfWorkersFull)
-        ));
+        assert!(matches!(rule("start_job"), Some(Rule::StartsJob)));
+        assert!(matches!(rule("steer_chat_run"), Some(Rule::Steers)));
     }
 
     #[test]

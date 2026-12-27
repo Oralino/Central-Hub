@@ -12,7 +12,8 @@ test("every confirmed command has its own title and explanation", () => {
   const asks = new Set([
     "Confirm",
     "ConfirmIf",
-    "ConfirmIfWorkersFull",
+    "StartsJob",
+    "Steers",
     "InFolderConfirm",
     "OpensTerminal",
     "OpensPage",

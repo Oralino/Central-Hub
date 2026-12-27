@@ -581,16 +581,17 @@ fn desktop_only(why: &str) -> Answer {
     answer(403, &json!({ "error": why, "desktopOnly": true }))
 }
 
+/// What a reading command without arguments answers; null when it fails.
+fn ask(shared: &Shared, cmd: &str) -> Value {
+    match shared.core.invoke(cmd, Args::Json(json!({}))) {
+        Ok(Reply::Json(text)) => serde_json::from_str(&text).unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
 /// Every folder Central works in now, for `Grants::allows_folder`.
-fn known_folders(core: &dyn Core) -> Vec<std::path::PathBuf> {
-    let answers: Vec<Value> = ["list_chats", "list_jobs"]
-        .iter()
-        .filter_map(|cmd| match core.invoke(cmd, Args::Json(json!({}))) {
-            Ok(Reply::Json(text)) => serde_json::from_str(&text).ok(),
-            _ => None,
-        })
-        .collect();
-    folders_in(&answers)
+fn known_folders(shared: &Shared) -> Vec<std::path::PathBuf> {
+    folders_in(&["list_chats", "list_jobs"].map(|cmd| ask(shared, cmd)))
 }
 
 /// Runs one command after the gate: refused, or confirmed on the phone first, or straight away.
@@ -601,11 +602,18 @@ fn invoke(body: &Value, phone: &Phone, confirm: bool, origin: &str, shared: &Sha
         Value::Object(o) => Value::Object(o.clone()),
         _ => return error(400, "Bad request"),
     };
-    let headers: Vec<(String, String)> = body["headers"].as_object().map_or(Vec::new(), |h| {
-        h.iter()
-            .filter_map(|(k, v)| Some((k.to_ascii_lowercase(), v.as_str()?.to_string())))
-            .collect()
-    });
+    // A map, so a header given twice in other letters has one value here and in the command.
+    let headers: HashMap<String, String> =
+        body["headers"].as_object().map_or(HashMap::new(), |h| {
+            h.iter()
+                .filter_map(|(k, v)| Some((k.to_ascii_lowercase(), v.as_str()?.to_string())))
+                .collect()
+        });
+    // A command reads bytes with headers or arguments, never both. The gate must judge the one it
+    // reads, so a request with both is refused.
+    if !body["raw"].is_null() && args != json!({}) {
+        return error(400, "Bad request");
+    }
     let Some(rule) = policy::rule(cmd) else {
         return desktop_only("Phones can't do this.");
     };
@@ -618,22 +626,29 @@ fn invoke(body: &Value, phone: &Phone, confirm: bool, origin: &str, shared: &Sha
         Rule::Confirm | Rule::OpensTerminal | Rule::OpensPage => true,
         Rule::ConfirmIf(is_risky) => is_risky(&args),
         // Unreadable settings count as Full access.
-        Rule::ConfirmIfWorkersFull => {
-            !matches!(shared.core.invoke("get_settings", Args::Json(json!({}))),
-                Ok(Reply::Json(text)) if serde_json::from_str::<Value>(&text)
-                    .is_ok_and(|s| policy::is_safe_mode(&s["workerPermissions"])))
+        Rule::StartsJob => {
+            policy::starts_without_a_check(&args)
+                || !policy::is_safe_mode(&ask(shared, "get_settings")["workerPermissions"])
+        }
+        // A run that isn't listed counts as Full access.
+        Rule::Steers => {
+            let runs = ask(shared, "list_active_chat_runs");
+            let run = runs
+                .as_array()
+                .and_then(|all| all.iter().find(|r| r["runId"] == args["runId"]));
+            !run.is_some_and(|r| policy::is_safe_mode(&r["mode"]))
         }
         Rule::InFolder(key) | Rule::InFolderConfirm(key) => {
-            let folder = match args[key].as_str() {
-                Some(folder) => folder.to_string(),
-                None => headers
-                    .iter()
-                    .find(|(k, _)| *k == format!("x-{key}"))
-                    .map(|(_, v)| crate::files::percent_decode(v))
-                    .unwrap_or_default(),
+            let folder = if body["raw"].is_null() {
+                args[key].as_str().unwrap_or("").to_string()
+            } else {
+                headers
+                    .get(&format!("x-{key}"))
+                    .map(|v| crate::files::percent_decode(v))
+                    .unwrap_or_default()
             };
             // Listing the chats can take a moment, so `Grants` keeps the answer for a while.
-            let read = || known_folders(shared.core.as_ref());
+            let read = || known_folders(shared);
             if !lock(&shared.grants).allows_folder(&folder, &read) {
                 return desktop_only(
                     "Phones can only open folders that Central's chats and jobs use.",
@@ -668,7 +683,7 @@ fn invoke(body: &Value, phone: &Phone, confirm: bool, origin: &str, shared: &Sha
     }
     let input = match body["raw"].as_str() {
         Some(raw) => match decode(raw) {
-            Ok(bytes) => Args::Raw(bytes, headers),
+            Ok(bytes) => Args::Raw(bytes, headers.into_iter().collect()),
             Err(e) => return error(400, &e),
         },
         None => Args::Json(args),

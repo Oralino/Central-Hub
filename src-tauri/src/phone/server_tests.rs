@@ -30,6 +30,12 @@ impl Core for Fake {
                 return json(json!({ "0": "ok", "folders": paths }));
             }
             "list_jobs" => return json(json!([])),
+            "list_active_chat_runs" => {
+                return json(json!([
+                    { "runId": "safe", "mode": "acceptEdits" },
+                    { "runId": "full", "mode": "fullAccess" },
+                ]));
+            }
             _ => {}
         }
         lock(&self.0).push(format!("{cmd} {args}"));
@@ -265,13 +271,36 @@ fn risky_commands_run_only_after_a_confirmation_of_exactly_that() {
 }
 
 #[test]
-fn starting_a_job_is_confirmed_only_while_workers_have_full_access() {
+fn starting_a_job_is_confirmed_with_full_access_or_a_check_off() {
     let s = setup();
     let cookie = s.pair();
     let job = json!({ "cmd": "start_job", "args": { "request": {} } });
     assert_eq!(s.post("invoke", &cookie, &job).0, 200);
+    for request in [json!({ "review": false }), json!({ "qa": false })] {
+        let unchecked = json!({ "cmd": "start_job", "args": { "request": request } });
+        assert_eq!(s.post("invoke", &cookie, &unchecked).0, 428, "{request}");
+    }
     s.core.1.store(true, Ordering::SeqCst);
     assert_eq!(s.post("invoke", &cookie, &job).0, 428);
+    assert_eq!(s.ran(), 1);
+}
+
+#[test]
+fn steering_is_confirmed_when_the_reply_has_full_access() {
+    let s = setup();
+    let cookie = s.pair();
+    let steer = |run: &str| {
+        let args = json!({ "runId": run, "text": "go on" });
+        s.post(
+            "invoke",
+            &cookie,
+            &json!({ "cmd": "steer_chat_run", "args": args }),
+        )
+        .0
+    };
+    assert_eq!(steer("safe"), 200);
+    assert_eq!(steer("full"), 428);
+    assert_eq!(steer("unknown"), 428);
     assert_eq!(s.ran(), 1);
 }
 
@@ -385,6 +414,16 @@ fn files_open_only_in_known_folders() {
     };
     assert_eq!(attach(&here.replace('\\', "%5C").replace(':', "%3A")), 200);
     assert_eq!(attach("C%3A%5CWindows"), 403);
+
+    // An allowed folder in one place doesn't open another one named elsewhere.
+    let ran = s.ran();
+    let both = json!({ "cmd": "save_chat_attachment", "args": { "folder": here }, "raw": "AQID", "headers": { "x-folder": "C%3A%5CWindows" } });
+    assert_eq!(s.post("invoke", &cookie, &both).0, 400);
+    let twice = json!({ "cmd": "save_chat_attachment", "raw": "AQID", "headers": { "X-Folder": here, "x-folder": "C%3A%5CWindows" } });
+    assert_eq!(s.post("invoke", &cookie, &twice).0, 403);
+    let header = json!({ "cmd": "artifact_tree", "headers": { "x-root": here } });
+    assert_eq!(s.post("invoke", &cookie, &header).0, 403);
+    assert_eq!(s.ran(), ran);
 }
 
 #[test]
