@@ -1575,7 +1575,7 @@ not json at all
         let mut p = Parser::default();
         p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}"#);
         let long = format!("Exit code 2\n{}END", "x".repeat(5000));
-        let line = json!({"type":"user","message":{"content":[
+        let line = serde_json::json!({"type":"user","message":{"content":[
             {"type":"tool_result","tool_use_id":"t1","is_error":true,"content":long}]}})
         .to_string();
         let ev = p.line(&line);
@@ -1594,7 +1594,8 @@ not json at all
         assert!(error.chars().count() < 1100);
         assert!(p.line(&line).is_empty(), "a result counts once");
         // Refused steps and wrong input are errors too, but no command ran.
-        let refused = json!({"is_error": true, "content": "This command requires approval"});
+        let refused =
+            serde_json::json!({"is_error": true, "content": "This command requires approval"});
         assert_eq!(command_failure(&refused), None);
     }
 

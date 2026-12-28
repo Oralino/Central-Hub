@@ -370,6 +370,10 @@ const handlers = new Set<(e: ChatEvent) => void>();
 const THINKING =
   "The user wants the login error fixed. The stack trace points at useSession, which reads the token before the store has loaded. I should check where the store is created, then guard the read and add a test for the empty state.";
 
+/** What the mock agent says between two steps, and the command that fails after it (T-207). */
+const MOCK_UPDATE = "Found where the token is read. I'm running the tests before I change anything.";
+const MOCK_FAILURE = "Exit code 1\n42 passed, 1 failed";
+
 const timers = new Map<string, ReturnType<typeof setTimeout>[]>();
 const emit = (runId: string, event: ProviderEvent) => handlers.forEach((h) => h({ runId, event }));
 /** Mock replies still running, for the RAM mock's per-chat figures (T-063). */
@@ -609,9 +613,13 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
   state.messages.push({ role: "user", text: prompt });
   if (!prompt.toLowerCase().includes("quota fail") && !prompt.includes("fail")) {
     state.messages.push({ role: "thinking", text: THINKING, thoughtSeconds: 7 });
+    state.messages.push({ role: "tool", text: "Read", detail: "src\\components\\ChatView.tsx" });
+    state.messages.push({ role: "assistant", text: MOCK_UPDATE, modelLabel: state.modelLabel });
+    state.messages.push({ role: "tool", text: "Bash", detail: "npm test", failed: MOCK_FAILURE });
+    state.messages.push({ role: "tool", text: "Bash", detail: "npm run typecheck", denied: mode === "ask" });
     state.messages.push({
       role: "assistant",
-      text: `Here's a mock reply to "${prompt.slice(0, 40)}".`,
+      text: `Here's a mock reply to "${prompt.slice(0, 40)}", streamed a few words at a time so the view can be checked.`,
       modelLabel: state.modelLabel,
     });
   }
@@ -627,12 +635,12 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     ...Array.from({ length: 15 }, (): ProviderEvent => ({ kind: "thinking_delta", text: "" })),
     ...THINKING.split(" ").map((w): ProviderEvent => ({ kind: "thinking_delta", text: w + " " })),
     { kind: "tool_use", tool: "Read", detail: "src\\components\\ChatView.tsx" },
-    ...words.map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
+    ...MOCK_UPDATE.split(" ").map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
     { kind: "tool_use", tool: "Bash", detail: "npm test" },
-    { kind: "tool_failed", tool: "Bash", detail: "npm test", error: "Exit code 1\n1 of 43 failed" },
-    { kind: "text_delta", text: "One test fails. I am checking the types next." },
+    { kind: "tool_failed", tool: "Bash", detail: "npm test", error: MOCK_FAILURE },
     { kind: "tool_use", tool: "Bash", detail: "npm run typecheck" },
     ...(mode === "ask" ? [{ kind: "refused", tool: "Bash", detail: "npm run typecheck" } as ProviderEvent] : []),
+    ...words.map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
     // A prompt with "background" leaves a command and a subagent running (T-055).
     ...(prompt.toLowerCase().includes("background") ? [backgroundScript(runId)] : []),
     { kind: "usage", input_tokens: 1200, output_tokens: 340, cache_read_tokens: 9000 },

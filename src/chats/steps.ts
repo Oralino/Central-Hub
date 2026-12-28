@@ -8,13 +8,14 @@ import type { IconName } from "../ui/icons";
 
 type Kind = "read" | "edit" | "command" | "search" | "web" | "task" | "other";
 
+/** First match wins: "TodoWrite" is a task update, not an edit. */
 const KINDS: [kind: Kind, words: string[]][] = [
+  ["task", ["job", "task", "todo"]],
   ["edit", ["edit", "write", "patch", "replace"]],
   ["read", ["read", "view", "open"]],
   ["command", ["bash", "command", "shell", "exec", "run"]],
   ["search", ["grep", "search", "glob", "find", "list"]],
   ["web", ["web", "fetch", "browse"]],
-  ["task", ["job", "task", "todo"]],
 ];
 
 function kindOf(tool: string): Kind {
@@ -113,7 +114,7 @@ export function workTitle(steps: readonly Step[]): string {
   for (const s of steps) {
     const kind = kindOf(s.tool);
     const verb = s.denied ? "Denied" : PAST[kind];
-    const group = groups.get(verb) ?? { kind, names: new Set() };
+    const group = groups.get(verb) ?? { kind: s.denied ? "other" : kind, names: new Set() };
     group.names.add(shortDetail(kind, s.tool, s.detail));
     groups.set(verb, group);
   }
@@ -125,7 +126,7 @@ export function workTitle(steps: readonly Step[]): string {
       const more = kind === "task" ? 0 : all.length - shown.length;
       const list = more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(" and ");
       if (list) return `${verb.toLowerCase()} ${list}`;
-      return kind === "command" ? "ran a command" : verb.toLowerCase();
+      return kind === "command" ? "ran a command" : verb === "Denied" ? "denied a step" : verb.toLowerCase();
     })
     .join(", ");
   return text.charAt(0).toUpperCase() + text.slice(1);

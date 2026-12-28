@@ -108,7 +108,7 @@ import {
 } from "../ui";
 import { ChatTranscript, TranscriptBlocks, replyText } from "./chat/ChatTranscript";
 import { JumpToLatest, WorkViewSwitch } from "./chat/ChatViewControls";
-import { QueuedMessage, RunningTimer, TimedOutLines } from "./chat/ChatWaits";
+import { QueuedMessage, TimedOutLines } from "./chat/ChatWaits";
 import { PermissionPicker } from "./chat/PermissionPicker";
 import { useFollowEnd } from "./chat/useFollowEnd";
 
@@ -1687,7 +1687,6 @@ ${d}`
           )}
           {(chat || pendingKey) && <WorkViewSwitch />}
           {composer.draftNote}
-          {live.run && <RunningTimer startedAt={live.run.startedAt} />}
           {jobFolder && (
             <Button size="sm" icon="jobs" onClick={() => setJobDialogOpen(true)}>
               Start build job

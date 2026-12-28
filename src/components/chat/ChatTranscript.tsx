@@ -248,9 +248,10 @@ function ReplyView({
   const answered = useAnsweredQuestions(chatId, running ? runStartedAt : null);
   const modelLabel = texts[texts.length - 1]?.modelLabel;
   const hidden = answerOnly && answer > 0;
+  // Its note already says how it ended.
+  const cutOff = block.notes.some((n) => n.kind === "stopped" || n.kind === "failed");
   return (
     <ReplyQuestion.Provider value={question}>
-      {modelLabel && <span className="-mb-3 text-[11px] text-text-muted">{modelLabel}</span>}
       {parts.map((p, i) =>
         hidden && i !== answer ? null : p.kind === "work" ? (
           <WorkLine key={i} items={p.items} onToggle={onToggleWork} />
@@ -264,9 +265,10 @@ function ReplyView({
       {block.notes.map((n, i) => (
         <NoteLine key={i} item={n} toolName={toolName} />
       ))}
-      {!running && (block.worked || parts.some((p) => p.kind === "work")) && (
+      {!running && !cutOff && (block.worked || modelLabel || parts.some((p) => p.kind === "work")) && (
         <DoneRow
           block={block}
+          modelLabel={modelLabel}
           answer={answer >= 0 ? (parts[answer] as { text: string }).text : null}
           answerOnly={hidden}
           onAnswerOnly={
@@ -287,11 +289,15 @@ function ReplyView({
  * read from history has no time. */
 function DoneRow({
   block,
+  modelLabel,
   answer,
   answerOnly,
   onAnswerOnly,
 }: {
   block: Extract<Block, { kind: "reply" }>;
+  /** Which model wrote it, in a chat that switched models (T-046). Known only once the reply is saved, so
+   * it shows here: above the reply it would push the text down. */
+  modelLabel?: string;
   answer: string | null;
   answerOnly: boolean;
   /** Absent when there is nothing but the answer. */
@@ -304,18 +310,17 @@ function DoneRow({
     0,
   );
   const facts = [
-    block.worked ? `Done in ${formatElapsed(block.worked.seconds)}` : "Done",
+    block.worked ? `Done in ${formatElapsed(block.worked.seconds)}` : steps > 0 && "Done",
     steps > 0 && `${steps} ${steps === 1 ? "step" : "steps"}`,
     block.worked?.peakMb && `peak ${formatMb(block.worked.peakMb)} RAM`,
+    modelLabel,
   ];
   return (
     <div className="flex min-h-7 flex-wrap items-center gap-x-1 text-[12px] text-text-muted">
-      {answer !== null && (
-        <span className="mr-1.5 flex items-center gap-2 tabular-nums">
-          <Icon name="check" size={13} className="shrink-0" />
-          {facts.filter(Boolean).join(", ")}
-        </span>
-      )}
+      <span className="mr-1.5 flex items-center gap-2 tabular-nums">
+        <Icon name="check" size={13} className="shrink-0" />
+        {facts.filter(Boolean).join(", ")}
+      </span>
       {onAnswerOnly && (
         <Button
           variant="ghost"
