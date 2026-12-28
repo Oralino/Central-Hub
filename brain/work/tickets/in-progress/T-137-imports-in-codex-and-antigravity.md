@@ -24,6 +24,6 @@ When Codex or Antigravity loads a rule file itself, the hub sends the files it i
 - Dev app (`npm run dev:debug` + `cdp.mjs`):
   - Scratch folder `t137-verify-scratch` with `AGENTS.md` and `GEMINI.md` importing `@docs/extra.md` (codeword `ORCHID-137-EXTRA`) and `@docs/main-only.md` (`ORCHID-137-MAIN`): live Codex (`gpt-6-luna`) and Antigravity (`gemini-4-carbon`) chats both returned `ORCHID-137-EXTRA`.
   - Scratch repo `t138-scratch` with `AGENTS.md` importing `@docs/rules.md` (`PELICAN-42`): live Antigravity build-job worker (`gemini-4-neon`) read and wrote `PELICAN-42` into `codeword.txt`.
+  - Live Antigravity chat subagent (`codex-qa-2` on Gemini Hydrogen, `hub-b505313a5645`) in `t137-verify-scratch` with `<!-- main agent only -->` guarding `@docs/main-only.md`: `list_chat_subagents` showed `docs/extra.md` (`sent`, non-verbatim path) and excluded `docs/main-only.md`, and the subagent returned only `ORCHID-137-EXTRA` without seeing `ORCHID-137-MAIN`.
   - `get_chat_rules` returned each imported file once (`state: "sent"`) with non-verbatim path and accurate token counts, with zero React duplicate-key console errors in `ChatRulesRow`.
-  - Not tested live: Antigravity chat subagent (covered by `Audience::Subagent` unit tests).
 - Independent review (`codex-qa-2` on Gemini Hydrogen): no findings; QA searches clean.

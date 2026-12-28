@@ -20,5 +20,10 @@ A `settings.json` holding one value an older Central doesn't know (a new theme n
 
 ## Verification
 - Automated tests: `cargo test` (1216 passed, including `store::tests` for key-by-key recovery, preserving unknown keys and unreadable values across saves, `.bad` backup copy before first save, theme background preservation, list cap guard, and `orchestrator::tests` for refusing `start_job` when a cost/token/time limit is unreadable), `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
-- Dev app (`npm run dev:debug` + `cdp.mjs`): verified `inv("get_settings")` and `inv("save_settings")` round-trip cleanly on the owner's real `settings.json` without resetting any setting, and verified `start_job` succeeds when limits are readable (see T-138/T-162). Not tested in the dev app: intentionally corrupting the owner's real `settings.json` on disk (covered by `store::tests` on temp files).
+- Dev app (`npm run dev:debug` + `cdp.mjs`): backed up `settings.json`, injected an unknown key (`futureExperimentFlag`), an unreadable theme (`"future-neon-99"`), and an unreadable limit (`"costLimitUsd": "not-a-number"`), and started the dev app:
+  - Logged `settings.json has values this version can't read; they are kept: costLimitUsd, theme. Limits now at their default: costLimitUsd`.
+  - `get_settings` kept all other real settings intact (`workerPermissions`, `customThemes`, `githubAccounts`) while defaulting `theme` to `"dark"` and `costLimitUsd` to `null`.
+  - `start_job` was refused with `"This version of Central can't read your cost limit, so a job would run without it. Set it again in Settings; you can turn it off after that."`
+  - First `save_settings` created a `.bad` backup (`settings.json.<ts>.bad`) and preserved `futureExperimentFlag`, `"theme": "future-neon-99"`, and `"costLimitUsd": "not-a-number"` on disk; setting `costLimitUsd = 5` and saving updated `costLimitUsd` to `5` while still keeping the unknown key and unreadable theme.
+  - Restored the byte-identical backup of `settings.json` and removed the test `.bad` file afterward.
 - Independent review (`codex-qa-2` on Gemini Hydrogen): no findings; QA searches clean.
