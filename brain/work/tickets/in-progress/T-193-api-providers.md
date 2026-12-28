@@ -61,7 +61,7 @@ Its own page, a sidebar row between Extensions and Usage, laid out like Extensio
 - Every candidate used up: 429 with one sentence naming what was tried and when the first is back.
 
 ### Prompt compression (owner, 2026-12-27)
-OmniRoute's idea, our own rules (its docs were read, its code was not). The relay runs `compress::compress` on the Chat Completions body, after translation. Levels: Off, Standard (default), Strong.
+The relay runs `compress::compress` on the Chat Completions body, after translation. Levels: Off, Standard (default), Strong.
 - Only tool results change; the owner's words, system prompts, the model's text and files that were read stay exact, because an edit needs the exact text. Rejected from OmniRoute: rewriting prompts to drop filler words, turning context into images, and shortening by age on every turn.
 - Standard: colour codes, redrawn progress lines, repeated lines, runs of passing tests, and a repeat of an earlier output (becomes a pointer to it). Every cut leaves a note for the model.
 - Strong adds: the middle of command output over 220 lines, except lines that report problems; and, once the chat fills 3/4 of the model's window, the oldest results.
@@ -95,4 +95,6 @@ Differs from the plan: a 401 or 403 about one model (paid, blocked) or from a pr
 - **Found and fixed there:** a paid model's 401 switched off the whole provider; an answer without text showed nothing.
 - **Checks:** cargo fmt, clippy, cargo test, typecheck, lint, format, build, npm test.
 - **Review:** one reviewer (Gemini): no bugs, two "Consider" (long model lists in the menu, the Add model search reset by a refresh), both fixed.
-- **Not tested:** a provider with a real paid or free key, real 429s (only against a fake server), a build job or roster member on the router, switching an existing chat between router and plan models, several keys in the page, dragging to reorder, the phone, the packaged app.
+- **Quota tracking, dev app with real Google and Groq keys:** Groq's daily limit read from its first answer (3 of 100, one of them sent outside Central); one overloaded Google model rested while another on the same key answered; Auto moved to Groq, then showed its minute limit; the Quota tab (Today, 30 days, opened row); the limit dialog (0 refused, 2 saved, Auto skipped the model at it), removed again. A burst of 25 tiny messages gave a real Google 429, read as a per-minute limit with a 6 s rest.
+- **Review of the Gemini tool fix and quota tracking:** no bugs, one "Should fix" (two saves of the usage file could overlap) and one "Consider" (adding up huge limits), both fixed.
+- **Not tested:** a real daily limit running out (only the real per-minute one; the daily case with Google's format in unit tests), OpenRouter's `GET /key`, several keys on one provider in the app, a build job or roster member on the router, switching an existing chat between router and plan models, dragging to reorder, the phone, the packaged app.

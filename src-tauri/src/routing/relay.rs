@@ -446,7 +446,10 @@ fn whole(
 /// The tokens an answer says it used, else about four characters a token of what was sent.
 fn used_tokens(answer: &Value, sent: &str) -> u64 {
     let usage = &answer["usage"];
-    let sum = || Some(usage["prompt_tokens"].as_u64()? + usage["completion_tokens"].as_u64()?);
+    let sum = || {
+        let answer = usage["completion_tokens"].as_u64()?;
+        Some(usage["prompt_tokens"].as_u64()?.saturating_add(answer))
+    };
     usage["total_tokens"]
         .as_u64()
         .or_else(sum)

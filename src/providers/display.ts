@@ -1,7 +1,16 @@
 // Pure formatting and status helpers shared by the API providers page, model menu, roster and chats
 // (T-193). Keeps state words, clock times, context-window labels and router model parsing consistent.
 import type { Status } from "../ui";
-import type { AutoItemView, Compression, EntryView, KeyView, ProviderState } from "./api";
+import type {
+  AutoItemView,
+  Compression,
+  EntryView,
+  KeyView,
+  OwnLimit,
+  ProviderState,
+  QuotaEntryView,
+  QuotaLimit,
+} from "./api";
 
 export const OPEN_VIEW_EVENT = "hub:open-view";
 
@@ -131,4 +140,236 @@ export function compressionSummary({ savedChars, sentChars }: Compression): { ti
     title: `${pct} less sent so far`,
     detail: `About ${tokens(savedChars)} of ${tokens(all)} tokens left out.`,
   };
+}
+
+export type QuotaRange = "today" | "30d";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Start timestamp for the Quota tab's range: local midnight for Today, or 30 days ago. */
+export function quotaSinceMs(range: QuotaRange, now = Date.now()): number {
+  if (range === "30d") return now - 30 * DAY_MS;
+  const d = new Date(now);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/** Comma-separated whole-number count for requests on the Quota tab, e.g. "1,000". */
+export function formatQuotaCount(n: number): string {
+  return Math.max(0, Math.round(n)).toLocaleString("en-US");
+}
+
+/** Compact token count matching the Quota mockup ("18k", "410k", "1.2M", "2.7M"). */
+export function formatQuotaTokens(n: number): string {
+  const v = Math.max(0, Math.round(n));
+  if (v >= 999_500_000) return `${(v / 1_000_000_000).toFixed(1).replace(/\.0$/, "")}B`;
+  if (v >= 999_500) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (v >= 10_000) return `${Math.round(v / 1_000)}k`;
+  if (v >= 1_000) return `${(v / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  return String(v);
+}
+
+/** Formats a quota reset or block timestamp: clock time under 24 h ("3:00 AM"), else a short date. */
+export function formatResetTime(ms: number | null | undefined, now = Date.now()): string {
+  if (!ms || !Number.isFinite(ms)) return "";
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return "";
+  if (ms - now < DAY_MS) return formatClockTime(ms);
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+export type QuotaMetricKind = "requests" | "tokens";
+
+export interface QuotaMetricDisplay {
+  lead: string;
+  rest: string;
+  exhaustedText: string;
+  bar: { value: number; max: number; ariaLabel: string } | null;
+}
+
+/**
+ * Formats one requests or tokens cell on the Quota tab (provider, key or model row).
+ * Handles Today vs 30 days, provider vs owner limits, limit=0, perModel, and clamping bars at 100%.
+ */
+export function quotaMetricDisplay(
+  kind: QuotaMetricKind,
+  count: number,
+  limit: QuotaLimit | null,
+  options: { showLimits: boolean; perModel?: boolean },
+): QuotaMetricDisplay {
+  const fmt = kind === "tokens" ? formatQuotaTokens : formatQuotaCount;
+  const unitFor = (n: number) =>
+    kind === "tokens" ? (n === 1 ? "token" : "tokens") : n === 1 ? "request" : "requests";
+
+  if (!options.showLimits) {
+    return { lead: fmt(count), rest: unitFor(count), exhaustedText: "", bar: null };
+  }
+
+  if (limit !== null && limit.limit === 0) {
+    if (count > 0) {
+      return { lead: fmt(count), rest: `${unitFor(count)}, not in this plan`, exhaustedText: "", bar: null };
+    }
+    return { lead: "", rest: "not in this plan", exhaustedText: "", bar: null };
+  }
+
+  if (limit !== null && limit.limit > 0) {
+    const lead = fmt(limit.used);
+    const monthNote = limit.period === "month" ? " this month" : "";
+    const ownerNote = limit.source === "owner" ? ", your limit" : "";
+    const exhausted = limit.used >= limit.limit;
+    const rest = `of ${fmt(limit.limit)} ${unitFor(limit.limit)}${monthNote}${ownerNote}`;
+    const exhaustedText = exhausted ? ", used up" : "";
+    const labelPrefix = kind === "tokens" ? "Tokens" : "Requests";
+    return {
+      lead,
+      rest,
+      exhaustedText,
+      bar: {
+        value: Math.min(limit.limit, Math.max(0, limit.used)),
+        max: limit.limit,
+        ariaLabel: `${labelPrefix}: ${lead} ${rest}${exhaustedText}`,
+      },
+    };
+  }
+
+  const reason = options.perModel ? "limits per model" : "no limit given";
+  return { lead: fmt(count), rest: `${unitFor(count)}, ${reason}`, exhaustedText: "", bar: null };
+}
+
+export interface QuotaTotalBar {
+  used: number;
+  limit: number;
+  providers: number;
+  exhausted: boolean;
+}
+
+export interface QuotaSummary {
+  title: string;
+  detail: string;
+  totals: {
+    tokens: QuotaTotalBar | null;
+    requests: QuotaTotalBar | null;
+  };
+}
+
+/**
+ * Computes the Quota tab's headline, remaining-quota sentence and combined Tokens/Requests bars.
+ * Only provider rows with a positive limit contribute to the totals and remaining counts on Today.
+ */
+export function quotaSummary(entries: readonly QuotaEntryView[], range: QuotaRange): QuotaSummary {
+  let totalTokens = 0;
+  let totalRequests = 0;
+  let usedProviders = 0;
+
+  let tokUsed = 0;
+  let tokLimit = 0;
+  let tokLeft = 0;
+  let tokProviders = 0;
+
+  let reqUsed = 0;
+  let reqLimit = 0;
+  let reqLeft = 0;
+  let reqProviders = 0;
+
+  for (const e of entries) {
+    totalTokens += e.tokens;
+    totalRequests += e.requests;
+    if (e.requests > 0 || e.tokens > 0) usedProviders++;
+
+    if (e.tokenLimit && e.tokenLimit.limit > 0) {
+      tokUsed += e.tokenLimit.used;
+      tokLimit += e.tokenLimit.limit;
+      tokLeft += Math.max(0, e.tokenLimit.limit - e.tokenLimit.used);
+      tokProviders++;
+    }
+    if (e.requestLimit && e.requestLimit.limit > 0) {
+      reqUsed += e.requestLimit.used;
+      reqLimit += e.requestLimit.limit;
+      reqLeft += Math.max(0, e.requestLimit.limit - e.requestLimit.used);
+      reqProviders++;
+    }
+  }
+
+  const periodWord = range === "today" ? "today" : "in 30 days";
+  const nothingUsed = totalTokens === 0 && totalRequests === 0;
+  const title = nothingUsed
+    ? `Nothing used ${periodWord}`
+    : `${formatQuotaTokens(totalTokens)} ${totalTokens === 1 ? "token" : "tokens"} used ${periodWord}`;
+
+  const parts: string[] = [];
+  if (!nothingUsed) {
+    parts.push(
+      `${formatQuotaCount(totalRequests)} ${totalRequests === 1 ? "request" : "requests"} over ${usedProviders} ${usedProviders === 1 ? "provider" : "providers"}.`,
+    );
+  }
+
+  const tokensTotal: QuotaTotalBar | null =
+    range === "today" && tokProviders > 0
+      ? { used: tokUsed, limit: tokLimit, providers: tokProviders, exhausted: tokUsed >= tokLimit }
+      : null;
+  const requestsTotal: QuotaTotalBar | null =
+    range === "today" && reqProviders > 0
+      ? { used: reqUsed, limit: reqLimit, providers: reqProviders, exhausted: reqUsed >= reqLimit }
+      : null;
+
+  if (tokensTotal && requestsTotal) {
+    parts.push(
+      `About ${formatQuotaTokens(tokLeft)} ${tokLeft === 1 ? "token" : "tokens"} and ${formatQuotaCount(reqLeft)} ${reqLeft === 1 ? "request" : "requests"} are left with the providers that give a limit.`,
+    );
+  } else if (tokensTotal) {
+    parts.push(
+      `About ${formatQuotaTokens(tokLeft)} ${tokLeft === 1 ? "token" : "tokens"} ${tokLeft === 1 ? "is" : "are"} left with the providers that give a limit.`,
+    );
+  } else if (requestsTotal) {
+    parts.push(
+      `About ${formatQuotaCount(reqLeft)} ${reqLeft === 1 ? "request" : "requests"} ${reqLeft === 1 ? "is" : "are"} left with the providers that give a limit.`,
+    );
+  }
+
+  if (parts.length === 0) {
+    parts.push("Requests and tokens show up here once you use an API provider.");
+  }
+
+  return {
+    title,
+    detail: parts.join(" "),
+    totals: { tokens: tokensTotal, requests: requestsTotal },
+  };
+}
+
+/** Parses an optional whole number above 0 from the "Set a limit" dialog inputs. */
+export function parsePositiveWholeNumber(raw: string): { value: number | null; error: string | null } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: null, error: null };
+  const cleaned = trimmed.replace(/[,_\s]/g, "");
+  if (!/^\d+$/.test(cleaned)) return { value: null, error: "Enter a whole number above 0." };
+  const n = Number(cleaned);
+  if (!Number.isSafeInteger(n) || n <= 0) return { value: null, error: "Enter a whole number above 0." };
+  return { value: n, error: null };
+}
+
+/** Inserts, updates or removes one model's OwnLimit while keeping "All models" (null) first. */
+export function mergeOwnLimit(existing: readonly OwnLimit[], draft: OwnLimit): OwnLimit[] {
+  const target = draft.model?.trim() ? draft.model.trim() : null;
+  const rest = existing.filter((l) => (l.model?.trim() || null) !== target);
+  const next =
+    draft.requests !== null || draft.tokens !== null
+      ? [...rest, { model: target, requests: draft.requests, tokens: draft.tokens }]
+      : rest;
+  return next.sort((a, b) => {
+    if (a.model === null && b.model !== null) return -1;
+    if (a.model !== null && b.model === null) return 1;
+    return (a.model ?? "").localeCompare(b.model ?? "");
+  });
+}
+
+/** One-line summary of an owner-defined daily limit for the "Set a limit" dialog list. */
+export function formatOwnLimitSummary(limit: OwnLimit): string {
+  const parts: string[] = [];
+  if (limit.requests !== null) {
+    parts.push(`${formatQuotaCount(limit.requests)} ${limit.requests === 1 ? "request" : "requests"}/day`);
+  }
+  if (limit.tokens !== null) {
+    parts.push(`${formatQuotaTokens(limit.tokens)} ${limit.tokens === 1 ? "token" : "tokens"}/day`);
+  }
+  return parts.join(", ");
 }

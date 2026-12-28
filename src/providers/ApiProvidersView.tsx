@@ -7,11 +7,12 @@ import { errorText, type ApiProvidersSnapshot, type EntryView } from "./api";
 import { AddAutoModelDialog, AutoOrderView } from "./AutoOrderView";
 import { CompressionView } from "./CompressionView";
 import { api } from "./client";
-import { formatClockTime, latestCheckedAt } from "./display";
+import { formatClockTime, latestCheckedAt, type QuotaRange } from "./display";
 import { ProviderDetails } from "./ProviderDetails";
 import { AddedProviderRow, CatalogProviderRow } from "./ProviderRow";
+import { QuotaView } from "./QuotaView";
 
-type Tab = "providers" | "auto" | "compression";
+type Tab = "providers" | "auto" | "quota" | "compression";
 type Filter = "all" | "working" | "problems" | "off";
 type SectionKey = "added" | "free" | "more";
 
@@ -37,6 +38,7 @@ function flipped<T>(set: ReadonlySet<T>, key: T): Set<T> {
 /** Main API providers screen mounted by App.tsx for the "providers" sidebar view. */
 export default function ApiProvidersView() {
   const [tab, setTab] = useState<Tab>("providers");
+  const [quotaRange, setQuotaRange] = useState<QuotaRange>("today");
   const [snapshot, setSnapshot] = useState<ApiProvidersSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -297,6 +299,7 @@ export default function ApiProvidersView() {
           options={[
             { value: "providers", label: "Providers" },
             { value: "auto", label: "Auto order" },
+            { value: "quota", label: "Quota" },
             { value: "compression", label: "Compression" },
           ]}
         />
@@ -316,6 +319,17 @@ export default function ApiProvidersView() {
                 onClick={() => void handleRefreshAll()}
               />
             </>
+          ) : tab === "quota" ? (
+            <Segmented
+              size="sm"
+              aria-label="Quota period"
+              value={quotaRange}
+              onChange={setQuotaRange}
+              options={[
+                { value: "today", label: "Today" },
+                { value: "30d", label: "30 days" },
+              ]}
+            />
           ) : tab === "compression" ? null : (
             <Button
               size="sm"
@@ -332,6 +346,8 @@ export default function ApiProvidersView() {
 
       {tab === "compression" ? (
         <CompressionView />
+      ) : tab === "quota" ? (
+        <QuotaView range={quotaRange} onShowProviders={() => setTab("providers")} />
       ) : tab === "auto" ? (
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
           {loadError ? (

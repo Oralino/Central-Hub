@@ -113,6 +113,61 @@ export interface Compression {
 export const apiCompression = () => invoke<Compression>("api_compression");
 export const setApiCompression = (level: CompressionLevel) => invoke<Compression>("set_api_compression", { level });
 
+export type QuotaPeriod = "day" | "month";
+export type QuotaSource = "provider" | "owner";
+
+export interface QuotaLimit {
+  used: number;
+  limit: number;
+  period: QuotaPeriod;
+  source: QuotaSource;
+}
+
+export interface OwnLimit {
+  model: string | null;
+  requests: number | null;
+  tokens: number | null;
+}
+
+export interface QuotaModelView {
+  model: string;
+  requests: number;
+  tokens: number;
+  requestLimit: QuotaLimit | null;
+  tokenLimit: QuotaLimit | null;
+  resetsAt: number | null;
+  blockedUntil: number | null;
+}
+
+export interface QuotaKeyView {
+  id: string;
+  label: string;
+  masked: string | null;
+  requestLimit: QuotaLimit | null;
+  tokenLimit: QuotaLimit | null;
+  models: QuotaModelView[];
+}
+
+export interface QuotaEntryView {
+  id: string;
+  name: string;
+  requests: number;
+  tokens: number;
+  requestLimit: QuotaLimit | null;
+  tokenLimit: QuotaLimit | null;
+  perModel: boolean;
+  resetsAt: number | null;
+  keys: QuotaKeyView[];
+  ownLimits: OwnLimit[];
+}
+
+export interface ApiQuotaSnapshot {
+  entries: QuotaEntryView[];
+}
+
+export const apiQuota = (sinceMs: number) => invoke<ApiQuotaSnapshot>("api_quota", { sinceMs });
+export const setApiLimits = (id: string, limits: OwnLimit[]) => invoke<void>("set_api_limits", { id, limits });
+
 /** Subscribes to live provider, key and Auto-order updates from the Rust core. */
 export const onApiProvidersChanged = (handler: () => void): Promise<UnlistenFn> =>
   listen("api-providers-changed", () => handler());

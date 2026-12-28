@@ -159,7 +159,10 @@ pub struct KeyUse {
 pub struct Quota {
     file: JsonFile,
     data: Mutex<Data>,
+    /// A save is waiting to start.
     saving: AtomicBool,
+    /// Held while the file is written, so an older state never lands on a newer one.
+    writing: Mutex<()>,
 }
 
 impl Quota {
@@ -179,6 +182,7 @@ impl Quota {
             file,
             data: Mutex::new(data),
             saving: AtomicBool::new(false),
+            writing: Mutex::default(),
         })
     }
 
@@ -187,6 +191,9 @@ impl Quota {
     }
 
     fn save(&self) {
+        let _writing = self.writing.lock().unwrap_or_else(|e| e.into_inner());
+        // From here on a change needs a save of its own.
+        self.saving.store(false, Ordering::SeqCst);
         let data = self.data();
         let saved = Saved {
             usage: data
@@ -217,7 +224,6 @@ impl Quota {
         let this = Arc::clone(self);
         std::thread::spawn(move || {
             std::thread::sleep(SAVE_DELAY);
-            this.saving.store(false, Ordering::SeqCst);
             this.save();
         });
     }
@@ -238,7 +244,7 @@ impl Quota {
         let hours = data.usage.entry(owned(who)).or_default();
         let count = hours.entry(hour).or_default();
         count.requests += 1;
-        count.tokens += tokens;
+        count.tokens = count.tokens.saturating_add(tokens);
         *hours = hours.split_off(&hour.saturating_sub(KEEP_HOURS));
         // An answer although a limit was reached: what was learned is wrong.
         let wrong: Vec<Told> = data
@@ -450,8 +456,8 @@ fn sum(hours: &BTreeMap<u64, Count>, first: u64) -> Count {
     hours
         .range(first..)
         .fold(Count::default(), |a, (_, c)| Count {
-            requests: a.requests + c.requests,
-            tokens: a.tokens + c.tokens,
+            requests: a.requests.saturating_add(c.requests),
+            tokens: a.tokens.saturating_add(c.tokens),
         })
 }
 
@@ -495,8 +501,8 @@ impl Data {
             .filter(|((e, k, m), _)| e == entry && k == key && in_scope(scope, m))
             .map(|(_, hours)| sum(hours, start / HOUR_MS))
             .fold(Count::default(), |a, c| Count {
-                requests: a.requests + c.requests,
-                tokens: a.tokens + c.tokens,
+                requests: a.requests.saturating_add(c.requests),
+                tokens: a.tokens.saturating_add(c.tokens),
             })
     }
 
@@ -582,12 +588,12 @@ impl Data {
             .waits
             .get(&owned(who))
             .filter(|at| **at > now)
-            .map(|at| ("limit reached", *at));
+            .map(|at| ("its limit is reached", *at));
         let told = self
             .limits
             .iter()
             .filter(|l| l.covers(who) && !l.old(now))
-            .map(|l| ("daily limit reached", self.told_limit(l, now)));
+            .map(|l| ("its limit is reached", self.told_limit(l, now)));
         let own = own
             .iter()
             .filter(|o| in_scope(o.model.as_deref(), model))
@@ -596,7 +602,7 @@ impl Data {
                     .into_iter()
                     .filter_map(|unit| self.own_limit((entry, key), o, unit, now))
             })
-            .map(|l| ("your limit reached", l));
+            .map(|l| ("your limit is reached", l));
         told.chain(own)
             .filter(|(_, l)| l.used >= l.limit)
             .filter_map(|(why, l)| Some((why, l.resets_at?)))
@@ -965,7 +971,7 @@ mod tests {
         assert!(q.answered(WHO, 50, &left("0"), now), "newly blocked");
         assert_eq!(
             q.blocked(WHO, &[], now),
-            Some(("daily limit reached", now + 120_000))
+            Some(("its limit is reached", now + 120_000))
         );
         assert_eq!(q.blocked(("groq", "k", "other"), &[], now), None);
         assert_eq!(q.blocked(("groq", "k2", "llama"), &[], now), None);
@@ -984,7 +990,7 @@ mod tests {
         assert!(q.answered(("cerebras", "k", "m"), 1, &h, now));
         assert_eq!(
             q.blocked(("cerebras", "k", "m"), &[], now),
-            Some(("limit reached", now + 20_000))
+            Some(("its limit is reached", now + 20_000))
         );
         q.save();
         let again = Quota::load(dir.path());
@@ -1017,7 +1023,7 @@ mod tests {
         }
         assert_eq!(
             q.blocked(who, &[], tomorrow),
-            Some(("daily limit reached", at(2026, 12, 30, 8)))
+            Some(("its limit is reached", at(2026, 12, 30, 8)))
         );
         // An answer past it proves it wrong, and an old one is forgotten.
         assert!(!q.answered(who, 10, &[], tomorrow));
@@ -1127,7 +1133,7 @@ mod tests {
         );
         assert_eq!(
             q.blocked(WHO, &own(None, None, Some(1000)), now),
-            Some(("your limit reached", at(2026, 12, 29, 0)))
+            Some(("your limit is reached", at(2026, 12, 29, 0)))
         );
         let limits = own(Some("llama"), Some(1), None);
         assert!(q.blocked(WHO, &limits, now).is_some());

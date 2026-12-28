@@ -453,8 +453,9 @@ impl Router {
             };
             let first = (*limits.first()?).clone();
             Some(Limit {
-                used: limits.iter().map(|l| l.used).sum(),
-                limit: limits.iter().map(|l| l.limit).sum(),
+                // A provider may give a huge number for "no limit".
+                used: limits.iter().fold(0, |a: u64, l| a.saturating_add(l.used)),
+                limit: limits.iter().fold(0, |a: u64, l| a.saturating_add(l.limit)),
                 resets_at: limits.iter().filter_map(|l| l.resets_at).min(),
                 ..first
             })
@@ -467,8 +468,8 @@ impl Router {
         QuotaEntry {
             id: entry.id.clone(),
             name: provider.name.clone(),
-            requests: models().map(|m| m.requests).sum(),
-            tokens: models().map(|m| m.tokens).sum(),
+            requests: models().fold(0, |a: u64, m| a.saturating_add(m.requests)),
+            tokens: models().fold(0, |a: u64, m| a.saturating_add(m.tokens)),
             resets_at: quota::resets(&request_limit, &token_limit),
             request_limit,
             token_limit,

@@ -3,16 +3,22 @@
 // notifications so the page, Auto order and model menu stay in sync while developing.
 import type { LocalSource } from "../chats/api";
 import type {
-  Compression,
-  CompressionLevel,
   ApiProvidersSnapshot,
+  ApiQuotaSnapshot,
   AutoItemInput,
   AutoItemView,
   CatalogProvider,
+  Compression,
+  CompressionLevel,
   EntryView,
   KeyView,
+  OwnLimit,
   ProviderModel,
   ProviderState,
+  QuotaEntryView,
+  QuotaKeyView,
+  QuotaLimit,
+  QuotaModelView,
 } from "./api";
 import { formatContextWindow } from "./display";
 
@@ -364,6 +370,13 @@ const mockModels = new Map<string, ProviderModel[]>([
       { id: "glm-4.5-air", contextWindow: 128_000, tools: true, enabled: false },
     ],
   ],
+  [
+    "pollinations",
+    [
+      { id: "openai-fast", contextWindow: 128_000, tools: true, enabled: true },
+      { id: "mistral-small", contextWindow: 64_000, tools: true, enabled: true },
+    ],
+  ],
 ]);
 
 let mockEntries: EntryView[] = [
@@ -525,6 +538,20 @@ let mockEntries: EntryView[] = [
     modelCount: 2,
     modelsOn: 1,
     checkedAt: now - 30 * min,
+    retryAt: null,
+  },
+  {
+    id: "pollinations",
+    name: "Pollinations",
+    enabled: true,
+    fields: {},
+    keyless: true,
+    keys: [],
+    state: "working",
+    detail: null,
+    modelCount: 2,
+    modelsOn: 2,
+    checkedAt: now - 4 * min,
     retryAt: null,
   },
 ];
@@ -829,4 +856,369 @@ export const apiCompression = (): Promise<Compression> => pause(clone(mockCompre
 export const setApiCompression = (level: CompressionLevel): Promise<Compression> => {
   mockCompression = { ...mockCompression, level };
   return pause(clone(mockCompression));
+};
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+const mockOwnLimits = new Map<string, OwnLimit[]>([["cloudflare", [{ model: null, requests: 50, tokens: null }]]]);
+
+function applyOwnerLimit(current: QuotaLimit | null, used: number, ownValue: number | null): QuotaLimit | null {
+  if (ownValue === null) return current;
+  return { used, limit: ownValue, period: "day", source: "owner" };
+}
+
+/** Builds one mock QuotaEntryView per added provider, covering all UI edge cases in `npm run dev`. */
+function buildMockQuotaEntry(entry: EntryView, scale: number, currentNow: number): QuotaEntryView {
+  const ownLimits = clone(mockOwnLimits.get(entry.id) ?? []);
+  const allOwn = ownLimits.find((l) => l.model === null) ?? null;
+  const modelOwn = (model: string) => ownLimits.find((l) => l.model === model) ?? null;
+  const resetSoon = currentNow + 4 * HOUR_MS;
+  const resetLater = currentNow + 9 * HOUR_MS;
+  const resetNextWeek = currentNow + 5 * DAY_MS;
+
+  if (entry.id === "google") {
+    const modelsK1: QuotaModelView[] = [
+      {
+        model: "gemini-3.6-flash",
+        requests: 20 * scale,
+        tokens: 96_000 * scale,
+        requestLimit: applyOwnerLimit(
+          { used: 20, limit: 20, period: "day", source: "provider" },
+          20,
+          modelOwn("gemini-3.6-flash")?.requests ?? null,
+        ),
+        tokenLimit: applyOwnerLimit(null, 96_000, modelOwn("gemini-3.6-flash")?.tokens ?? null),
+        resetsAt: resetSoon,
+        blockedUntil: resetSoon,
+      },
+      {
+        model: "gemini-3.5-flash-lite",
+        requests: 128 * scale,
+        tokens: 314_000 * scale,
+        requestLimit: applyOwnerLimit(
+          { used: 128, limit: 500, period: "day", source: "provider" },
+          128,
+          modelOwn("gemini-3.5-flash-lite")?.requests ?? null,
+        ),
+        tokenLimit: applyOwnerLimit(null, 314_000, modelOwn("gemini-3.5-flash-lite")?.tokens ?? null),
+        resetsAt: resetSoon,
+        blockedUntil: null,
+      },
+      {
+        model: "gemini-3.5-pro",
+        requests: 0,
+        tokens: 0,
+        requestLimit: { used: 0, limit: 0, period: "day", source: "provider" },
+        tokenLimit: null,
+        resetsAt: null,
+        blockedUntil: null,
+      },
+    ];
+    const modelsK2: QuotaModelView[] = [
+      {
+        model: "gemini-3.5-flash",
+        requests: 12 * scale,
+        tokens: 30_000 * scale,
+        requestLimit: applyOwnerLimit(null, 12, modelOwn("gemini-3.5-flash")?.requests ?? null),
+        tokenLimit: applyOwnerLimit(null, 30_000, modelOwn("gemini-3.5-flash")?.tokens ?? null),
+        resetsAt: resetSoon,
+        blockedUntil: null,
+      },
+    ];
+    const keys: QuotaKeyView[] = entry.keys.map((k, idx) => ({
+      id: k.id,
+      label: k.label,
+      masked: k.masked,
+      requestLimit: applyOwnerLimit(null, idx === 0 ? 148 : 12, allOwn?.requests ?? null),
+      tokenLimit: applyOwnerLimit(null, idx === 0 ? 410_000 : 30_000, allOwn?.tokens ?? null),
+      models: idx === 0 ? modelsK1 : idx === 1 ? modelsK2 : [],
+    }));
+    const reqs = keys.reduce((s, k) => s + k.models.reduce((ms, m) => ms + m.requests, 0), 0);
+    const toks = keys.reduce((s, k) => s + k.models.reduce((ms, m) => ms + m.tokens, 0), 0);
+    return {
+      id: entry.id,
+      name: entry.name,
+      requests: reqs,
+      tokens: toks,
+      requestLimit: applyOwnerLimit(null, 160, allOwn?.requests ?? null),
+      tokenLimit: applyOwnerLimit(null, 440_000, allOwn?.tokens ?? null),
+      perModel: true,
+      resetsAt: resetSoon,
+      keys,
+      ownLimits,
+    };
+  }
+
+  if (entry.id === "openrouter") {
+    const reqLim = applyOwnerLimit(
+      { used: 92, limit: 1_000, period: "day", source: "provider" },
+      92,
+      allOwn?.requests ?? null,
+    );
+    const tokLim = applyOwnerLimit(
+      { used: 172_000, limit: 200_000, period: "day", source: "provider" },
+      172_000,
+      allOwn?.tokens ?? null,
+    );
+    const keys: QuotaKeyView[] = entry.keys.map((k, idx) => ({
+      id: k.id,
+      label: k.label,
+      masked: k.masked,
+      requestLimit: idx === 0 ? reqLim : null,
+      tokenLimit: idx === 0 ? tokLim : null,
+      models:
+        idx === 0
+          ? [
+              {
+                model: "qwen/qwen3-coder:free",
+                requests: 64 * scale,
+                tokens: 124_000 * scale,
+                requestLimit: applyOwnerLimit(null, 64, modelOwn("qwen/qwen3-coder:free")?.requests ?? null),
+                tokenLimit: applyOwnerLimit(null, 124_000, modelOwn("qwen/qwen3-coder:free")?.tokens ?? null),
+                resetsAt: resetSoon,
+                blockedUntil: null,
+              },
+              {
+                model: "deepseek/deepseek-r1:free",
+                requests: 28 * scale,
+                tokens: 48_000 * scale,
+                requestLimit: applyOwnerLimit(null, 28, modelOwn("deepseek/deepseek-r1:free")?.requests ?? null),
+                tokenLimit: applyOwnerLimit(null, 48_000, modelOwn("deepseek/deepseek-r1:free")?.tokens ?? null),
+                resetsAt: resetSoon,
+                blockedUntil: null,
+              },
+            ]
+          : [],
+    }));
+    return {
+      id: entry.id,
+      name: entry.name,
+      requests: 92 * scale,
+      tokens: 172_000 * scale,
+      requestLimit: reqLim,
+      tokenLimit: tokLim,
+      perModel: false,
+      resetsAt: resetSoon,
+      keys,
+      ownLimits,
+    };
+  }
+
+  if (entry.id === "cloudflare") {
+    const reqLim = applyOwnerLimit(null, 20, allOwn?.requests ?? null);
+    const tokLim = applyOwnerLimit(
+      { used: 290_000, limit: 1_500_000, period: "month", source: "provider" },
+      290_000,
+      allOwn?.tokens ?? null,
+    );
+    const keys: QuotaKeyView[] = entry.keys.map((k, idx) => ({
+      id: k.id,
+      label: k.label,
+      masked: k.masked,
+      requestLimit: idx === 0 ? reqLim : null,
+      tokenLimit: idx === 0 ? tokLim : null,
+      models:
+        idx === 0
+          ? [
+              {
+                model: "@cf/openai/gpt-oss-120b",
+                requests: 20 * scale,
+                tokens: 290_000 * scale,
+                requestLimit: applyOwnerLimit(null, 20, modelOwn("@cf/openai/gpt-oss-120b")?.requests ?? null),
+                tokenLimit: applyOwnerLimit(null, 290_000, modelOwn("@cf/openai/gpt-oss-120b")?.tokens ?? null),
+                resetsAt: resetNextWeek,
+                blockedUntil: null,
+              },
+            ]
+          : [],
+    }));
+    return {
+      id: entry.id,
+      name: entry.name,
+      requests: 20 * scale,
+      tokens: 290_000 * scale,
+      requestLimit: reqLim,
+      tokenLimit: tokLim,
+      perModel: false,
+      resetsAt: resetNextWeek,
+      keys,
+      ownLimits,
+    };
+  }
+
+  if (entry.id === "cerebras") {
+    const reqLim = applyOwnerLimit(
+      { used: 148, limit: 2_400, period: "day", source: "provider" },
+      148,
+      allOwn?.requests ?? null,
+    );
+    const tokLim = applyOwnerLimit(
+      { used: 1_050_000, limit: 1_000_000, period: "day", source: "provider" },
+      1_050_000,
+      allOwn?.tokens ?? null,
+    );
+    const keys: QuotaKeyView[] = entry.keys.map((k, idx) => ({
+      id: k.id,
+      label: k.label,
+      masked: k.masked,
+      requestLimit: idx === 0 ? reqLim : null,
+      tokenLimit: idx === 0 ? tokLim : null,
+      models:
+        idx === 0
+          ? [
+              {
+                model: "qwen-3.5-480b",
+                requests: 148 * scale,
+                tokens: 1_050_000 * scale,
+                requestLimit: applyOwnerLimit(null, 148, modelOwn("qwen-3.5-480b")?.requests ?? null),
+                tokenLimit: applyOwnerLimit(null, 1_050_000, modelOwn("qwen-3.5-480b")?.tokens ?? null),
+                resetsAt: resetLater,
+                blockedUntil: null,
+              },
+            ]
+          : [],
+    }));
+    return {
+      id: entry.id,
+      name: entry.name,
+      requests: 148 * scale,
+      tokens: 1_050_000 * scale,
+      requestLimit: reqLim,
+      tokenLimit: tokLim,
+      perModel: false,
+      resetsAt: resetLater,
+      keys,
+      ownLimits,
+    };
+  }
+
+  if (entry.id === "nvidia") {
+    const reqLim = applyOwnerLimit(null, 9, allOwn?.requests ?? null);
+    const tokLim = applyOwnerLimit(null, 18_000, allOwn?.tokens ?? null);
+    const keys: QuotaKeyView[] = entry.keys.map((k, idx) => ({
+      id: k.id,
+      label: k.label,
+      masked: k.masked,
+      requestLimit: idx === 0 ? reqLim : null,
+      tokenLimit: idx === 0 ? tokLim : null,
+      models:
+        idx === 0
+          ? [
+              {
+                model: "nemotron-3-super-120b",
+                requests: 9 * scale,
+                tokens: 18_000 * scale,
+                requestLimit: applyOwnerLimit(null, 9, modelOwn("nemotron-3-super-120b")?.requests ?? null),
+                tokenLimit: applyOwnerLimit(null, 18_000, modelOwn("nemotron-3-super-120b")?.tokens ?? null),
+                resetsAt: null,
+                blockedUntil: null,
+              },
+            ]
+          : [],
+    }));
+    return {
+      id: entry.id,
+      name: entry.name,
+      requests: 9 * scale,
+      tokens: 18_000 * scale,
+      requestLimit: reqLim,
+      tokenLimit: tokLim,
+      perModel: false,
+      resetsAt: null,
+      keys,
+      ownLimits,
+    };
+  }
+
+  if (entry.keyless) {
+    const reqs = 14 * scale;
+    const toks = 34_000 * scale;
+    const reqLim = applyOwnerLimit(null, 14, allOwn?.requests ?? null);
+    const tokLim = applyOwnerLimit(null, 34_000, allOwn?.tokens ?? null);
+    return {
+      id: entry.id,
+      name: entry.name,
+      requests: reqs,
+      tokens: toks,
+      requestLimit: reqLim,
+      tokenLimit: tokLim,
+      perModel: false,
+      resetsAt: null,
+      keys: [
+        {
+          id: "keyless",
+          label: "",
+          masked: null,
+          requestLimit: reqLim,
+          tokenLimit: tokLim,
+          models: [
+            {
+              model: "openai-fast",
+              requests: reqs,
+              tokens: toks,
+              requestLimit: applyOwnerLimit(null, 14, modelOwn("openai-fast")?.requests ?? null),
+              tokenLimit: applyOwnerLimit(null, 34_000, modelOwn("openai-fast")?.tokens ?? null),
+              resetsAt: null,
+              blockedUntil: null,
+            },
+          ],
+        },
+      ],
+      ownLimits,
+    };
+  }
+
+  // Remaining added providers (e.g. Z.ai off today, or newly connected): 0 today, small activity in 30 days.
+  const reqs = scale > 1 ? 6 * scale : 0;
+  const toks = scale > 1 ? 14_000 * scale : 0;
+  const reqLim = applyOwnerLimit(null, 0, allOwn?.requests ?? null);
+  const tokLim = applyOwnerLimit(null, 0, allOwn?.tokens ?? null);
+  const firstModel = (mockModels.get(entry.id) ?? [])[0]?.id;
+  return {
+    id: entry.id,
+    name: entry.name,
+    requests: reqs,
+    tokens: toks,
+    requestLimit: reqLim,
+    tokenLimit: tokLim,
+    perModel: false,
+    resetsAt: null,
+    keys: entry.keys.map((k, idx) => ({
+      id: k.id,
+      label: k.label,
+      masked: k.masked,
+      requestLimit: idx === 0 ? reqLim : null,
+      tokenLimit: idx === 0 ? tokLim : null,
+      models:
+        idx === 0 && reqs > 0 && firstModel
+          ? [
+              {
+                model: firstModel,
+                requests: reqs,
+                tokens: toks,
+                requestLimit: null,
+                tokenLimit: null,
+                resetsAt: null,
+                blockedUntil: null,
+              },
+            ]
+          : [],
+    })),
+    ownLimits,
+  };
+}
+
+export const apiQuota = (sinceMs: number): Promise<ApiQuotaSnapshot> => {
+  const currentNow = Date.now();
+  const isMultiDay = currentNow - sinceMs > 2 * DAY_MS;
+  const scale = isMultiDay ? 12 : 1;
+  return pause(clone({ entries: mockEntries.map((e) => buildMockQuotaEntry(e, scale, currentNow)) }));
+};
+
+export const setApiLimits = (id: string, limits: OwnLimit[]): Promise<void> => {
+  if (!mockEntries.some((e) => e.id === id)) return Promise.reject(`Provider "${id}" is not connected.`);
+  mockOwnLimits.set(id, clone(limits));
+  notify();
+  return pause(undefined);
 };

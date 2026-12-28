@@ -7,11 +7,20 @@ import {
   failedEntryCount,
   fieldLabel,
   formatContextWindow,
+  formatOwnLimitSummary,
+  formatQuotaCount,
+  formatQuotaTokens,
+  formatResetTime,
   keyStatusText,
   latestCheckedAt,
+  mergeOwnLimit,
+  parsePositiveWholeNumber,
   parseRouterModel,
+  quotaMetricDisplay,
+  quotaSinceMs,
+  quotaSummary,
 } from "../../src/providers/display.ts";
-import type { AutoItemView, EntryView, KeyView } from "../../src/providers/api.ts";
+import type { AutoItemView, EntryView, KeyView, QuotaEntryView, QuotaLimit } from "../../src/providers/api.ts";
 
 describe("providers display helpers", () => {
   it("parses router model ids into provider id and model name", () => {
@@ -87,5 +96,158 @@ describe("providers display helpers", () => {
     assert.equal(sum(10, 400_000).title, "Under 1% less sent so far");
     assert.equal(sum(1_240_000, 2_020_000).title, "38% less sent so far");
     assert.equal(sum(1_240_000, 2_020_000).detail, "About 310K of 815K tokens left out.");
+  });
+
+  it("computes quota range start timestamps and formats counts, tokens and reset times", () => {
+    const sampleNow = new Date(2026, 11, 27, 15, 30, 0).getTime();
+    const midnight = new Date(2026, 11, 27, 0, 0, 0).getTime();
+    assert.equal(quotaSinceMs("today", sampleNow), midnight);
+    assert.equal(quotaSinceMs("30d", sampleNow), sampleNow - 30 * 24 * 60 * 60 * 1000);
+
+    assert.equal(formatQuotaCount(0), "0");
+    assert.equal(formatQuotaCount(1_000), "1,000");
+    assert.equal(formatQuotaCount(3_160), "3,160");
+
+    assert.equal(formatQuotaTokens(0), "0");
+    assert.equal(formatQuotaTokens(950), "950");
+    assert.equal(formatQuotaTokens(1_500), "1.5k");
+    assert.equal(formatQuotaTokens(18_000), "18k");
+    assert.equal(formatQuotaTokens(410_000), "410k");
+    assert.equal(formatQuotaTokens(999_600), "1M");
+    assert.equal(formatQuotaTokens(1_200_000), "1.2M");
+    assert.equal(formatQuotaTokens(2_700_000), "2.7M");
+
+    assert.equal(formatResetTime(null, sampleNow), "");
+    const under24h = formatResetTime(sampleNow + 3 * 60 * 60 * 1000, sampleNow);
+    assert.ok(under24h.includes(":"), `expected clock time, got "${under24h}"`);
+    const over24h = formatResetTime(sampleNow + 5 * 24 * 60 * 60 * 1000, sampleNow);
+    assert.ok(!over24h.includes(":") && over24h.length > 0, `expected short date, got "${over24h}"`);
+  });
+
+  it("formats quota metric cells across all limit states and clamps bars at 100%", () => {
+    const lim = (used: number, limit: number, extra: Partial<QuotaLimit> = {}): QuotaLimit => ({
+      used,
+      limit,
+      period: "day",
+      source: "provider",
+      ...extra,
+    });
+
+    const normal = quotaMetricDisplay("requests", 92, lim(92, 1_000), { showLimits: true });
+    assert.equal(`${normal.lead} ${normal.rest}${normal.exhaustedText}`, "92 of 1,000 requests");
+    assert.deepEqual(normal.bar, { value: 92, max: 1_000, ariaLabel: "Requests: 92 of 1,000 requests" });
+
+    const usedUp = quotaMetricDisplay("requests", 20, lim(20, 20), { showLimits: true });
+    assert.equal(`${usedUp.lead} ${usedUp.rest}${usedUp.exhaustedText}`, "20 of 20 requests, used up");
+    assert.equal(usedUp.bar?.value, 20);
+
+    const over = quotaMetricDisplay("tokens", 1_050_000, lim(1_050_000, 1_000_000), { showLimits: true });
+    assert.equal(`${over.lead} ${over.rest}${over.exhaustedText}`, "1.1M of 1M tokens, used up");
+    assert.equal(over.bar?.value, 1_000_000);
+    assert.equal(over.bar?.max, 1_000_000);
+
+    const own = quotaMetricDisplay("requests", 20, lim(20, 50, { source: "owner" }), { showLimits: true });
+    assert.equal(`${own.lead} ${own.rest}${own.exhaustedText}`, "20 of 50 requests, your limit");
+
+    const notInPlan = quotaMetricDisplay("requests", 0, lim(0, 0), { showLimits: true });
+    assert.equal(notInPlan.lead, "");
+    assert.equal(notInPlan.rest, "not in this plan");
+    assert.equal(notInPlan.bar, null);
+
+    const noLimit = quotaMetricDisplay("requests", 9, null, { showLimits: true });
+    assert.equal(`${noLimit.lead} ${noLimit.rest}`, "9 requests, no limit given");
+    assert.equal(noLimit.bar, null);
+
+    const perModel = quotaMetricDisplay("requests", 148, null, { showLimits: true, perModel: true });
+    assert.equal(`${perModel.lead} ${perModel.rest}`, "148 requests, limits per model");
+
+    const monthHidden = quotaMetricDisplay("tokens", 410_000, lim(100_000, 200_000), {
+      showLimits: false,
+      perModel: true,
+    });
+    assert.equal(`${monthHidden.lead} ${monthHidden.rest}`, "410k tokens");
+    assert.equal(monthHidden.bar, null);
+  });
+
+  it("summarizes quota headline, remaining counts and total bars for Today and 30 days", () => {
+    const entry = (over: Partial<QuotaEntryView>): QuotaEntryView => ({
+      id: "p",
+      name: "P",
+      requests: 0,
+      tokens: 0,
+      requestLimit: null,
+      tokenLimit: null,
+      perModel: false,
+      resetsAt: null,
+      keys: [],
+      ownLimits: [],
+      ...over,
+    });
+
+    const empty = quotaSummary([entry({ id: "a" })], "today");
+    assert.equal(empty.title, "Nothing used today");
+    assert.equal(empty.totals.tokens, null);
+    assert.equal(empty.totals.requests, null);
+
+    const entries: QuotaEntryView[] = [
+      entry({ id: "google", requests: 148, tokens: 410_000, perModel: true }),
+      entry({
+        id: "groq",
+        requests: 92,
+        tokens: 172_000,
+        requestLimit: { used: 92, limit: 1_000, period: "day", source: "provider" },
+        tokenLimit: { used: 172_000, limit: 200_000, period: "day", source: "provider" },
+      }),
+      entry({
+        id: "cerebras",
+        requests: 148,
+        tokens: 310_000,
+        requestLimit: { used: 148, limit: 2_400, period: "day", source: "provider" },
+        tokenLimit: { used: 310_000, limit: 1_000_000, period: "day", source: "provider" },
+      }),
+      entry({
+        id: "sambanova",
+        requests: 12,
+        tokens: 290_000,
+        tokenLimit: { used: 290_000, limit: 1_500_000, period: "day", source: "provider" },
+      }),
+      entry({ id: "nvidia", requests: 9, tokens: 18_000 }),
+    ];
+
+    const today = quotaSummary(entries, "today");
+    assert.equal(today.title, "1.2M tokens used today");
+    assert.equal(
+      today.detail,
+      "409 requests over 5 providers. About 1.9M tokens and 3,160 requests are left with the providers that give a limit.",
+    );
+    assert.deepEqual(today.totals.tokens, { used: 772_000, limit: 2_700_000, providers: 3, exhausted: false });
+    assert.deepEqual(today.totals.requests, { used: 240, limit: 3_400, providers: 2, exhausted: false });
+
+    const thirtyDays = quotaSummary(entries, "30d");
+    assert.equal(thirtyDays.title, "1.2M tokens used in 30 days");
+    assert.equal(thirtyDays.detail, "409 requests over 5 providers.");
+    assert.equal(thirtyDays.totals.tokens, null);
+    assert.equal(thirtyDays.totals.requests, null);
+  });
+
+  it("validates, merges and formats owner limits without middle dots", () => {
+    assert.deepEqual(parsePositiveWholeNumber(""), { value: null, error: null });
+    assert.deepEqual(parsePositiveWholeNumber(" 1,000 "), { value: 1000, error: null });
+    assert.ok(parsePositiveWholeNumber("0").error);
+    assert.ok(parsePositiveWholeNumber("-5").error);
+    assert.ok(parsePositiveWholeNumber("1.5").error);
+    assert.ok(parsePositiveWholeNumber("abc").error);
+
+    const list1 = mergeOwnLimit([], { model: "gemini-3.5-flash", requests: 20, tokens: null });
+    const list2 = mergeOwnLimit(list1, { model: null, requests: 50, tokens: 200_000 });
+    assert.deepEqual(list2, [
+      { model: null, requests: 50, tokens: 200_000 },
+      { model: "gemini-3.5-flash", requests: 20, tokens: null },
+    ]);
+    assert.equal(formatOwnLimitSummary(list2[0]), "50 requests/day, 200k tokens/day");
+    assert.equal(formatOwnLimitSummary(list2[1]), "20 requests/day");
+
+    const list3 = mergeOwnLimit(list2, { model: null, requests: null, tokens: null });
+    assert.deepEqual(list3, [{ model: "gemini-3.5-flash", requests: 20, tokens: null }]);
   });
 });
