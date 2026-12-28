@@ -64,13 +64,19 @@ export function useFollowEnd({
     [measure],
   );
 
-  useEffect(() => {
+  /** Follows the end from now on, whatever the owner clicked or scrolled a moment ago. */
+  const followAgain = useCallback(() => {
+    clickedAt.current = -OPENED_MS;
+    touchedAt.current = -SCROLLED_MS;
     setFollow(true);
-  }, [currentChatKey, setFollow]);
+  }, [setFollow]);
   useEffect(() => {
-    if (items[items.length - 1]?.kind === "user") setFollow(true);
+    followAgain();
+  }, [currentChatKey, followAgain]);
+  useEffect(() => {
+    if (items[items.length - 1]?.kind === "user") followAgain();
     if (follow.current) toEnd();
-  }, [transcript, items, jobCount, setFollow]);
+  }, [transcript, items, jobCount, followAgain]);
   // A request's card adds no live item, so follow the end here too, or its buttons stay under the
   // message box (T-140).
   useEffect(() => {
@@ -112,7 +118,7 @@ export function useFollowEnd({
     onKeyDownCapture: onTouched,
   };
   const jumpToLatest = () => {
-    setFollow(true);
+    followAgain();
     toEnd();
   };
 

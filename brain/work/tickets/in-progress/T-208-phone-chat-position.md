@@ -43,4 +43,7 @@ The real phone app at 390 x 844 in headless Chrome, with the dev app's own data 
 - **Tasks and files:** in a live Antigravity reply with five tasks and an edited file, the closed card stayed closed through two tab switches, and the tab and the open bar sat under it. The same on the desktop.
 - **Sideways:** 17 real chats of all four kinds, three of them with the line that caused it: none is wider than the screen.
 - **Shown twice:** the released code showed two copies in the same reply where the new code showed one.
+- **Review** by Gemini Hydrogen: two timing gaps in `useFollowEnd.ts` (after "Jump to latest", and when switching chats right after scrolling), both fixed and agreed on the recheck. It found the saved positions of switched threads unchanged and nothing in the QA searches.
+- Checks: 248 frontend tests, 1223 Rust tests, typecheck, build, ESLint, Prettier, `cargo fmt --check`, clippy.
+- Seen, not changed: opening a chat asks Strata for its models each time (about 3 seconds in the dev app), and the phone's other calls wait behind it.
 - Not tested: a real phone, the light theme.
