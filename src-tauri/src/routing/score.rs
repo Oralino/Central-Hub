@@ -405,7 +405,7 @@ impl Data {
         let asked = ok + failed;
         let reliability = (ok + START_RELIABILITY * START_WEIGHT) / (asked + START_WEIGHT);
         // Half marks for first words after 1.5 s, and for 60 tokens a second.
-        let start = (waits > 0.0).then(|| 1.0 / (1.0 + wait / waits / 1500.0));
+        let start = (waits > 0.0).then_some(1.0 / (1.0 + wait / waits / 1500.0));
         let rate = (writing > 0.0).then(|| {
             let rate = tokens / (writing / 1000.0);
             rate / (rate + 60.0)
