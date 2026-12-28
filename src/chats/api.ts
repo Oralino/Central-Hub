@@ -315,7 +315,7 @@ export interface RuleSource {
 
 export type SubagentRole = "reviewer" | "qa" | "coder" | "writer";
 export type SubagentProvider =
-  "claude" | "antigravity" | "codex" | "ollama" | "strata" | "freellm" | "anthropic" | "openai";
+  "claude" | "antigravity" | "codex" | "ollama" | "strata" | "freellm" | "anthropic" | "openai" | "router";
 
 /** One MCP server (connector) of a Claude Code session (T-074). */
 export interface McpServerStatus {
@@ -409,6 +409,8 @@ export interface ModelFamily {
   id: string;
   label: string;
   efforts: Effort[];
+  /** Provider group inside the `router` source (T-193); absent for `auto` and other sources. */
+  group?: { id: string; name: string };
 }
 
 export interface ModelCatalog {
@@ -426,9 +428,15 @@ export interface ModelCatalog {
 }
 
 /** How a chat on a Local · API model runs: Claude Code on the model (T-034), or text only (T-035). */
-export type Engine = "claudeCode" | "plain";
+export type Engine = "claudeCode" | "plain" | "codex";
+/** The tool whose chats an engine runs (T-193 added Codex, on API providers). */
+export const engineTool = (engine: Engine): ChatTool =>
+  engine === "plain" ? "hub" : engine === "codex" ? "codex" : "claudeCode";
+/** The engine a chat of `tool` on a Local or API source runs on. */
+export const toolEngine = (tool: ChatTool): Engine =>
+  tool === "hub" ? "plain" : tool === "codex" ? "codex" : "claudeCode";
 
-export type LocalSourceId = "ollama" | "strata" | "freellm" | "anthropic" | "openai";
+export type LocalSourceId = "ollama" | "strata" | "freellm" | "anthropic" | "openai" | "router";
 
 /** One source in the picker's Local · API group. Mirrors `LocalSource` in chats/runs.rs. */
 export interface LocalSource {

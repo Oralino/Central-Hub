@@ -6,6 +6,7 @@ import { useLiveChat } from "../chats/liveRuns";
 import { chatKey } from "../chats/api";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
+import { parseRouterModel } from "../providers/display";
 import { Icon, ListRow, ProviderMark, StatusDot, toProvider } from "../ui";
 import type { Status } from "../ui/StatusDot";
 import { isLive, needsOwner, openSubagentTab } from "./SubagentParts";
@@ -123,7 +124,11 @@ function MemberRow({
   onClick: () => void;
 }) {
   const latest = group.live.find((s) => s.status === "running") ?? group.live[0] ?? group.runs[0];
-  const provider = latest.hub && toProvider(latest.hub.provider);
+  const routerEntry =
+    latest.hub?.provider === "router"
+      ? parseRouterModel(latest.hub.modelKey.replace(/^local:router:|^router:/, "") || latest.hub.model)
+      : null;
+  const provider = latest.hub && !routerEntry ? toProvider(latest.hub.provider) : null;
   const word = group.live.length > 1 ? `${group.live.length} working` : WORD[latest.status];
   // The state word already says it when the only failure is the latest run.
   const failures = group.failed > (latest.status === "failed" ? 1 : 0);
@@ -136,7 +141,13 @@ function MemberRow({
       lead={
         <span className="flex items-center gap-2">
           <StatusDot status={DOT[latest.status]} />
-          {provider ? <ProviderMark provider={provider} size="sm" /> : <Icon name="robot" size={13} />}
+          {routerEntry ? (
+            <ProviderMark provider={routerEntry.entryId ?? "auto"} name={routerEntry.entryId ?? "Auto"} size="sm" />
+          ) : provider ? (
+            <ProviderMark provider={provider} size="sm" />
+          ) : (
+            <Icon name="robot" size={13} />
+          )}
         </span>
       }
       detail={

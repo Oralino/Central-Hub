@@ -23,7 +23,7 @@ const LIST_MAX_AGE: Duration = Duration::from_secs(600);
 /// A failed read is kept this long, so being offline doesn't ask on every call.
 const LIST_FAILED_AGE: Duration = Duration::from_secs(60);
 /// Model ids with these in them aren't chat models.
-const NOT_CHAT: [&str; 9] = [
+const NOT_CHAT: [&str; 14] = [
     "whisper",
     "embed",
     "rerank",
@@ -33,6 +33,11 @@ const NOT_CHAT: [&str; 9] = [
     "tts",
     "dall-e",
     "stable-diffusion",
+    "lyria",
+    "imagen",
+    "-image",
+    "veo-",
+    "sora-",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -257,13 +257,39 @@ impl Default for FreeLlmProvider {
     }
 }
 
+/// Sends a reply's events. On the router a reply that ends without any text says so: small free
+/// models sometimes only think, or ask for a tool a plain chat doesn't have.
+struct AnswerSender {
+    tx: mpsc::Sender<ProviderEvent>,
+    router: bool,
+}
+
+impl AnswerSender {
+    fn send(&self, event: ProviderEvent) -> Result<(), mpsc::SendError<ProviderEvent>> {
+        let empty =
+            matches!(&event, ProviderEvent::Done { response, .. } if response.trim().is_empty());
+        self.tx.send(if self.router && empty {
+            ProviderEvent::Failed {
+                error: "The model ended without an answer. Send it again, or pick another model."
+                    .into(),
+            }
+        } else {
+            event
+        })
+    }
+}
+
 impl Provider for FreeLlmProvider {
     fn name(&self) -> &str {
         "freellm"
     }
 
     fn start(&self, request: TaskRequest) -> RunningTask {
-        let (tx, rx) = mpsc::channel();
+        let (events, rx) = mpsc::channel();
+        let tx = AnswerSender {
+            tx: events,
+            router: self.relay.is_some(),
+        };
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancel_slot = Arc::new(CancelSlot::default());
 

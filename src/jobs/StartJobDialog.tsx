@@ -64,8 +64,8 @@ export const DEFAULT_ROSTER_PRESETS: RosterPresetOption[] = [
     ],
   },
   {
-    id: "freellm-squad",
-    name: "FreeLLMAPI squad",
+    id: "api-providers-squad",
+    name: "API providers squad",
     orchestratorProvider: "claudeCode",
     orchestratorModel: "opus",
     workers: [
@@ -76,8 +76,8 @@ export const DEFAULT_ROSTER_PRESETS: RosterPresetOption[] = [
         model: "sonnet",
         harness: "claudeCode",
       },
-      { id: "gw-1", role: "Draft helper #1", provider: "freeLlmApi", model: "free-coder", harness: "hubToolLoop" },
-      { id: "gw-2", role: "Draft helper #2", provider: "freeLlmApi", model: "free-coder", harness: "hubToolLoop" },
+      { id: "gw-1", role: "Draft helper #1", provider: "router", model: "auto", harness: "hubToolLoop" },
+      { id: "gw-2", role: "Draft helper #2", provider: "router", model: "auto", harness: "hubToolLoop" },
       {
         id: "local-check",
         role: "Local tester",

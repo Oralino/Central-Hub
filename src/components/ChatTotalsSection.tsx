@@ -7,6 +7,7 @@ import { chatKey, type ChatSpend, type ChatStats, type ChatSummary } from "../ch
 import { formatMb, formatTokens, formatUsd } from "../lib/format";
 import { formatDuration } from "../lib/time";
 import { chatRam, useRamNow } from "../ram/useRam";
+import { parseRouterModel } from "../providers/display";
 import { LedgerRow, ProviderMark, toProvider } from "../ui";
 import { WholeChat } from "./ChatContextCard";
 
@@ -172,12 +173,21 @@ const ChatTotalsRow = memo(function ChatTotalsRow({
           <div className="h-px bg-line" aria-hidden="true" />
           <ul className="flex flex-col gap-2" aria-label="Models">
             {stats.models.map((m) => {
-              const provider = toProvider(m.source ?? m.tool);
+              const router = m.source === "router" ? parseRouterModel(m.model) : null;
+              const provider = router ? null : toProvider(m.source ?? m.tool);
               const share = m.costUsd !== null ? formatUsd(m.costUsd) : BILLING_LABEL[m.billing];
               return (
                 <li key={`${m.tool}:${m.source}:${m.model}`} className="flex min-w-0 items-center gap-2">
-                  {provider ? <ProviderMark provider={provider} size="sm" /> : <span className="size-5 shrink-0" />}
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-text">{m.model}</span>
+                  {router ? (
+                    <ProviderMark provider={router.entryId ?? "auto"} name={router.entryId ?? "Auto"} size="sm" />
+                  ) : provider ? (
+                    <ProviderMark provider={provider} size="sm" />
+                  ) : (
+                    <span className="size-5 shrink-0" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-text">
+                    {router ? router.modelName : m.model}
+                  </span>
                   <span className="shrink-0 text-[11px] text-text-muted tabular-nums">
                     {m.turns > 0 ? `${m.turns} turn${m.turns === 1 ? "" : "s"} · ${share}` : share}
                   </span>

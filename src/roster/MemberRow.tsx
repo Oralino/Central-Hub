@@ -1,6 +1,7 @@
 // One member, or the build job lead, as one line of the Roster (T-160): who, what it does, the exact
 // model, what it costs and whether chats use it. Rendered by RosterView; opens in place to MemberEditor.
 import type { ReactNode } from "react";
+import { parseRouterModel } from "../providers/display";
 import { EFFORT_LABELS, isOrchestratorAgent, type AgentSpec, type MemberStatus } from "./api";
 import { canDo, inChats, kindLabel, memberNote } from "./team";
 import { ExpandRow, Icon, ProviderMark, Toggle, toProvider } from "../ui";
@@ -24,7 +25,8 @@ export function MemberRow({
   children: ReactNode;
 }) {
   const isLead = isOrchestratorAgent(agent);
-  const provider = toProvider(agent.provider);
+  const router = agent.provider === "router" ? parseRouterModel(agent.model) : null;
+  const provider = router ? null : toProvider(agent.provider);
   const note = isLead ? null : memberNote(agent, status);
   const broken = !!status && status.state !== "ready";
   const why = !chatsOn ? "Turn on Use in chats first" : broken ? "It can't work right now" : undefined;
@@ -50,7 +52,11 @@ export function MemberRow({
       }
     >
       <span className="flex items-center gap-3">
-        {provider && <ProviderMark provider={provider} size="sm" />}
+        {router ? (
+          <ProviderMark provider={router.entryId ?? "auto"} name={router.entryId ?? "Auto"} size="sm" />
+        ) : (
+          provider && <ProviderMark provider={provider} size="sm" />
+        )}
         <span className="flex min-w-0 flex-1 flex-col @3xl:grid @3xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.8fr)] @3xl:items-baseline @3xl:gap-x-4">
           <span className="truncate text-text" title={isLead ? undefined : agent.role}>
             {isLead ? "Build job lead" : agent.role}
@@ -60,7 +66,8 @@ export function MemberRow({
             {isLead ? "Splits the work" : `${kindLabel(agent)}, ${canDo(agent).toLowerCase()}`}
           </span>
           <span className="truncate text-[12px] text-text-muted" title={agent.model}>
-            <span className="font-mono text-text-secondary">{agent.model}</span>, {effort} effort
+            <span className="font-mono text-text-secondary">{router ? router.modelName : agent.model}</span>, {effort}{" "}
+            effort
           </span>
         </span>
         {!note && <span aria-hidden="true" className="hidden w-28 shrink-0 @3xl:block" />}

@@ -5,6 +5,7 @@ import type { ChatTool, Effort, Engine, LocalSourceId, ModelCatalog, ModelFamily
 import { matchModel } from "../chats/modelMatch";
 import { Menu, MenuButton, MenuItem, MenuNote, MenuSeparator } from "../ui";
 import { api as strataApi } from "../strata/client";
+import { api as providersApi } from "../providers/client";
 
 // New-chat pickers (T-011, mockup approved 2026-12-10): model grouped by how it's paid
 // for, thinking level, and folder. Used by ChatView's composer when no chat is open; the
@@ -22,10 +23,14 @@ export interface NewChatPicks {
   engine: Engine;
 }
 
-const LOCAL_IDS: LocalSourceId[] = ["ollama", "strata", "freellm", "anthropic", "openai"];
+const LOCAL_IDS: LocalSourceId[] = ["ollama", "strata", "anthropic", "openai", "router"];
 /** Sources that are servers on this PC: an empty list may fill once the owner starts one. */
 const LOCAL_SERVERS: LocalSourceId[] = ["ollama", "strata", "freellm"];
-export const ENGINE_LABEL: Record<Engine, string> = { claudeCode: "Claude Code tools", plain: "Plain chat" };
+export const ENGINE_LABEL: Record<Engine, string> = {
+  claudeCode: "Claude Code tools",
+  plain: "Plain chat",
+  codex: "Codex tools",
+};
 
 /** True when a local server had nothing to list, so the next menu open asks again. */
 export const localStale = (c: ModelCatalog) =>
@@ -40,6 +45,11 @@ export const EFFORT_LABEL: Record<Effort, string> = {
   max: "Max",
 };
 let catalogCache: Promise<ModelCatalog> | null = null;
+
+/** Clears the cached model catalog (e.g. after API providers or switched-on models change). */
+export function invalidateCatalog() {
+  catalogCache = null;
+}
 
 /** How long a list with a local server down is kept before the next menu open asks again. */
 const STALE_MS = 15_000;
@@ -132,7 +142,7 @@ export function useNewChatPicks(defaultFolder: string | null) {
       effort,
       folder: "folder" in s ? (typeof s.folder === "string" ? s.folder : null) : (defaultFolder ?? null),
       source: LOCAL_IDS.find((id) => id === s.source) ?? null,
-      engine: s.engine === "plain" ? "plain" : "claudeCode",
+      engine: s.engine === "plain" || s.engine === "codex" ? s.engine : "claudeCode",
     };
   });
   const prevDefault = useRef(defaultFolder);
@@ -153,6 +163,24 @@ export function useNewChatPicks(defaultFolder: string | null) {
     };
   }, []);
   useEffect(() => reloadCatalog(), [reloadCatalog]);
+  useEffect(() => {
+    let disposed = false;
+    let off: (() => void) | null = null;
+    providersApi
+      .onApiProvidersChanged(() => {
+        invalidateCatalog();
+        reloadCatalog();
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else off = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      off?.();
+    };
+  }, [reloadCatalog]);
   const reloadStrata = useCallback((fresh = false) => {
     void loadStrataInstalled(fresh).then(setStrataInstalled);
   }, []);

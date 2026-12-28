@@ -655,3 +655,34 @@ fn claude_code_requests_are_translated_and_compressed() {
     let sent = body_of(fake.seen.lock().unwrap().last().unwrap());
     assert_eq!(sent["messages"][3]["content"], output);
 }
+
+#[test]
+fn a_plain_chat_that_only_thinks_says_so() {
+    let fake = Fake::new(|_, stream| {
+        let chunk = json!({"choices": [{"index": 0, "delta": {"reasoning": "hm"}, "finish_reason": "stop"}]});
+        answer(
+            stream,
+            200,
+            "",
+            &format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        );
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    let (relay, token) = s.relay();
+    let lease = super::Lease {
+        base_url: relay.base_url(),
+        token,
+        relay,
+    };
+    let task = FreeLlmProvider::through_relay(lease, FreeLlmConfig::default()).start(TaskRequest {
+        prompt: "hi".into(),
+        model: "alpha/m1".into(),
+        history: Vec::new(),
+    });
+    let last = task.events.iter().last();
+    assert!(
+        matches!(&last, Some(ProviderEvent::Failed { error }) if error.contains("without an answer")),
+        "{last:?}"
+    );
+}

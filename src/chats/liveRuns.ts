@@ -26,6 +26,7 @@ import {
   type ProviderEvent,
   type SwitchCarry,
   type SwitchTarget,
+  engineTool,
 } from "./api";
 
 export type LiveItem =
@@ -917,7 +918,7 @@ export function startNewChat(
 ): string {
   const key = `new:${++nextNew}`;
   const title = promptTitle(prompt);
-  if (local) tool = local.engine === "plain" ? "hub" : "claudeCode";
+  if (local) tool = engineTool(local.engine);
   pending.set(key, { tool, model, source: local?.source ?? null, folder, title, mode });
   update(key, () => ({
     items: [{ kind: "user", text: prompt, atMs: Date.now() }],

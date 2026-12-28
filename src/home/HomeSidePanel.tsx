@@ -285,6 +285,7 @@ function TeamSection({ team: t }: { team: NewChatTeam }) {
                         key={a.id}
                         creature={creatureFor(a.provider, a.model)}
                         provider={a.provider}
+                        model={a.model}
                         status="idle"
                         label={PROVIDER_META[a.provider].label}
                       />
@@ -359,7 +360,13 @@ function TeamLine({
 }) {
   return (
     <li className="flex items-center gap-2.5">
-      <MascotAvatar creature={creatureFor(provider, model)} provider={provider} status="idle" label={label} />
+      <MascotAvatar
+        creature={creatureFor(provider, model)}
+        provider={provider}
+        model={model}
+        status="idle"
+        label={label}
+      />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-[13px] text-text" title={name}>
           {name}

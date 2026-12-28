@@ -1,5 +1,6 @@
 // Jobs timeline (T-161): one row per agent that worked, with bars showing when each task ran.
 // Rendered by JobActivity; clicking an agent row filters the live output below it.
+import { parseRouterModel } from "../providers/display";
 import { Button, ProviderMark, SectionHeader, toProvider } from "../ui";
 import { formatDuration, toTimestampMs } from "../lib/time";
 import type { AgentState, Job, Task, TaskStatus } from "./api";
@@ -138,7 +139,8 @@ function TimelineRow({
   selected: boolean;
   onToggle: () => void;
 }) {
-  const provider = toProvider(agent.provider);
+  const router = agent.provider === "router" ? parseRouterModel(agent.model) : null;
+  const provider = router ? null : toProvider(agent.provider);
   return (
     <div
       className={`grid grid-cols-[116px_minmax(0,1fr)] items-center gap-x-3 rounded-sm transition-colors @xl:grid-cols-[170px_minmax(0,1fr)] ${
@@ -153,7 +155,11 @@ function TimelineRow({
           selected ? "" : "hover:bg-surface-sunk"
         }`}
       >
-        {provider && <ProviderMark provider={provider} size="sm" />}
+        {router ? (
+          <ProviderMark provider={router.entryId ?? "auto"} name={router.entryId ?? "Auto"} size="sm" />
+        ) : (
+          provider && <ProviderMark provider={provider} size="sm" />
+        )}
         <span className="truncate text-[13px] text-text" title={label}>
           {label}
         </span>
