@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.1.16](https://github.com/Oralino/Central-Hub/compare/v0.1.15...v0.1.16) (2026-12-28)
+
+
+### Features
+
+* connect FreeLLMAPI or OmniRoute as Central API (T-205) ([d068441](https://github.com/Oralino/Central-Hub/commit/d068441bac9b2c45448b39c1cc478ccf4b96248f))
+* connect your own FreeLLMAPI as Central API, and remove our router (T-205) ([1713341](https://github.com/Oralino/Central-Hub/commit/1713341b4b0fec0569e2a9c6dc8b834f81ae00c2))
+* move the roster to Central API and document it (T-205) ([90dfd3a](https://github.com/Oralino/Central-Hub/commit/90dfd3a8856e83c50a15919bc542c907c274084f))
+* start Claude Code chats on Central API slim (T-205) ([80d6380](https://github.com/Oralino/Central-Hub/commit/80d6380190773cbe73ed44ac6b41cc77b3ecbfe5))
+
+
+### Bug Fixes
+
+* keep roster members this version can't read and take back rosters set aside (T-202) ([62c535a](https://github.com/Oralino/Central-Hub/commit/62c535a82ac4d71ff8a69df1a7ac74ba0b9a7598))
+* keep the router's key with its address, and offer FreeLLMAPI only (T-205) ([778a480](https://github.com/Oralino/Central-Hub/commit/778a480941166e578c2b25a7960555dad0bd9d25))
+* keep the team choice and the stop rule in slim chats (T-205) ([929f244](https://github.com/Oralino/Central-Hub/commit/929f244ef282ce1f117b00369126e8c562142684))
+* leave the rule files out of plain chats (T-194) ([5d6beee](https://github.com/Oralino/Central-Hub/commit/5d6beee835a4a142e7a511fb558c0320cf87280b))
+
+
+### Reverts
+
+* remove Central's own API router (T-193 to T-200) (T-205) ([c762b26](https://github.com/Oralino/Central-Hub/commit/c762b26bb3b998bd55efa99a969c9565591d0df3))
+
 ## [0.1.15](https://github.com/Oralino/Central-Hub/compare/v0.1.14...v0.1.15) (2026-12-27)
 
 
