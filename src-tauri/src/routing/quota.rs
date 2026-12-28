@@ -341,6 +341,34 @@ impl Quota {
         self.data().blocked(who, own, now)
     }
 
+    /// The share left of the limit that is closest to being reached; None without a known one.
+    pub fn left(&self, who: (&str, &str, &str), own: &[OwnLimit], now: u64) -> Option<f64> {
+        let (entry, key, model) = who;
+        let data = self.data();
+        let told = data
+            .limits
+            .iter()
+            .filter(|l| l.covers(who) && !l.old(now))
+            .map(|l| data.told_limit(l, now));
+        let own = own
+            .iter()
+            .filter(|o| in_scope(o.model.as_deref(), model))
+            .flat_map(|o| {
+                [Unit::Requests, Unit::Tokens]
+                    .into_iter()
+                    .filter_map(|unit| data.own_limit((entry, key), o, unit, now))
+            });
+        told.chain(own)
+            .map(|l| {
+                if l.limit == 0 {
+                    0.0
+                } else {
+                    1.0 - (l.used as f64 / l.limit as f64).min(1.0)
+                }
+            })
+            .min_by(f64::total_cmp)
+    }
+
     /// OpenRouter's daily count of free requests, from its `GET /key`.
     pub fn learn_free_models(self: &Arc<Self>, entry: &str, key: &str, body: &[u8], now: u64) {
         let v: Value = serde_json::from_slice(body).unwrap_or_default();

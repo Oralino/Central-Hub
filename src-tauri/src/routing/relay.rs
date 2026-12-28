@@ -19,6 +19,7 @@ use super::Router;
 use super::compress;
 use super::health::State;
 use super::route::{self, Cancel, Candidate, Failure, Skip};
+use super::score;
 use super::translate::{messages, responses};
 use crate::orchestrator::hub_mcp::{
     bearer_token, close_cleanly, constant_time_eq, find_header_end, generate_hex_token,
@@ -198,7 +199,12 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
         return reply_error(client, dialect, 400, "The request names no model.", None);
     };
     let has_tools = body["tools"].as_array().is_some_and(|t| !t.is_empty());
-    let plan = match route::plan(router, requested, has_tools) {
+    let need = route::Need {
+        tools: has_tools,
+        tokens: estimate_tokens(body),
+        conversation: score::conversation(body),
+    };
+    let plan = match route::plan(router, requested, &need) {
         Ok(p) => p,
         Err((status, message)) => return reply_error(client, dialect, status, &message, None),
     };
@@ -241,7 +247,15 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             continue;
         }
         let failure = match attempt(client, router, &ask, c, &cancel) {
-            Attempt::Answered | Attempt::Cancelled => return,
+            Attempt::Answered => {
+                if plan.auto
+                    && let Some(id) = need.conversation
+                {
+                    router.scores.stick(id, &c.entry_id, &c.model, now_ms());
+                }
+                return;
+            }
+            Attempt::Cancelled => return,
             Attempt::Invalid(why) => return reply_error(client, dialect, 400, &why, None),
             Attempt::Failed(f) => f,
         };
@@ -250,6 +264,16 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             .record(&c.entry_id, &c.key_id, &c.model, &failure)
         {
             router.changed();
+        }
+        // Out of quota or a refused key says nothing about how good the model is.
+        match &failure {
+            Failure::Rejected(status, message) if too_large(*status, message) => {
+                router.scores.too_large(&c.entry_id, &c.model, need.tokens);
+            }
+            Failure::Rejected(..) | Failure::Unavailable(_) => {
+                router.scores.failed(&c.entry_id, &c.model, now_ms());
+            }
+            Failure::Limited(_) | Failure::Refused(_) => {}
         }
         let why = match &failure {
             Failure::Rejected(status, message) => {
@@ -299,6 +323,15 @@ struct Ask<'a> {
     body: &'a Value,
     /// The model name the client used.
     requested: &'a str,
+}
+
+/// The provider turned a request down for its size.
+fn too_large(status: u16, message: &str) -> bool {
+    let text = message.to_ascii_lowercase();
+    status == 413
+        || ["too large", "too long", "context length", "maximum context"]
+            .iter()
+            .any(|w| text.contains(w))
 }
 
 enum Attempt {
@@ -404,6 +437,7 @@ fn whole(
     chat: &str,
     cancel: &Cancel,
 ) -> Attempt {
+    let began = Instant::now();
     let sent = route::send(
         "POST",
         &c.url,
@@ -432,6 +466,14 @@ fn whole(
         router.changed();
     }
     router.answered(c, used_tokens(&answer, chat), &sent.headers);
+    router.scores.answered(
+        &c.entry_id,
+        &c.model,
+        None,
+        written_tokens(&answer),
+        began.elapsed(),
+        now_ms(),
+    );
     router.signatures.keep(&c.entry_id, &answer);
     let out = match ask.dialect {
         Dialect::Chat => answer,
@@ -441,6 +483,11 @@ fn whole(
     .to_string();
     reply_json(client, 200, &out, None);
     Attempt::Answered
+}
+
+/// The tokens an answer says it wrote.
+fn written_tokens(answer: &Value) -> u64 {
+    answer["usage"]["completion_tokens"].as_u64().unwrap_or(0)
 }
 
 /// The tokens an answer says it used, else about four characters a token of what was sent.
@@ -525,6 +572,9 @@ struct Streaming<'a> {
     failure: Option<Failure>,
     /// The last token counts it sent.
     usage: Value,
+    began: Instant,
+    /// When its first chunk came.
+    first: Option<Instant>,
 }
 
 impl Streaming<'_> {
@@ -586,6 +636,7 @@ impl Streaming<'_> {
         }
         if !self.started {
             self.started = true;
+            self.first = Some(Instant::now());
             if self
                 .router
                 .health
@@ -640,6 +691,8 @@ fn streamed(
         client_gone: false,
         failure: None,
         usage: Value::Null,
+        began: Instant::now(),
+        first: None,
     };
     let answer = http::exchange(
         "POST",
@@ -655,6 +708,20 @@ fn streamed(
     if state.started {
         let headers = answer.as_ref().map_or(&[][..], |x| &x.headers);
         router.answered(c, used_tokens(&state.usage, chat), headers);
+        // One that broke off counts as a failure instead, further down.
+        if state.failure.is_none()
+            && answer.is_ok()
+            && let Some(first) = state.first
+        {
+            router.scores.answered(
+                &c.entry_id,
+                &c.model,
+                Some(first - state.began),
+                written_tokens(&state.usage),
+                first.elapsed(),
+                now_ms(),
+            );
+        }
     }
     if state.client_gone || cancel.is_cancelled() {
         return Attempt::Cancelled;
@@ -691,8 +758,11 @@ fn streamed(
         return Attempt::Failed(failure);
     }
     match state.failure.take() {
-        // Too late for another provider; the key still rests.
+        // Too late for another provider; the model still rests.
         Some(failure) => {
+            if matches!(failure, Failure::Rejected(..) | Failure::Unavailable(_)) {
+                router.scores.failed(&c.entry_id, &c.model, now_ms());
+            }
             if router
                 .health
                 .record(&c.entry_id, &c.key_id, &c.model, &failure)
@@ -732,7 +802,7 @@ fn estimate_tokens(body: &Value) -> u64 {
             _ => 4,
         }
     }
-    ["system", "messages", "tools"]
+    ["system", "messages", "tools", "instructions", "input"]
         .iter()
         .map(|k| chars(&body[*k]))
         .sum::<u64>()

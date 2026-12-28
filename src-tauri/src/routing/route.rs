@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::Router;
 use super::catalog::Provider;
 use super::health::{ModelInfo, State, Status, parse_models};
+use super::score::{Choice, Mode, Score};
 use super::store::{Data, Entry, key_target};
 use crate::providers::credentials::SecretString;
 use crate::providers::http::{self, CancelSlot, StreamOutcome};
@@ -421,12 +422,140 @@ pub fn key_slots(entry: &Entry, provider: &Provider) -> Vec<(String, String)> {
     }
 }
 
+/// What a request needs of a model.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Need {
+    pub tools: bool,
+    /// Its size, estimated.
+    pub tokens: u64,
+    /// `score::conversation`.
+    pub conversation: Option<u64>,
+}
+
+/// The most models Central API tries for one request.
+const MAX_TRIES: usize = 8;
+
+/// A model that takes part in Central API's choice, with its score.
+pub struct Ranked {
+    pub entry_id: String,
+    pub model: String,
+    pub score: Score,
+    pub quota_left: Option<f64>,
+}
+
+/// Every switched-on model of the switched-on providers, as (entry, model).
+pub fn choices(router: &Router, data: &Data) -> Vec<(String, ModelInfo)> {
+    let mut out = Vec::new();
+    for entry in data.entries.iter().filter(|e| router.usable(e)) {
+        let list = router.health.models(&entry.id).unwrap_or_default();
+        let on = super::store::models_on(&entry.models, &list);
+        let on = list.into_iter().zip(on).filter(|(_, on)| *on);
+        out.extend(on.map(|(m, _)| (entry.id.clone(), m)));
+    }
+    out
+}
+
+/// The models that suit a request, the one to try first in front (`Scores::order`).
+pub fn ranked(router: &Router, data: &Data, need: &Need) -> Vec<Ranked> {
+    let now = now_ms();
+    let fitting: Vec<(String, String, Option<f64>)> = choices(router, data)
+        .into_iter()
+        .filter(|(entry, m)| {
+            !(need.tools && m.tools == Some(false))
+                && m.context_window.is_none_or(|w| need.tokens < w)
+                && router.scores.fits(entry, &m.id, need.tokens)
+        })
+        .map(|(entry, m)| {
+            let left = quota_left(router, data, &entry, &m.id, now);
+            (entry, m.id, left)
+        })
+        .collect();
+    let options: Vec<Choice> = fitting
+        .iter()
+        .map(|(entry, model, left)| Choice {
+            entry,
+            model,
+            quota_left: *left,
+        })
+        .collect();
+    let scores = router
+        .scores
+        .scores(data.routing, &options, need.tools, now);
+    let order = router
+        .scores
+        .order(&options, &scores, need.conversation, now);
+    order
+        .into_iter()
+        .map(|i| Ranked {
+            entry_id: fitting[i].0.clone(),
+            model: fitting[i].1.clone(),
+            score: scores[i].clone(),
+            quota_left: fitting[i].2,
+        })
+        .collect()
+}
+
+/// The share of quota a model has left on the key that has most.
+fn quota_left(router: &Router, data: &Data, entry: &str, model: &str, now: u64) -> Option<f64> {
+    let entry = data.entry(entry)?;
+    let provider = router.provider(&entry.id)?;
+    let left: Vec<Option<f64>> = key_slots(entry, provider)
+        .iter()
+        .map(|(key, _)| {
+            router
+                .quota
+                .left((&entry.id, key, model), &entry.limits, now)
+        })
+        .collect();
+    // A key without a known limit counts as full.
+    if left.contains(&None) {
+        return None;
+    }
+    left.into_iter().flatten().max_by(f64::total_cmp)
+}
+
+/// True when one of the entry's keys can ask this model now.
+pub fn can_answer(router: &Router, data: &Data, entry: &str, model: &str) -> bool {
+    data.entry(entry)
+        .filter(|e| e.enabled)
+        .zip(router.provider(entry))
+        .is_some_and(|(entry, provider)| {
+            key_slots(entry, provider).iter().any(|(key, _)| {
+                !matches!(
+                    row_status(router, entry, key, model).state,
+                    State::Failed | State::Limited
+                )
+            })
+        })
+}
+
 /// The candidates for `requested` (`auto` or `<entry>/<model>`), in the order they are tried.
 /// Err is the status and sentence for a model that can't be used at all. Called by `relay`.
-pub fn plan(router: &Router, requested: &str, has_tools: bool) -> Result<Plan, (u16, String)> {
+pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16, String)> {
     let data = router.store.read();
     let auto = requested == super::AUTO;
-    let targets: Vec<(&Entry, &Provider, &str)> = if auto {
+    let by_score = auto && data.routing != Mode::Order;
+    let picked = if by_score {
+        ranked(router, &data, need)
+    } else {
+        Vec::new()
+    };
+    let targets: Vec<(&Entry, &Provider, &str)> = if by_score {
+        if picked.is_empty() {
+            return Err((
+                404,
+                "Central API has no switched-on model that fits this request. Check the API providers page."
+                    .into(),
+            ));
+        }
+        picked
+            .iter()
+            .filter_map(|r| {
+                let entry = data.entry(&r.entry_id)?;
+                Some((entry, router.provider(&r.entry_id)?, r.model.as_str()))
+            })
+            .collect()
+    } else if auto {
         let rows: Vec<_> = data
             .auto
             .iter()
@@ -439,7 +568,8 @@ pub fn plan(router: &Router, requested: &str, has_tools: bool) -> Result<Plan, (
         if rows.is_empty() {
             return Err((
                 404,
-                "Auto has no model switched on. Set its order on the API providers page.".into(),
+                "Central API has no model switched on. Set its order on the API providers page."
+                    .into(),
             ));
         }
         rows
@@ -467,6 +597,9 @@ pub fn plan(router: &Router, requested: &str, has_tools: bool) -> Result<Plan, (
         skipped: Vec::new(),
     };
     for (row, (entry, provider, model)) in targets.into_iter().enumerate() {
+        if by_score && tried_rows(&plan) >= MAX_TRIES {
+            break;
+        }
         let name = format!("{} {model}", provider.name);
         let skip = |why: &str, retry_at| Skip {
             label: name.clone(),
@@ -474,7 +607,7 @@ pub fn plan(router: &Router, requested: &str, has_tools: bool) -> Result<Plan, (
             retry_at,
         };
         if auto
-            && has_tools
+            && need.tools
             && router.model_info(&entry.id, model).and_then(|m| m.tools) == Some(false)
         {
             plan.skipped.push(skip("takes no tools", None));
@@ -580,24 +713,19 @@ pub fn row_status(router: &Router, entry: &Entry, key: &str, model: &str) -> Sta
     }
 }
 
-/// The Auto row that would answer now: the first switched-on one with a key and model that aren't
-/// resting, refused or at a limit.
+/// The row of the owner's order that would answer now: the first switched-on one with a key and
+/// model that aren't resting, refused or at a limit.
 pub fn next_auto_row(router: &Router, data: &Data) -> Option<usize> {
-    data.auto.iter().position(|row| {
-        row.enabled
-            && data
-                .entry(&row.entry_id)
-                .filter(|e| e.enabled)
-                .zip(router.provider(&row.entry_id))
-                .is_some_and(|(entry, provider)| {
-                    key_slots(entry, provider).iter().any(|(key, _)| {
-                        !matches!(
-                            row_status(router, entry, key, &row.model).state,
-                            State::Failed | State::Limited
-                        )
-                    })
-                })
-    })
+    data.auto
+        .iter()
+        .position(|row| row.enabled && can_answer(router, data, &row.entry_id, &row.model))
+}
+
+/// How many different models a plan would ask.
+fn tried_rows(plan: &Plan) -> usize {
+    let mut rows: Vec<usize> = plan.candidates.iter().map(|c| c.row).collect();
+    rows.dedup();
+    rows.len()
 }
 
 /// The one sentence for a request nobody could answer, and the seconds until the first of them

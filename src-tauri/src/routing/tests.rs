@@ -200,6 +200,7 @@ impl Setup {
             })
             .collect();
         self.router.set_auto(rows).unwrap();
+        self.router.set_routing(super::score::Mode::Order).unwrap();
     }
 
     fn relay(&self) -> (Arc<Relay>, String) {
@@ -300,8 +301,8 @@ fn connecting_saves_the_key_apart_and_puts_a_model_in_auto() {
     assert_eq!(auto[0].model, "m1");
     let ids: Vec<String> = s.router.picker_models().into_iter().map(|m| m.id).collect();
     assert_eq!(ids, ["auto", "alpha/plain", "alpha/m1"]);
-    assert_eq!(s.router.context_window("alpha/m1"), Some(131072));
-    assert_eq!(s.router.context_window("auto"), Some(131072));
+    assert_eq!(s.router.context_window("alpha/m1"), Some(8192));
+    assert_eq!(s.router.context_window("auto"), Some(8192));
 
     s.router.remove_provider("alpha").unwrap();
     assert!(s.secrets.load(&target).unwrap().is_none());
@@ -760,4 +761,94 @@ fn auto_learns_a_daily_limit_and_the_quota_tab_shows_it() {
     ] {
         assert!(s.router.set_limits("alpha", bad).is_err());
     }
+}
+
+/// Best: the model with the higher score answers, a conversation stays on it, a failing one loses
+/// its place, and a request too large for a model passes it over the next time.
+#[test]
+fn central_api_picks_by_score_and_keeps_a_conversation_on_its_model() {
+    let broken = Arc::new(Mutex::new(false));
+    let is_broken = Arc::clone(&broken);
+    let fake = Fake::new(move |request, stream| {
+        if request.starts_with("GET ") {
+            return answer(stream, 200, "", MODELS);
+        }
+        let body = body_of(request);
+        if body.to_string().len() > 4000 && body["model"] == "m1" {
+            let text = r#"{"error":{"message":"Request too large for model m1"}}"#;
+            return answer(stream, 413, "", text);
+        }
+        if body["model"] == "m1" && *is_broken.lock().unwrap() {
+            return answer(stream, 500, "", "{}");
+        }
+        answer(
+            stream,
+            200,
+            "",
+            &chat_answer(body["model"].as_str().unwrap()),
+        );
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    s.router.fill_model_lists();
+    let tests = |id: &str, n: u32| json!({"id": id, "benchmarks": {"artificial_analysis": {"intelligence_index": n}}});
+    let list = json!({"data": [tests("x/m1", 60), tests("x/plain", 40)]});
+    s.router
+        .scores
+        .learn_quality(list.to_string().as_bytes(), crate::providers::now_ms());
+    let (relay, token) = s.relay();
+    // Text that isn't one of the one in ten conversations that try a new model.
+    let say =
+        |text: &str| json!({"model": "auto", "messages": [{"role": "user", "content": text}]});
+    let texts: Vec<String> = (0..60)
+        .map(|i| format!("question {i}"))
+        .filter(|t| {
+            !super::score::conversation(&say(t))
+                .unwrap()
+                .is_multiple_of(10)
+        })
+        .collect();
+    let asked = |body: Value| {
+        body_of(&chat(&relay, &token, body))["model"]
+            .as_str()
+            .unwrap_or("none")
+            .to_string()
+    };
+    assert_eq!(asked(say(&texts[0])), "m1");
+    let view = s.router.ranking();
+    assert_eq!(
+        view.rows
+            .iter()
+            .map(|r| r.model.as_str())
+            .collect::<Vec<_>>(),
+        ["m1", "plain"]
+    );
+    assert!(view.rows[0].next && view.rows[0].score > view.rows[1].score);
+    assert_eq!(s.router.next_auto_model().as_deref(), Some("m1"));
+
+    // It fails: the other answers, also once the first is back, as the conversation stays there.
+    *broken.lock().unwrap() = true;
+    assert_eq!(asked(say(&texts[1])), "plain");
+    assert_eq!(s.router.ranking().rows[0].model, "plain", "m1 rests");
+    *broken.lock().unwrap() = false;
+    s.router.health.reset("alpha", "k0");
+    assert_eq!(asked(say(&texts[1])), "plain");
+    assert_eq!(asked(say(&texts[2])), "m1");
+
+    let long = "word ".repeat(1500);
+    let before = fake.chats().len();
+    assert_eq!(asked(say(&format!("{} {long}", texts[3]))), "plain");
+    assert_eq!(asked(say(&format!("{} {long}", texts[4]))), "plain");
+    assert_eq!(fake.chats().len(), before + 3, "m1 is asked only once");
+    // A request with tools never goes to a model without them.
+    let mut tools = say(&texts[5]);
+    tools["tools"] = json!([{"type": "function", "function": {"name": "f", "parameters": {}}}]);
+    assert_eq!(asked(tools), "m1");
+    assert!(
+        s.router
+            .set_routing(super::score::Mode::Order)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
 }

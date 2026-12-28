@@ -23,6 +23,9 @@ pub struct ChatBackend {
 impl ChatBackend {
     /// The sidebar tag, such as "qwen38-27b-64k via Ollama".
     pub fn label(&self) -> String {
+        if self.source == crate::routing::SOURCE && self.model == crate::routing::AUTO {
+            return crate::routing::NAME.into();
+        }
         // The API router's models name their provider: "llama-3.3 via Groq" (T-193).
         if self.source == crate::routing::SOURCE
             && let Some((entry, model)) = self.model.split_once('/')

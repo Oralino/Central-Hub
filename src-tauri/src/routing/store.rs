@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::compress::Level;
 use super::health::ModelInfo;
 use super::quota::OwnLimit;
+use super::score::Mode;
 use crate::providers::credentials::TARGET_PREFIX;
 use crate::store::io::JsonFile;
 
@@ -71,6 +72,8 @@ pub struct Data {
     pub entries: Vec<Entry>,
     pub auto: Vec<AutoRow>,
     pub compression: Compression,
+    /// How Central API picks its model.
+    pub routing: Mode,
 }
 
 impl Data {

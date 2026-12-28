@@ -13,6 +13,7 @@ use super::compress::Level;
 use super::health::{ModelInfo, State, Status};
 use super::quota::{self, Limit, ModelUse, OwnLimit};
 use super::route::{self, Failure};
+use super::score::Mode;
 use super::store::{self, AutoRow, Compression, Data, Entry, Key, key_target};
 use crate::providers::credentials::{SecretString, mask_key};
 
@@ -79,6 +80,33 @@ pub struct ModelView {
     pub context_window: Option<u64>,
     pub tools: Option<bool>,
     pub enabled: bool,
+}
+
+/// One model of the Central API tab. Shares are 0 to 1, None when not known or not measured.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RankedView {
+    pub entry_id: String,
+    pub entry_name: String,
+    pub model: String,
+    pub quality: Option<f64>,
+    pub reliability: Option<f64>,
+    pub speed: Option<f64>,
+    pub quota_left: Option<f64>,
+    pub score: f64,
+    pub state: State,
+    pub detail: Option<String>,
+    pub retry_at: Option<u64>,
+    pub next: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RankingView {
+    pub mode: Mode,
+    pub rows: Vec<RankedView>,
+    /// When the public quality scores were read.
+    pub quality_at: Option<u64>,
 }
 
 /// One key of the Quota tab.
@@ -367,6 +395,7 @@ impl Router {
     pub fn overview(self: &Arc<Self>) -> Overview {
         self.refresh_stale();
         self.refresh_quota();
+        self.refresh_quality();
         let data = self.store.read();
         let next = route::next_auto_row(self, &data);
         let entries = data
@@ -477,6 +506,64 @@ impl Router {
             own_limits: entry.limits.clone(),
             keys,
         }
+    }
+
+    /// The Central API tab: every model that takes part with its score, those that can answer now
+    /// first. No rows in the owner's order, which `overview` holds.
+    pub fn ranking(self: &Arc<Self>) -> RankingView {
+        self.refresh_stale();
+        self.refresh_quality();
+        let data = self.store.read();
+        let ranked = if data.routing == Mode::Order {
+            Vec::new()
+        } else {
+            route::ranked(self, &data, &route::Need::default())
+        };
+        let mut rows: Vec<RankedView> = ranked
+            .into_iter()
+            .filter_map(|r| {
+                let entry = data.entry(&r.entry_id)?;
+                let provider = self.provider(&r.entry_id)?;
+                let status = self.best_status(entry, provider, |key| {
+                    route::row_status(self, entry, key, &r.model)
+                });
+                Some(RankedView {
+                    entry_name: provider.name.clone(),
+                    entry_id: r.entry_id,
+                    model: r.model,
+                    quality: r.score.quality,
+                    reliability: r.score.reliability,
+                    speed: r.score.speed,
+                    quota_left: r.quota_left,
+                    score: r.score.total,
+                    state: status.state,
+                    detail: status.detail,
+                    retry_at: status.retry_at,
+                    next: false,
+                })
+            })
+            .collect();
+        let out = |r: &RankedView| matches!(r.state, State::Failed | State::Limited | State::Off);
+        rows.sort_by_key(out);
+        if let Some(first) = rows.first_mut()
+            && !out(first)
+        {
+            first.next = true;
+        }
+        RankingView {
+            mode: data.routing,
+            rows,
+            quality_at: self.scores.quality_at(),
+        }
+    }
+
+    pub fn set_routing(self: &Arc<Self>, mode: Mode) -> Result<RankingView, String> {
+        self.store.update(|data| {
+            data.routing = mode;
+            Ok(())
+        })?;
+        self.changed();
+        Ok(self.ranking())
     }
 
     /// Sets the owner's daily limits of one provider: one per model (or for the whole key), each
@@ -629,6 +716,7 @@ impl Router {
         })?;
         self.health.forget(id);
         self.quota.forget(id, None);
+        self.scores.forget(id);
         self.changed();
         Ok(())
     }
@@ -837,10 +925,10 @@ impl Router {
                 if data.entry(&row.entry_id).is_none()
                     || !crate::chats::runs::valid_model(&row.model)
                 {
-                    return Err("Auto can only use models of added providers.".into());
+                    return Err("Central API can only use models of added providers.".into());
                 }
                 if !seen.insert((&row.entry_id, &row.model)) {
-                    return Err("A model is in Auto twice.".into());
+                    return Err("A model is in the list twice.".into());
                 }
             }
             data.auto = items.clone();
@@ -946,6 +1034,17 @@ pub async fn set_api_models(
 #[tauri::command]
 pub async fn api_quota(since_ms: u64) -> Result<QuotaView, String> {
     crate::guard::answered(on_router(move |r| Ok(r.quota_view(since_ms)))).await
+}
+
+/// How Central API picks, and every model's score.
+#[tauri::command]
+pub async fn api_ranking() -> Result<RankingView, String> {
+    crate::guard::answered(on_router(|r| Ok(r.ranking()))).await
+}
+
+#[tauri::command]
+pub async fn set_api_routing(mode: Mode) -> Result<RankingView, String> {
+    crate::guard::answered(on_router(move |r| r.set_routing(mode))).await
 }
 
 #[tauri::command]

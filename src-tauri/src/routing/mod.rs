@@ -8,6 +8,7 @@ pub mod health;
 pub mod quota;
 pub mod relay;
 pub mod route;
+pub mod score;
 pub mod signatures;
 pub mod store;
 pub mod translate;
@@ -27,6 +28,8 @@ pub const SOURCE: &str = "router";
 pub const LABEL: &str = "API providers";
 /// The model that moves on to the next provider when one is out.
 pub const AUTO: &str = "auto";
+/// What the owner sees for `auto` (T-195).
+pub const NAME: &str = "Central API";
 /// Sent to the UI after any change, a key's state included.
 pub const CHANGED_EVENT: &str = "api-providers-changed";
 
@@ -38,6 +41,9 @@ pub struct Router {
     pub(crate) store: store::Store,
     pub(crate) health: health::Health,
     pub(crate) quota: Arc<quota::Quota>,
+    pub(crate) scores: Arc<score::Scores>,
+    /// Set by `init`: public scores are only read in the running app, never in a test.
+    live: std::sync::atomic::AtomicBool,
     pub(crate) signatures: signatures::Signatures,
     pub(crate) secrets: Arc<dyn CredentialStore>,
     catalog: Vec<catalog::Provider>,
@@ -67,6 +73,8 @@ impl Router {
             store: store::Store::load(data_dir),
             health: health::Health::default(),
             quota: quota::Quota::load(data_dir),
+            scores: score::Scores::load(data_dir),
+            live: Default::default(),
             signatures: signatures::Signatures::default(),
             secrets,
             catalog,
@@ -204,6 +212,37 @@ impl Router {
         }
     }
 
+    /// Reads the public quality scores once a day, on a thread of its own: OpenRouter's model list,
+    /// asked without any key. Only when the owner added a provider.
+    pub(crate) fn refresh_quality(self: &Arc<Self>) {
+        let live = self.live.load(std::sync::atomic::Ordering::SeqCst);
+        if !live
+            || self.store.read().entries.is_empty()
+            || !self.scores.may_read_quality(crate::providers::now_ms())
+        {
+            return;
+        }
+        let router = Arc::clone(self);
+        std::thread::spawn(move || {
+            let sent = route::send(
+                "GET",
+                "https://openrouter.ai/api/v1/models",
+                None,
+                None,
+                route::CHECK_TIMEOUT,
+                &route::Cancel::default(),
+            );
+            if let Ok(sent) = sent
+                && (200..=299).contains(&sent.status)
+                && router
+                    .scores
+                    .learn_quality(&sent.body, crate::providers::now_ms())
+            {
+                router.changed();
+            }
+        });
+    }
+
     /// Asks OpenRouter how many free requests are left today, for each of its keys, at most once
     /// a minute and on a thread of its own. The only provider asked: the others tell it in their
     /// answers. Called when the Quota tab or the page loads.
@@ -300,16 +339,19 @@ impl Router {
     pub fn picker_models(&self) -> Vec<PickerModel> {
         let data = self.store.read();
         let mut out = Vec::new();
-        let auto = data.auto.iter().any(|r| {
-            r.enabled
-                && data
-                    .entry(&r.entry_id)
-                    .is_some_and(|e| e.enabled && self.provider(&e.id).is_some())
-        });
+        let auto = match data.routing {
+            score::Mode::Order => data.auto.iter().any(|r| {
+                r.enabled
+                    && data
+                        .entry(&r.entry_id)
+                        .is_some_and(|e| e.enabled && self.provider(&e.id).is_some())
+            }),
+            _ => !route::choices(self, &data).is_empty(),
+        };
         if auto {
             out.push(PickerModel {
                 id: AUTO.into(),
-                label: "Auto".into(),
+                label: NAME.into(),
                 entry_id: String::new(),
                 entry_name: String::new(),
                 context_window: None,
@@ -338,15 +380,32 @@ impl Router {
         out
     }
 
-    /// The model Auto would use now, by the provider's own name for it; for the picker's hint.
-    pub fn next_auto_model(&self) -> Option<String> {
+    /// The provider and model Central API would use for a new chat now.
+    fn next_auto(&self) -> Option<(String, String)> {
         let data = self.store.read();
-        route::next_auto_row(self, &data).map(|i| data.auto[i].model.clone())
+        if data.routing == score::Mode::Order {
+            let row = &data.auto[route::next_auto_row(self, &data)?];
+            return Some((row.entry_id.clone(), row.model.clone()));
+        }
+        let ranked = route::ranked(self, &data, &route::Need::default());
+        ranked
+            .into_iter()
+            .find(|r| route::can_answer(self, &data, &r.entry_id, &r.model))
+            .map(|r| (r.entry_id, r.model))
     }
 
-    /// The listed window of a chat's model; for `auto`, the smallest of the Auto rows', so a
-    /// handoff fits whichever answers.
+    /// The model Auto would use now, by the provider's own name for it; for the picker's hint.
+    pub fn next_auto_model(&self) -> Option<String> {
+        Some(self.next_auto()?.1)
+    }
+
+    /// The listed window of a chat's model. For `auto` that of the model it would use now, as one
+    /// too small for a conversation is passed over; in the owner's order the smallest.
     pub fn context_window(&self, model: &str) -> Option<u64> {
+        if model == AUTO && self.store.read().routing != score::Mode::Order {
+            let (entry, model) = self.next_auto()?;
+            return self.model_info(&entry, &model)?.context_window;
+        }
         if model == AUTO {
             return self
                 .store
@@ -378,6 +437,8 @@ pub fn init(data_dir: &Path, on_change: Changed) {
         )
     });
     router.set_on_change(on_change);
+    router.live.store(true, std::sync::atomic::Ordering::SeqCst);
+    router.refresh_quality();
     router.refresh_stale();
 }
 
