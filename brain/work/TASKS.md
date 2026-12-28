@@ -9,6 +9,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-205 Central API connects your own router](tickets/in-progress/T-205-central-api-connects-a-router.md): our own router (T-193) is removed; your FreeLLMAPI does that job
 
 ## Open
+- [T-206 Remove the release start point after 0.1.16](tickets/open/T-206-remove-last-release-sha.md): else the notes of later releases can start at the wrong commit
 - [T-203 One unknown value resets all settings](tickets/open/T-203-settings-survive-unknown-values.md): the same cause as T-202, in `settings.json`
 - [T-191 The handoff text shows in the chat after a switch in Plan mode](tickets/open/T-191-handoff-text-after-plan-switch.md): the hidden context is part of the owner's message
 - [T-166 A pull request stays "failed" when its folder is gone](tickets/open/T-166-pull-request-without-its-folder.md): Central can only refresh it from inside the folder

@@ -18,6 +18,7 @@ Central's own router over 21 providers (T-193 to T-201) was slow and unreliable 
 - Chats and roster members made on the removed router move to Central API by themselves. The roster file is rewritten once, so Central 0.1.15 can read it again.
 - The owner's 19 provider keys of the removed router were deleted from Credential Manager on request (2026-12-28). Its `api-*.json` files in the app data are no longer read.
 - **Slim chats** (owner, 2026-12-28): a Claude Code chat opened with about 24,000 tokens, which Groq, Cloudflare and OVHcloud refused outright. On Central API it now gets the tools for files, commands and the web, the project's rules and the short chat guide. Left out: the owner's global rules, MCP servers, skills, subagents, the team's tools, auto memory and the longer guides. The answer limit is 16,000 tokens instead of 32,000, as Groq takes 16,384. The Rules list of such a chat shows only what it gets, and Settings says so. Other models keep the full start. Build-job workers on Central API only get the lower answer limit.
+- **Release notes:** Release Please lists every commit since 0.1.15, also reverted ones. `last-release-sha` in `.github/release-please-config.json` makes 0.1.16 start after #173. It must go after that release: [T-206](../open/T-206-remove-last-release-sha.md).
 - **Phone:** the state can be read; connecting and disconnecting ask for confirmation, like the other keys.
 
 ## Changes

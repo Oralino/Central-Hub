@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "last-release-sha": "6ba35605f9d19e501ca4f196ed9d97774ceaea1e",
   "release-type": "node",
   "include-component-in-tag": false,
   "bump-minor-pre-major": true,
