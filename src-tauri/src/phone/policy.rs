@@ -171,6 +171,7 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "get_provider_quotas"
         | "check_claude_quota"
         | "provider_statuses"
+        | "central_api_status"
         | "ram_overview"
         | "system_memory"
         | "model_memory_need"
@@ -204,6 +205,8 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         "save_settings"
         | "set_provider_key"
         | "delete_provider_key"
+        | "connect_central_api"
+        | "disconnect_central_api"
         | "tool_set_path"
         | "tool_clear_path"
         | "tool_install"
@@ -336,6 +339,7 @@ mod tests {
             "delete_chat",
             "save_settings",
             "set_provider_key",
+            "connect_central_api",
             "apply_change",
             "tool_set_path",
             "set_chat_worktree_setup",

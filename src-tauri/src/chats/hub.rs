@@ -85,6 +85,7 @@ pub struct HubChat {
     pub title: String,
     pub folder: Option<String>,
     /// A `LocalSource` id: `ollama`, `strata`, `freellm`, `anthropic` or `openai`.
+    #[serde(deserialize_with = "crate::providers::central_api::read_source")]
     pub source: String,
     pub model: String,
     pub created_ms: u64,

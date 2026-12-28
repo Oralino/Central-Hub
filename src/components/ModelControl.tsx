@@ -30,7 +30,7 @@ import { EFFORT_LABEL, ENGINE_LABEL, fitEffort, type ModelPick } from "./NewChat
 
 // The model button and its menu (T-089, brain/design/mockups/model-menu-proposal.html): a Model tab
 // (the hosted coding agents: Claude Code, Antigravity, more later), a Local tab (Ollama, Strata) and an
-// API tab (Anthropic API, OpenAI API, FreeLLM; T-096) on a rounded switch. Each provider is a group that opens in place, one at a time,
+// API tab (Central API, Anthropic API, OpenAI API; T-096, T-205) on a rounded switch. Each provider is a group that opens in place, one at a time,
 // so the card never grows a side panel or changes width. Options for the chosen model sit under the
 // list. It sits right of the message box, next to Send. Picking a model keeps the menu open so the
 // options can be set; Esc or a click outside closes it.
@@ -45,7 +45,7 @@ const CLAUDE_BLURB: Record<string, string> = {
 
 /** The providers each tab lists, in order. Local: runs on this PC. API: reached with a key or a hosted gateway. */
 const LOCAL_ORDER: LocalSourceId[] = ["ollama", "strata"];
-const API_ORDER: LocalSourceId[] = ["anthropic", "openai", "freellm"];
+const API_ORDER: LocalSourceId[] = ["freellm", "anthropic", "openai"];
 const PAID: LocalSourceId[] = ["anthropic", "openai"];
 
 type Tab = "model" | "local" | "api";
@@ -81,7 +81,7 @@ function sourceStatus(s: LocalSource): { on: boolean; text: string } {
     return { on, text: PAID.includes(s.id) ? why.replace(/^No key saved\..*/, "no key saved") : why };
   }
   if (PAID.includes(s.id)) return { on, text: "per token · key saved" };
-  if (s.id === "freellm") return { on, text: "free · hosted" };
+  if (s.id === "freellm") return { on, text: s.hint };
   return { on, text: s.id === "ollama" ? "running · free, on this PC" : "installed · free, on this PC" };
 }
 
@@ -142,11 +142,7 @@ export function ModelControl(props: ModelControlProps) {
   const baseLabel = triggerLabel ?? (family ? family.label : catalog ? "Pick a model" : "Models…");
   // The label is the model, then what qualifies it (a local source, or the effort). The chat box's
   // bottom row (composer/fitRow.ts) drops the second part first, then shows only an icon.
-  const qualifier = source
-    ? source.label.replace("FreeLLMAPI", "FreeLLM")
-    : family && family.efforts.length > 0 && effort
-      ? EFFORT_LABEL[effort]
-      : null;
+  const qualifier = source ? source.label : family && family.efforts.length > 0 && effort ? EFFORT_LABEL[effort] : null;
   // A label that already names the level the qualifier adds ("Gemini 4 Neon (Medium)", T-112) drops it; agy
   // writes some levels its own way ("XHigh" for "Extra high"), so they compare without case or spaces.
   const flat = (t: string) => t.toLowerCase().replace(/\s+/g, "");
@@ -247,6 +243,7 @@ function ProviderGroup({
   subtitle,
   hint,
   open,
+  checked,
   disabled,
   action,
   onToggle,
@@ -258,6 +255,8 @@ function ProviderGroup({
   /** Short text before the chevron: a model count, or "current". */
   hint?: ReactNode;
   open: boolean;
+  /** Set for a provider with one model (Central API): the row itself picks it, with a check when picked. */
+  checked?: boolean;
   /** A provider that is off: no chevron, no list, the action (Add key) instead. */
   disabled?: boolean;
   action?: ReactNode;
@@ -273,6 +272,7 @@ function ProviderGroup({
         const onHead = e.target === head;
         if (e.key === "ArrowRight" && onHead && !disabled) {
           e.preventDefault();
+          if (checked !== undefined) return;
           if (!open) onToggle();
           else e.currentTarget.querySelector<HTMLElement>('[data-group-body] [role^="menuitem"]')?.focus();
         } else if (e.key === "ArrowLeft" && open && !disabled) {
@@ -290,9 +290,10 @@ function ProviderGroup({
       >
         <button
           type="button"
-          role="menuitem"
+          role={checked === undefined ? "menuitem" : "menuitemradio"}
           data-group-head
-          aria-expanded={disabled ? undefined : open}
+          aria-checked={checked}
+          aria-expanded={disabled || checked !== undefined ? undefined : open}
           aria-disabled={disabled || undefined}
           tabIndex={-1}
           onClick={() => !disabled && onToggle()}
@@ -306,7 +307,8 @@ function ProviderGroup({
             {subtitle && <span className="block text-[12px] text-text-muted">{subtitle}</span>}
           </span>
           {!disabled && hint && <span className="shrink-0 text-[12px] text-text-muted">{hint}</span>}
-          {!disabled && (
+          {checked && <Icon name="check" size={14} className="shrink-0 text-text" />}
+          {!disabled && checked === undefined && (
             <Icon
               name="chev-r"
               size={12}
@@ -551,11 +553,25 @@ function LocalTab({
       ) : (
         sources.map((s) => {
           const st = sourceStatus(s);
+          const only = s.id === "freellm" ? s.models[0] : undefined;
+          if (only)
+            return (
+              <ProviderGroup
+                key={s.id}
+                provider={SOURCE_MARK[s.id]}
+                title={s.label}
+                subtitle={st.text}
+                hint={isCurrent(s, only) && !isSelected(s, only) ? "current" : undefined}
+                open={false}
+                checked={isSelected(s, only)}
+                onToggle={() => onPickLocal(s.id, only)}
+              />
+            );
           return (
             <ProviderGroup
               key={s.id}
               provider={SOURCE_MARK[s.id]}
-              title={s.label.replace("FreeLLMAPI", "FreeLLM")}
+              title={s.label}
               subtitle={st.text}
               hint={countLabel(s.models.length)}
               open={open === s.id}
@@ -595,6 +611,7 @@ function ProviderAction({
   onRecheck?: () => void;
 }) {
   const paid = PAID.includes(source.id);
+  const connect = source.id === "freellm" && !!source.note?.startsWith("Not connected");
   return (
     <button
       type="button"
@@ -602,12 +619,12 @@ function ProviderAction({
       tabIndex={-1}
       onClick={() => {
         close?.();
-        if (paid) openSettings("providers");
+        if (paid || connect) openSettings("providers");
         else onRecheck?.();
       }}
       className="shrink-0 rounded-sm px-1 text-[12px] text-text-secondary underline underline-offset-2 outline-none hover:text-text focus-visible:shadow-focus"
     >
-      {paid ? "Add key" : "Check again"}
+      {paid ? "Add key" : connect ? "Connect" : "Check again"}
     </button>
   );
 }
@@ -643,9 +660,7 @@ function LocalOptions({
 
   return (
     <div className="mt-1 border-t border-line">
-      <OptionsTitle>
-        Options for {model} · {source.label}
-      </OptionsTitle>
+      <OptionsTitle>Options for {source.id === "freellm" ? source.label : `${model} (${source.label})`}</OptionsTitle>
       {source.engines.length > 1 && (
         <OptionRow label="Runs as">
           {source.engines.map((e) => (

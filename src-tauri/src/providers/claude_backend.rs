@@ -28,7 +28,8 @@ impl Backend {
         match id {
             "anthropic" => Some(Backend::AnthropicApi),
             "ollama" => Some(Backend::Ollama),
-            "freellm" => Some(Backend::FreeLlm),
+            // "router" is a chat from the removed own router (T-205).
+            "freellm" | "router" => Some(Backend::FreeLlm),
             "strata" => Some(Backend::Strata),
             _ => None,
         }
@@ -114,6 +115,11 @@ pub fn apply(
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(),
             "1".into(),
         ));
+    }
+    if backend == Backend::FreeLlm {
+        // Auto mode asks the server to review tool calls, which a router can't: Claude Code then
+        // checks them itself (FreeLLMAPI's and OmniRoute's own setup do the same).
+        env.push(("CLAUDE_CODE_AUTO_MODE_SERVER".into(), "0".into()));
     }
     ask_with_block_when_simple(cmd, &env);
     cmd.env = env;

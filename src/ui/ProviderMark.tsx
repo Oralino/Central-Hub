@@ -8,7 +8,6 @@ import claudeCode from "../assets/providers/claude-code.svg";
 import claude from "../assets/providers/claude.svg";
 import codexDark from "../assets/providers/codex-on-dark.svg";
 import codexLight from "../assets/providers/codex-on-light.svg";
-import freellm from "../assets/providers/freellm.svg";
 import hubDark from "../assets/providers/hub-on-dark.svg";
 import hubLight from "../assets/providers/hub-on-light.svg";
 import ollamaDark from "../assets/providers/ollama-on-dark.svg";
@@ -40,8 +39,9 @@ const LOGO: Record<Provider, Logo> = {
   codex: { dark: codexDark, light: codexLight, name: "Codex" },
   openAi: { dark: codexDark, light: codexLight, name: "OpenAI" },
   strata: { dark: strata, light: strata, name: "Strata" },
-  freellm: { dark: freellm, light: freellm, name: "FreeLLM" },
-  freeLlmApi: { dark: freellm, light: freellm, name: "FreeLLM" },
+  // Central API: the router the owner connected, so Central's own mark (T-205).
+  freellm: { dark: hubDark, light: hubLight, name: "Central API" },
+  freeLlmApi: { dark: hubDark, light: hubLight, name: "Central API" },
   hub: { dark: hubDark, light: hubLight, name: "Hub" },
 };
 

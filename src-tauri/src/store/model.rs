@@ -33,6 +33,8 @@ pub enum ProviderKind {
     Ollama,
     Strata,
     Antigravity,
+    /// Central API: the connected router. `router` is what the removed own router wrote (T-205).
+    #[serde(alias = "router")]
     FreeLlmApi,
 }
 

@@ -421,7 +421,7 @@ export interface ModelCatalog {
   codex: ModelFamily[];
   /** Why the Codex list is empty */
   codexError: string | null;
-  /** Local · API sources (T-033): Ollama, Strata, FreeLLMAPI, Anthropic API, OpenAI API */
+  /** Local · API sources (T-033): Ollama, Strata, Central API (id freellm), Anthropic API, OpenAI API */
   local: LocalSource[];
 }
 

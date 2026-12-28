@@ -6,6 +6,7 @@ pub mod anthropic_api;
 pub mod antigravity;
 pub mod antigravity_acp;
 pub mod api_models;
+pub mod central_api;
 pub mod chat_guide;
 pub mod claude_backend;
 pub mod claude_cli;
@@ -692,11 +693,10 @@ pub fn provider_statuses_with(
         },
         ProviderStatus {
             id: "freellm".into(),
-            label: "FreeLLMAPI".into(),
+            label: central_api::LABEL.into(),
             kind: ProviderKind::Local,
             available: freellm_status.running,
-            configured: freellm_status.running
-                || freellm_key.as_ref().is_some_and(|k| k.configured),
+            configured: !freellm_url.is_empty(),
             masked_key: freellm_key.and_then(|k| k.masked),
             // The token problem beats the URL: it's the one thing the owner must fix (T-033).
             detail: Some(
@@ -734,7 +734,7 @@ pub async fn provider_statuses() -> Result<Vec<ProviderStatus>, String> {
                 ollama::DEFAULT_BASE_URL,
                 strata_bin.as_deref(),
                 strata::DEFAULT_BASE_URL,
-                freellm::DEFAULT_BASE_URL,
+                &central_api::base_url(),
             ))
         })
         .await
@@ -963,6 +963,11 @@ pub(crate) mod http {
             ));
         }
         Ok(parsed)
+    }
+
+    /// The rules of `parse_url` for an address the owner typed. Called by `central_api`.
+    pub(super) fn check_address(url: &str) -> Result<(), String> {
+        parse_url(url).map(|_| ())
     }
 
     /// True for `localhost`, `127.x.x.x` and `::1`. Called by `parse_url`.
@@ -2292,7 +2297,7 @@ mod tests {
         assert_eq!(ollama.models, vec!["qwen3:8b"]);
 
         let freellm = statuses.iter().find(|s| s.id == "freellm").unwrap();
-        assert_eq!(freellm.label, "FreeLLMAPI");
+        assert_eq!(freellm.label, "Central API");
         assert_eq!(freellm.kind, ProviderKind::Local);
         assert!(freellm.available);
         assert!(freellm.configured);

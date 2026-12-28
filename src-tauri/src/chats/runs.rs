@@ -2689,7 +2689,7 @@ pub(crate) fn current_local_sources(roots: &Roots, only: Option<&str>) -> Vec<Lo
         crate::providers::ollama::DEFAULT_BASE_URL,
         crate::providers::strata::find_strata().as_deref(),
         crate::providers::strata::DEFAULT_BASE_URL,
-        crate::providers::freellm::DEFAULT_BASE_URL,
+        &crate::providers::central_api::base_url(),
     );
     // What each saved key can use, from the API's free model list (T-131).
     for s in statuses
@@ -2742,6 +2742,42 @@ fn format_gb(bytes: u64) -> String {
         }
     } else {
         format!("{} MB", (bytes as f64 / 1_048_576.0).round() as u64)
+    }
+}
+
+/// The picker's Central API entry: the connected router with its one model, or why it can't be
+/// used. Called by `local_sources`.
+fn central_api(status: Option<&crate::providers::ProviderStatus>) -> LocalSource {
+    use crate::providers::{central_api, freellm};
+    let up = status.is_some_and(|s| s.available);
+    let detail = status.and_then(|s| s.detail.as_deref());
+    let router = central_api::current().map_or("The router", |c| c.router.name());
+    let note = if up {
+        None
+    } else if detail == Some(freellm::NEEDS_TOKEN) {
+        Some(freellm::NEEDS_TOKEN.into())
+    } else if !status.is_some_and(|s| s.configured) {
+        Some(central_api::NOT_CONNECTED.into())
+    } else {
+        Some(format!("{router} isn't running."))
+    };
+    LocalSource {
+        id: "freellm".into(),
+        label: central_api::LABEL.into(),
+        hint: format!("Through {router}, which picks the model"),
+        models: if up {
+            vec![ModelFamily {
+                id: central_api::AUTO.into(),
+                label: "Auto".into(),
+                efforts: Vec::new(),
+            }]
+        } else {
+            Vec::new()
+        },
+        note,
+        engines: vec![Engine::ClaudeCode, Engine::Plain],
+        tools_note: None,
+        model_details: Default::default(),
     }
 }
 
@@ -2815,23 +2851,7 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
                 "Strata isn't installed.".into()
             },
         ),
-        local(
-            "freellm",
-            "FreeLLMAPI",
-            "free",
-            // Up but refusing the hub reads as such, not as "not running".
-            if find("freellm").and_then(|s| s.detail.as_deref())
-                == Some(crate::providers::freellm::NEEDS_TOKEN)
-            {
-                "It's running but refused the hub. Add its access token in Settings > Providers."
-                    .into()
-            } else {
-                format!(
-                    "FreeLLMAPI isn't running at {}.",
-                    crate::providers::freellm::DEFAULT_BASE_URL.trim_start_matches("http://")
-                )
-            },
-        ),
+        central_api(find("freellm")),
         paid(
             "anthropic",
             "Anthropic API",
@@ -5442,7 +5462,12 @@ mod tests {
             s[1].note.as_deref(),
             Some("Strata isn't serving a model. Start one in Strata.")
         );
-        assert_eq!(s[2].note.as_deref(), Some("FreeLLMAPI has no models yet."));
+        // The router chooses, so it is one model whatever it lists.
+        assert_eq!(
+            (s[2].label.as_str(), s[2].note.as_deref()),
+            ("Central API", None)
+        );
+        assert_eq!(s[2].models[0].id, "auto");
         assert_eq!(s[3].models.len(), ANTHROPIC_API_MODELS.len());
         let mut live = statuses.clone();
         live[3].models = vec!["claude-next-9".into()];
@@ -5470,11 +5495,18 @@ mod tests {
                 .note
                 .as_deref()
                 .unwrap()
-                .contains("access token")
+                .contains("refused the key")
         );
         let none = local_sources(&[]);
         assert_eq!(none[0].note.as_deref(), Some("Ollama isn't running."));
         assert_eq!(none[1].note.as_deref(), Some("Strata isn't installed."));
+        assert!(
+            none[2]
+                .note
+                .as_deref()
+                .unwrap()
+                .contains("Connect your router")
+        );
     }
 
     fn chat(tool: Tool, folder: Option<&Path>) -> ChatSummary {

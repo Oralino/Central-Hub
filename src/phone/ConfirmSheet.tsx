@@ -56,6 +56,8 @@ const ACTIONS: Record<string, [title: string, detail: string]> = {
   delete_roster: ["Delete this team?", "It is removed from the Roster."],
   save_settings: ["Save these settings?", "They change how Central works on your PC."],
   set_provider_key: ["Save this API key?", "It is kept in Windows Credential Manager on your PC."],
+  connect_central_api: ["Connect this router?", "Chats, jobs and rosters use it as Central API."],
+  disconnect_central_api: ["Disconnect the router?", "Its key is deleted, and Central API stops working."],
   delete_provider_key: ["Remove this API key?", "Models that need it stop working."],
   tool_set_path: ["Change where this tool is?", "Your PC runs the program at the new place."],
   tool_clear_path: ["Forget where this tool is?", "Central looks for it again."],

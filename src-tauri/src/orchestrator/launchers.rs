@@ -25,7 +25,7 @@ use crate::providers::credentials::{CredentialStore, load_provider_key};
 use crate::providers::process::{self, CliCommand, Limits};
 use crate::providers::strata::{self, StrataHarness};
 use crate::providers::{
-    Effort, PermissionMode, RunningTask, antigravity, claude_cli, freellm, ollama, openai,
+    Effort, PermissionMode, RunningTask, antigravity, claude_cli, ollama, openai,
 };
 use crate::rules::deliver::{check_job_fit, text_for, with_rules};
 use crate::rules::{Audience, Loads};
@@ -377,7 +377,13 @@ impl RealLauncher {
                 )
                 .with_ollama_context((self.mode)().ollama_context),
             )),
-            Backend::FreeLlm => compat(&freellm::normalize_base_url(None), Some("freellm")),
+            Backend::FreeLlm => {
+                let base = crate::providers::central_api::base_url();
+                if base.is_empty() {
+                    return Err(crate::providers::central_api::NOT_CONNECTED.into());
+                }
+                compat(&base, Some("freellm"))
+            }
             // The URL Strata reports for this PC; its default when that can't be read.
             Backend::Strata => {
                 let base = self

@@ -49,6 +49,7 @@ const ASYNC_COMMANDS: &[&str] = &[
     "browser_dev_drain",
     "browser_go",
     "browser_open",
+    "central_api_status",
     "check_for_update",
     "check_team",
     "claude_artifact_source",
@@ -59,9 +60,11 @@ const ASYNC_COMMANDS: &[&str] = &[
     "claude_web_go",
     "claude_web_open",
     "claude_web_open_external",
+    "connect_central_api",
     "copy_antigravity_chat",
     "delete_chat",
     "delete_provider_key",
+    "disconnect_central_api",
     "install_update",
     "list_archived_chats",
     "list_chats",
@@ -169,6 +172,7 @@ pub fn run() {
                 data_dir.clone(),
             ));
             app.manage(store::StoreState::new(data_dir.clone()));
+            providers::central_api::init(&data_dir);
             app.manage(artifacts::preview::PreviewState::default());
             app.manage(artifacts::ArtifactsState::new(&data_dir));
             // Shells for terminal artifacts (T-076): none exist until the owner opens one.
@@ -513,6 +517,9 @@ pub fn run() {
             usage::get_provider_quotas,
             usage::check_claude_quota,
             providers::provider_statuses,
+            providers::central_api::central_api_status,
+            providers::central_api::connect_central_api,
+            providers::central_api::disconnect_central_api,
             tools::tool_setup_statuses,
             tools::tool_set_path,
             tools::tool_clear_path,

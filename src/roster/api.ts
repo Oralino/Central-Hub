@@ -110,12 +110,12 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   },
   freeLlmApi: {
     kind: "freeLlmApi",
-    label: "FreeLLMAPI",
+    label: "Central API",
     billed: false,
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],
-    fallbackModels: ["auto", "gemini-2.5-pro", "deepseek-r1"],
-    note: "Routes non-private prompts to http://127.0.0.1:31415. Avoid sending private code or secrets.",
+    fallbackModels: ["auto"],
+    note: "The router you connected picks the model. Free models may keep what you send, so leave private code out.",
   },
   ollama: {
     kind: "ollama",

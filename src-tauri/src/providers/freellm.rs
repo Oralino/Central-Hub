@@ -1,4 +1,5 @@
-//! FreeLLMAPI local gateway adapter (`http://127.0.0.1:31415`):
+//! The adapter for the router connected as Central API (`central_api`), FreeLLMAPI or OmniRoute,
+//! which offer the same two APIs (T-205):
 //! - Status & model discovery via `GET /v1/models`
 //! - Optional gateway bearer token from `CredentialStore` (`CentralHub:freellm`)
 //! - Harness A worker-only env builder (`ANTHROPIC_BASE_URL=http://127.0.0.1:31415`)
@@ -23,9 +24,9 @@ use super::{
 
 pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:31415";
 
-/// Why FreeLLMAPI is unusable when it answers 401 or 403; shown in Settings and the picker.
+/// Why the router is unusable when it answers 401 or 403; shown in Settings and the picker.
 pub const NEEDS_TOKEN: &str =
-    "FreeLLMAPI is running but refused the hub. Add its access token in Settings > Providers.";
+    "The router is running but refused the key. Enter it again in Settings > Providers.";
 
 /// Health and model list result from `GET /v1/models`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -48,8 +49,8 @@ pub fn normalize_base_url(base_url: Option<&str>) -> String {
 
 /// Parses OpenAI-compatible `GET /v1/models` JSON (`{"data":[{"id":"..."}]}`).
 pub fn parse_models(body: &str) -> Result<Vec<String>, String> {
-    let v: Value = serde_json::from_str(body)
-        .map_err(|e| format!("Invalid FreeLLMAPI /v1/models JSON: {e}"))?;
+    let v: Value =
+        serde_json::from_str(body).map_err(|e| format!("its model list can't be read: {e}"))?;
     let mut out = Vec::new();
     if let Some(data) = v["data"].as_array() {
         for item in data {
@@ -73,7 +74,7 @@ pub fn parse_models(body: &str) -> Result<Vec<String>, String> {
         }
         return Ok(out);
     }
-    Err("FreeLLMAPI /v1/models response is missing 'data' array.".into())
+    Err("its model list is missing".into())
 }
 
 /// Queries `GET /v1/models` against `base_url` with an optional bearer token from `store`.
@@ -82,18 +83,29 @@ pub fn check_status(
     store: Option<&dyn CredentialStore>,
     timeout: Duration,
 ) -> FreeLlmStatus {
+    if base_url.trim().is_empty() {
+        return FreeLlmStatus {
+            running: false,
+            models: Vec::new(),
+            error: Some(super::central_api::NOT_CONNECTED.into()),
+        };
+    }
     let token: Option<SecretString> = store
         .and_then(|s| load_provider_key(s, "freellm").ok())
         .flatten();
+    probe(base_url, token.as_ref(), timeout)
+}
+
+/// Asks the router for its models with this key. Called by `check_status` and `central_api`.
+pub fn probe(base_url: &str, token: Option<&SecretString>, timeout: Duration) -> FreeLlmStatus {
     let url = endpoint_url(&normalize_base_url(Some(base_url)), "/models");
-    let auth = token.as_ref().map(|t| format!("Bearer {}", t.expose()));
+    let auth = token.map(|t| format!("Bearer {}", t.expose()));
     let mut headers = Vec::new();
     if let Some(ref value) = auth {
         headers.push(("authorization", value.as_str()));
     }
     let res = get_json(&url, &headers, timeout);
     drop(auth);
-    drop(token);
 
     match res {
         Ok((200..=299, bytes)) => {
@@ -120,7 +132,7 @@ pub fn check_status(
         Ok((status, _)) => FreeLlmStatus {
             running: false,
             models: Vec::new(),
-            error: Some(format!("FreeLLMAPI returned HTTP {status}")),
+            error: Some(format!("HTTP {status}")),
         },
         Err(e) => FreeLlmStatus {
             running: false,
@@ -146,6 +158,11 @@ pub fn harness_a_env_from_store(
     base_url: Option<&str>,
     store: &dyn CredentialStore,
 ) -> Result<Vec<(String, String)>, String> {
+    let connected = super::central_api::base_url();
+    let base_url = base_url.or((!connected.is_empty()).then_some(connected.as_str()));
+    if base_url.is_none() {
+        return Err(super::central_api::NOT_CONNECTED.into());
+    }
     let token = load_provider_key(store, "freellm")?;
     Ok(harness_a_env(
         base_url,
@@ -180,7 +197,7 @@ pub struct FreeLlmConfig {
 impl Default for FreeLlmConfig {
     fn default() -> Self {
         Self {
-            base_url: DEFAULT_BASE_URL.to_string(),
+            base_url: super::central_api::base_url(),
             system: None,
             idle_timeout: Duration::from_secs(30 * 60),
         }
@@ -232,6 +249,12 @@ impl Provider for FreeLlmProvider {
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancel_slot = Arc::new(CancelSlot::default());
 
+        if self.config.base_url.trim().is_empty() {
+            let _ = tx.send(ProviderEvent::Failed {
+                error: super::central_api::NOT_CONNECTED.into(),
+            });
+            return RunningTask::new(rx, Box::new(|| {}));
+        }
         let token = match load_provider_key(self.store.as_ref(), "freellm") {
             Ok(opt) => opt,
             Err(e) => {

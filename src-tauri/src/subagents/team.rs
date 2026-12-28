@@ -72,7 +72,7 @@ fn provider_label(p: ProviderKind) -> &'static str {
         ProviderKind::Ollama => "Ollama",
         ProviderKind::Strata => "Strata",
         ProviderKind::Antigravity => "Antigravity",
-        ProviderKind::FreeLlmApi => "FreeLLMAPI",
+        ProviderKind::FreeLlmApi => "Central API",
     }
 }
 

@@ -142,7 +142,7 @@ const mockStatuses: ProviderStatus[] = [
   },
   {
     id: "freellm",
-    label: "FreeLLMAPI",
+    label: "Central API",
     kind: "local",
     available: true,
     configured: true,

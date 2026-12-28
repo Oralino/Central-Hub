@@ -26,7 +26,7 @@ impl ChatBackend {
         let source = match self.source.as_str() {
             "ollama" => "Ollama",
             "strata" => "Strata",
-            "freellm" => "FreeLLMAPI",
+            "freellm" => crate::providers::central_api::LABEL,
             "anthropic" => "Anthropic API",
             "openai" => "OpenAI API",
             other => other,
@@ -45,7 +45,13 @@ pub struct Backends {
 impl Backends {
     /// Loads the file; a missing or corrupt one starts empty (see `JsonFile`).
     pub fn load(data_dir: &Path) -> Self {
-        let (file, map) = JsonFile::open(data_dir.join("chat-backends.json"));
+        let (file, mut map) =
+            JsonFile::open::<HashMap<String, ChatBackend>>(data_dir.join("chat-backends.json"));
+        // Chats on the removed own router go on over the connected one, which has other models.
+        for b in map.values_mut().filter(|b| b.source == "router") {
+            b.source = crate::providers::central_api::source_now(std::mem::take(&mut b.source));
+            b.model = crate::providers::central_api::AUTO.into();
+        }
         Self {
             file,
             map: Mutex::new(map),
@@ -93,6 +99,16 @@ impl Backends {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_from_the_removed_router_moves_to_central_api() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = r#"{"s1":{"source":"router","model":"groq/llama"}}"#;
+        std::fs::write(dir.path().join("chat-backends.json"), old).unwrap();
+        let b = Backends::load(dir.path()).get("s1").unwrap();
+        assert_eq!((b.source.as_str(), b.model.as_str()), ("freellm", "auto"));
+        assert_eq!(b.label(), "auto via Central API");
+    }
 
     #[test]
     fn round_trip_and_labels() {

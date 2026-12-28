@@ -377,6 +377,20 @@ export async function themeBackgroundUrl(file: string): Promise<string> {
 export const listSystemFonts = () => invoke<string[]>("list_system_fonts");
 
 export const providerStatuses = () => invoke<ProviderStatus[]>("provider_statuses");
+/** The router connected as Central API (T-205). */
+export type RouterKind = "freellmapi" | "omniroute";
+export interface CentralApiView {
+  connection: { router: RouterKind; address: string } | null;
+  maskedKey: string | null;
+  modelCount: number;
+  /** Why it can't be used right now; null when it works or none is connected. */
+  problem: string | null;
+}
+export const centralApiStatus = () => invoke<CentralApiView>("central_api_status");
+/** Checks the router first: nothing is saved when it doesn't answer or refuses the key. */
+export const connectCentralApi = (router: RouterKind, address: string, key: string | null) =>
+  invoke<CentralApiView>("connect_central_api", { router, address, key });
+export const disconnectCentralApi = () => invoke<CentralApiView>("disconnect_central_api");
 export const toolSetupStatuses = () => invoke<ToolSetupStatus[]>("tool_setup_statuses");
 export const toolSetPath = (id: ToolId, path: string) => invoke<ToolSetupStatus>("tool_set_path", { id, path });
 export const toolClearPath = (id: ToolId) => invoke<ToolSetupStatus>("tool_clear_path", { id });

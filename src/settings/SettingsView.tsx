@@ -48,6 +48,7 @@ import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./Custo
 import { TextSettingsPage } from "./TextSettings";
 import { WorktreeFolderCard } from "./WorktreeFolderCard";
 import { GithubAccountsCard } from "./GithubAccountsCard";
+import { CentralApiSection } from "./CentralApiSection";
 import { RoutingRules } from "./RoutingRules";
 import { ToolsSection } from "./ToolsSection";
 import { RulesSettingsPage } from "./RulesSettings";
@@ -143,8 +144,7 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: "custom", label: "Custom" },
 ];
 
-type CanonicalProviderId =
-  "claude" | "antigravity" | "anthropic" | "openai" | "ollama" | "strata" | "freellm" | "codex";
+type CanonicalProviderId = "claude" | "antigravity" | "anthropic" | "openai" | "ollama" | "strata" | "codex";
 
 const PROVIDER_ORDER: CanonicalProviderId[] = [
   "claude",
@@ -153,7 +153,6 @@ const PROVIDER_ORDER: CanonicalProviderId[] = [
   "openai",
   "ollama",
   "strata",
-  "freellm",
   "codex",
 ];
 
@@ -176,9 +175,6 @@ function canonicalId(raw: string): CanonicalProviderId | null {
       return "ollama";
     case "strata":
       return "strata";
-    case "freellm":
-    case "freellmapi":
-      return "freellm";
     case "codex":
     case "codexcli":
       return "codex";
@@ -253,17 +249,6 @@ function defaultProviderFallback(id: CanonicalProviderId): ProviderStatus {
         configured: false,
         maskedKey: null,
         detail: "http://127.0.0.1:8080",
-        models: [],
-      };
-    case "freellm":
-      return {
-        id: "freellm",
-        label: "FreeLLMAPI",
-        kind: "local",
-        available: false,
-        configured: false,
-        maskedKey: null,
-        detail: "http://127.0.0.1:31415",
         models: [],
       };
     case "codex":
@@ -427,7 +412,7 @@ export default function SettingsView({
 
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [checkingProviders, setCheckingProviders] = useState(false);
-  const [openKeyForm, setOpenKeyForm] = useState<"anthropic" | "openai" | "freellm" | null>(null);
+  const [openKeyForm, setOpenKeyForm] = useState<"anthropic" | "openai" | null>(null);
   const [savingKeyFor, setSavingKeyFor] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
@@ -700,7 +685,7 @@ export default function SettingsView({
     }
   }
 
-  async function handleSaveKey(providerId: "anthropic" | "openai" | "freellm", label: string, rawKey: string) {
+  async function handleSaveKey(providerId: "anthropic" | "openai", label: string, rawKey: string) {
     setSavingKeyFor(providerId);
     setError(null);
     try {
@@ -739,7 +724,7 @@ export default function SettingsView({
     }
   }
 
-  async function handleRemoveKey(providerId: "anthropic" | "openai" | "freellm", label: string) {
+  async function handleRemoveKey(providerId: "anthropic" | "openai", label: string) {
     setSavingKeyFor(providerId);
     setError(null);
     try {
@@ -785,7 +770,8 @@ export default function SettingsView({
       if (canon) {
         byCanonical.set(canon, p);
       } else {
-        extras.push(p);
+        // Central API has its own section above (T-205).
+        if (p.id !== "freellm") extras.push(p);
       }
     }
 
@@ -1560,8 +1546,9 @@ export default function SettingsView({
                 </section>
               )}
 
+              {section === "providers" && <CentralApiSection onChanged={() => void loadProviders()} />}
               {section === "providers" && (
-                <section className="space-y-2.5">
+                <section className="mt-6 space-y-2.5">
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0 flex-1">
                       <SectionHeader title="Providers" />
@@ -1795,79 +1782,6 @@ export default function SettingsView({
                                 <option value="never">Never</option>
                               </select>
                             </div>
-                          </div>
-                        );
-                      }
-
-                      if (canon === "freellm") {
-                        const isOpen = openKeyForm === "freellm";
-                        return (
-                          <div key={canon} className="space-y-2.5 p-3.5">
-                            <div className="flex items-start justify-between gap-4">
-                              <div className="space-y-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <ProviderChip provider="freellm">FreeLLMAPI</ProviderChip>
-                                  <span
-                                    className={`inline-flex items-center gap-1.5 text-[12px] ${
-                                      status.available ? "text-text-secondary" : "text-text-muted"
-                                    }`}
-                                  >
-                                    <span
-                                      className={`size-[7px] rounded-full ${
-                                        status.available ? "bg-success" : "bg-text-muted"
-                                      }`}
-                                    />
-                                    {status.available ? "Running · Free cloud gateway" : "Gateway stopped"}
-                                    {status.configured && status.maskedKey && (
-                                      <span className="text-text-muted">
-                                        · Token (<span className="font-mono text-[11px]">{status.maskedKey}</span>)
-                                      </span>
-                                    )}
-                                  </span>
-                                </div>
-                                <div className="text-[11px] text-text-muted">
-                                  Endpoint:{" "}
-                                  <span className="font-mono text-text-secondary">
-                                    {status.detail ?? "http://127.0.0.1:31415"}
-                                  </span>
-                                  {status.models.length > 0 && (
-                                    <>
-                                      {" "}
-                                      · Models: <span className="font-mono">{status.models.join(", ")}</span>
-                                    </>
-                                  )}
-                                </div>
-                                <div className="inline-block rounded-md bg-warning-tint px-2 py-0.5 text-[11px] text-warning">
-                                  Non-private text leaves this PC via the free cloud gateway. Do not use for private
-                                  code or secrets. Optional token stored in{" "}
-                                  <span className="font-mono">CentralHub:freellm</span>.
-                                </div>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                <Button size="sm" onClick={() => setOpenKeyForm(isOpen ? null : "freellm")}>
-                                  {status.configured ? "Update token" : "Add token"}
-                                </Button>
-                                {status.configured && (
-                                  <Button
-                                    variant="danger"
-                                    size="sm"
-                                    disabled={savingKeyFor === "freellm"}
-                                    onClick={() => handleRemoveKey("freellm", "FreeLLMAPI token")}
-                                  >
-                                    Remove
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                            {isOpen && (
-                              <CredentialForm
-                                placeholder="Optional gateway bearer token"
-                                saveLabel="Save token"
-                                saving={savingKeyFor === "freellm"}
-                                onSave={(raw) => handleSaveKey("freellm", "FreeLLMAPI token", raw)}
-                                onCancel={() => setOpenKeyForm(null)}
-                              />
-                            )}
                           </div>
                         );
                       }

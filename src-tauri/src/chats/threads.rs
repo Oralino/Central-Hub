@@ -34,6 +34,10 @@ pub struct Segment {
     pub chat_id: String,
     pub model: String,
     pub model_label: String,
+    #[serde(
+        default,
+        deserialize_with = "crate::providers::central_api::read_source_opt"
+    )]
     pub source: Option<String>,
     pub engine: Option<Engine>,
     pub effort: Option<Effort>,

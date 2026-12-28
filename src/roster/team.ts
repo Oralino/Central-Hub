@@ -35,7 +35,7 @@ export function memberNote(a: AgentSpec, status: MemberStatus | null): { text: s
   if (PROVIDER_META[a.provider].billed) return { text: "$ per use", warn: false };
   if (status.quotaLeft !== null) return { text: `${Math.round(status.quotaLeft)}% quota left`, warn: false };
   if (a.provider === "ollama" || a.provider === "strata") return { text: "On this PC", warn: false };
-  return { text: a.provider === "freeLlmApi" ? "Free gateway" : "Ready", warn: false };
+  return { text: a.provider === "freeLlmApi" ? "Central API" : "Ready", warn: false };
 }
 
 /** The members the Roster's answer names: each is in one list only, the worst first. */

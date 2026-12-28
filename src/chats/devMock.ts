@@ -706,7 +706,7 @@ function targetLabel(target: SwitchTarget): string {
     const names: Record<LocalSourceId, string> = {
       ollama: "Ollama",
       strata: "Strata",
-      freellm: "FreeLLMAPI",
+      freellm: "Central API",
       anthropic: "Anthropic API",
       openai: "OpenAI API",
     };
@@ -844,9 +844,13 @@ export const switchChatModel = (
   const activeTool: ChatTool = target.source ? (target.engine === "plain" ? "hub" : "claudeCode") : target.tool;
   const activeVia = target.source
     ? `${target.model} via ${
-        { ollama: "Ollama", strata: "Strata", freellm: "FreeLLMAPI", anthropic: "Anthropic API", openai: "OpenAI API" }[
-          target.source
-        ]
+        {
+          ollama: "Ollama",
+          strata: "Strata",
+          freellm: "Central API",
+          anthropic: "Anthropic API",
+          openai: "OpenAI API",
+        }[target.source]
       }`
     : null;
   const handoff = buildMockHandoff(tool, id, target);
@@ -996,12 +1000,9 @@ export const listModels = (): Promise<ModelCatalog> =>
         },
         {
           id: "freellm",
-          label: "FreeLLMAPI",
-          hint: "free",
-          models: [
-            { id: "auto", label: "auto", efforts: [] },
-            { id: "fast", label: "fast", efforts: [] },
-          ],
+          label: "Central API",
+          hint: "Through FreeLLMAPI, which picks the model",
+          models: [{ id: "auto", label: "Auto", efforts: [] }],
           note: null,
           engines: ["claudeCode", "plain"],
           toolsNote: null,
