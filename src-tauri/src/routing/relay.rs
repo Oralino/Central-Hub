@@ -41,8 +41,16 @@ const STREAM_IDLE: Duration = Duration::from_secs(5 * 60);
 /// How long Central API waits for a model's first words while another one could still answer: some
 /// take a request and then say nothing for minutes.
 const FIRST_WORDS: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 45 });
+/// The same for a model that never answered here: most of the silent ones are these (T-201).
+const FIRST_WORDS_UNTRIED: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 20 });
 /// The same for an answer that isn't streamed, which comes only when it is complete.
 const FIRST_WHOLE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3 * 60 });
+const FIRST_WHOLE_UNTRIED: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 90 });
+/// While another model could still answer, the start of a stream is kept back until it has this
+/// many characters or its next piece comes after this time: some providers send "The selected model is temporarily
+/// unavailable" as text and the error only after it (T-201).
+const HOLD_CHARS: usize = 200;
+const HOLD_TIME: Duration = Duration::from_secs(3);
 /// An answer that isn't streamed arrives only when it is complete.
 const WHOLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How much of a provider's failure is told in the sentence that names what was tried.
@@ -266,7 +274,6 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
     // Keys moved behind others in scored Auto modes (402).
     let mut defer_key = HashSet::<(&str, &str)>::new();
     let mut limited_by_entry = HashMap::<&str, usize>::new();
-    let mut no_credit_by_key = HashMap::<(&str, &str), usize>::new();
     let mut put_back = HashSet::<(usize, &str)>::new();
     let mut attempts: usize = 0;
     while let Some(c) = queue.pop_front() {
@@ -277,16 +284,6 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             continue;
         }
         let key_pair = (c.entry_id.as_str(), c.key_id.as_str());
-        // Two 402s on the same key in one request means this key can't pay for these models.
-        if plan.auto && no_credit_by_key.get(&key_pair).copied().unwrap_or(0) >= 2 {
-            only_rejected = false;
-            skipped.push(Skip {
-                label: c.label.clone(),
-                why: "needs credit or a paid plan".into(),
-                retry_at: None,
-            });
-            continue;
-        }
         // An earlier row may have just put this key (or its paid models) to rest.
         let before = router.health.model_status(&c.entry_id, &c.key_id, &c.model);
         if let Some(why) = route::status_reason(&before) {
@@ -318,11 +315,6 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             && queue.iter().any(|o| {
                 o.row != c.row
                     && !rejected_rows.contains(&o.row)
-                    && no_credit_by_key
-                        .get(&(o.entry_id.as_str(), o.key_id.as_str()))
-                        .copied()
-                        .unwrap_or(0)
-                        < 2
                     && route::status_reason(&router.health.model_status(
                         &o.entry_id,
                         &o.key_id,
@@ -352,8 +344,9 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             Failure::Unavailable(_) => {
                 defer_entry.insert(&c.entry_id);
             }
+            // Only moved back, never dropped: a provider that doesn't mark its free models can
+            // still have some that answer.
             Failure::NoCredit => {
-                *no_credit_by_key.entry(key_pair).or_default() += 1;
                 defer_key.insert(key_pair);
             }
             Failure::Limited(_) => {
@@ -580,11 +573,20 @@ fn attempt(
         }
         attempt
     };
+    let tried = router.scores.has_answered(&c.entry_id, &c.model);
     if !stream {
-        let patience = others.then_some(FIRST_WHOLE);
+        let patience = others.then_some(if tried {
+            FIRST_WHOLE
+        } else {
+            FIRST_WHOLE_UNTRIED
+        });
         return done(whole(client, router, ask, c, &chat, patience, cancel));
     }
-    let patience = others.then_some(FIRST_WORDS);
+    let patience = others.then_some(if tried {
+        FIRST_WORDS
+    } else {
+        FIRST_WORDS_UNTRIED
+    });
     let first = streamed(client, router, ask, c, &chat, patience, cancel);
     let refused_options = matches!(
         &first,
@@ -731,7 +733,28 @@ impl Translator {
     }
 }
 
-/// Whether a streamed answer began in time: set once, by its first chunk or by the watchdog
+/// How many characters of text or thinking a stream chunk brings, and whether it calls a tool.
+/// Providers name and shape these differently (some send a list of parts), so everything in the
+/// delta but the role counts. Called by `Streaming::line`.
+fn said_in(chunk: &Value) -> (usize, bool) {
+    let Some(delta) = chunk["choices"][0]["delta"].as_object() else {
+        return (0, false);
+    };
+    let size = |v: &Value| match v {
+        Value::String(s) => s.chars().count(),
+        Value::Array(l) if !l.is_empty() => v.to_string().len(),
+        Value::Object(m) if !m.is_empty() => v.to_string().len(),
+        _ => 0,
+    };
+    let words = delta
+        .iter()
+        .filter(|(k, _)| *k != "role")
+        .map(|(_, v)| size(v))
+        .sum();
+    (words, delta.get("tool_calls").is_some_and(|t| size(t) > 0))
+}
+
+/// Whether a streamed answer began in time: set once, when its start goes out or by the watchdog
 /// (`give_up_after`), so an answer that comes at the last moment is never also given up.
 #[derive(Default)]
 struct Opening(AtomicU8);
@@ -784,6 +807,15 @@ struct Streaming<'a> {
     /// JSON.
     other: String,
     opening: Arc<Opening>,
+    /// Another model could still answer, so the start is kept in `held` until it looks real.
+    hold: bool,
+    held: Vec<String>,
+    /// Characters of text and thinking so far, counted until the start goes out.
+    words: usize,
+    /// It said something in time, so the watchdog lets it be.
+    heard: bool,
+    /// It gave a reason for ending: a real end, also without a word.
+    finished: bool,
     /// Bytes went to the client.
     started: bool,
     ended: bool,
@@ -792,7 +824,7 @@ struct Streaming<'a> {
     /// The last token counts it sent.
     usage: Value,
     began: Instant,
-    /// When its first chunk came.
+    /// When its first words came.
     first: Option<Instant>,
 }
 
@@ -805,6 +837,47 @@ impl Streaming<'_> {
             }
         }
         true
+    }
+
+    /// Stops the watchdog at the first words, so a model that pauses after them isn't given up.
+    /// False when the watchdog was first.
+    fn hear(&mut self) -> bool {
+        self.heard = self.heard || self.opening.settle(Opening::BEGAN);
+        self.heard
+    }
+
+    /// Sends the answer's head and what was held back: from here on no other model can answer.
+    /// False when the watchdog gave this one up first, or the client is gone.
+    fn begin(&mut self) -> bool {
+        if !self.hear() {
+            return false;
+        }
+        self.started = true;
+        self.first.get_or_insert_with(Instant::now);
+        (self.note)(self.c);
+        if self
+            .router
+            .health
+            .model_worked(&self.c.entry_id, &self.c.key_id, &self.c.model)
+        {
+            self.router.changed();
+        }
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+        let mut frames = vec![head.to_string()];
+        frames.append(&mut self.held);
+        self.write(frames)
+    }
+
+    /// The provider closed the stream without an error: takes a last line that has no newline,
+    /// and lets a short answer that is still held back go out.
+    fn closed(&mut self) {
+        let line = std::mem::take(&mut self.line);
+        if !line.is_empty() && !self.ended && self.failure.is_none() {
+            self.line(&String::from_utf8_lossy(&line));
+        }
+        if !self.started && (self.words > 0 || self.finished) && self.failure.is_none() {
+            self.begin();
+        }
     }
 
     /// Bytes from the provider; false stops reading.
@@ -833,7 +906,8 @@ impl Streaming<'_> {
             return true;
         };
         if data == "[DONE]" {
-            if self.started {
+            // A short answer that ended well is a real one.
+            if self.started || (self.words > 0 || self.finished) && self.begin() {
                 self.ended = true;
                 let frames = self.translator.finish(true);
                 self.write(frames);
@@ -853,37 +927,35 @@ impl Streaming<'_> {
             self.failure = Some(failure);
             return false;
         }
-        if !self.started {
-            if !self.opening.settle(Opening::BEGAN) {
-                return false;
-            }
-            self.started = true;
-            self.first = Some(Instant::now());
-            (self.note)(self.c);
-            if self
-                .router
-                .health
-                .model_worked(&self.c.entry_id, &self.c.key_id, &self.c.model)
-            {
-                self.router.changed();
-            }
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
-            if !self.write(vec![head.to_string()]) {
-                return false;
-            }
-        }
         if value["usage"].is_object() {
             self.usage = json!({ "usage": value["usage"] });
         }
         self.router.signatures.keep(&self.c.entry_id, &value);
         let frames = self.translator.feed(data, &value);
-        self.write(frames)
+        if self.started {
+            return self.write(frames);
+        }
+        self.held.extend(frames);
+        let (words, calls) = said_in(&value);
+        self.finished |= value["choices"][0]["finish_reason"].is_string();
+        if words > 0 {
+            self.words += words;
+            self.first.get_or_insert_with(Instant::now);
+            if !self.hear() {
+                return false;
+            }
+        }
+        let old = self.first.is_some_and(|f| f.elapsed() >= HOLD_TIME);
+        if !self.hold || calls || old || self.words >= HOLD_CHARS {
+            return self.begin();
+        }
+        true
     }
 }
 
 /// A streamed answer: each chunk is passed on as it arrives. The client's head is sent with the
-/// first chunk, so a provider that fails before it, or is silent for all of `patience`, leaves the
-/// next candidate free to answer.
+/// first words (`Streaming::begin`), so a provider that fails before or right after them, or is
+/// silent for all of `patience`, leaves the next candidate free to answer.
 fn streamed(
     client: &mut TcpStream,
     router: &Router,
@@ -913,6 +985,11 @@ fn streamed(
         line: Vec::new(),
         other: String::new(),
         opening: Arc::default(),
+        hold: patience.is_some(),
+        held: Vec::new(),
+        words: 0,
+        heard: false,
+        finished: false,
         started: false,
         ended: false,
         client_gone: false,
@@ -933,11 +1010,20 @@ fn streamed(
         STREAM_IDLE,
         &mut |chunk| state.chunk(chunk),
     );
+    if answer.as_ref().is_ok_and(|x| {
+        x.outcome == http::StreamOutcome::Completed
+            && (x.status == 0 || (200..=299).contains(&x.status))
+    }) {
+        state.closed();
+    }
     drop(watch);
-    // Counted as soon as it answered, also when the client left before the end.
-    if state.started {
+    // Counted as soon as it answered, also when the client left before the end or the start was
+    // held back and another model answers: the provider counts it too.
+    if state.started || state.words > 0 {
         let headers = answer.as_ref().map_or(&[][..], |x| &x.headers);
         router.answered(c, used_tokens(&state.usage, chat), headers);
+    }
+    if state.started {
         // One that broke off counts as a failure instead, further down; one the client stopped
         // says nothing.
         if state.failure.is_none()
@@ -977,13 +1063,7 @@ fn streamed(
             return Attempt::Failed(router.failed(c, x.status, &x.headers, &x.error_body));
         }
         Ok(x) if x.outcome == http::StreamOutcome::Cancelled => return Attempt::Cancelled,
-        Ok(_) => {
-            // A last line without its newline.
-            let line = std::mem::take(&mut state.line);
-            if !line.is_empty() && !state.ended && state.failure.is_none() {
-                state.line(&String::from_utf8_lossy(&line));
-            }
-        }
+        Ok(_) => {}
     }
     if !state.started {
         let failure = state.failure.take().unwrap_or_else(|| {

@@ -488,9 +488,13 @@ fn a_failure_before_the_first_byte_moves_on_and_none_after() {
         // The first key fails in its first chunk; the second after one good chunk, by closing
         // in the middle of the body.
         let data = if key_of(request) == GOOD {
-            "data: {\"error\":{\"code\":429,\"message\":\"busy\"}}\n\n"
+            "data: {\"error\":{\"code\":429,\"message\":\"busy\"}}\n\n".to_string()
         } else {
-            "data: {\"choices\":[{\"delta\":{\"content\":\"part\"}}]}\n\n"
+            let text = "part ".repeat(50);
+            format!(
+                "data: {}\n\n",
+                json!({"choices": [{"delta": {"content": text}}]})
+            )
         };
         let reply = format!("{head}{:x}\r\n{data}\r\n", data.len());
         let _ = stream.write_all(reply.as_bytes());
@@ -1290,4 +1294,133 @@ fn multi_key_rate_limits_fail_over_in_best_while_order_stays_in_order() {
         fake2.chats(),
         [format!("alpha {GOOD}"), format!("alpha {GOOD}")]
     );
+}
+
+/// Zylo sends "temporarily unavailable" as text and the error after it (T-201): none of that text
+/// reaches the client, another model answers. A short answer that ends well does go out, also from
+/// a stream that closes without its end marker, and one that only opens counts as nothing said.
+#[test]
+fn a_false_start_moves_on_and_a_short_answer_goes_out() {
+    let mode = Arc::new(Mutex::new("error"));
+    let now = Arc::clone(&mode);
+    let fake = Fake::new(move |request, stream| {
+        if request.starts_with("GET ") || provider_of(request) == "beta" {
+            return by_key(request, stream);
+        }
+        let part = |delta: Value| format!("data: {}\n\n", json!({"choices": [{"delta": delta}]}));
+        let role = part(json!({"role": "assistant", "content": ""}));
+        let text = part(json!({"content": "The selected model is temporarily unavailable."}));
+        let error = "data: {\"error\":{\"code\":502,\"message\":\"Upstream\"}}\n\n";
+        let body = match *now.lock().unwrap() {
+            "error" => format!("{role}{text}{error}"),
+            "done" => format!("{role}{text}data: [DONE]\n\n"),
+            "closes" => format!("{role}{text}"),
+            // Only the reason it ended, as with a very small token limit.
+            "limit" => {
+                let end = json!({"choices": [{"delta": {}, "finish_reason": "length"}]});
+                format!("{role}data: {end}\n\ndata: [DONE]\n\n")
+            }
+            "parts" => {
+                let part = part(json!({"content": [{"type": "text", "text": "temporarily"}]}));
+                format!("{role}{part}data: [DONE]\n\n")
+            }
+            _ => format!("{role}data: [DONE]\n\n"),
+        };
+        answer(stream, 200, "", &body);
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    s.add("beta", &[OTHER]);
+    s.auto(&[("alpha", "m1"), ("beta", "m1")]);
+    let (relay, token) = s.relay();
+    for (kind, first) in [
+        ("error", false),
+        ("done", true),
+        ("closes", true),
+        ("parts", true),
+        ("limit", true),
+        ("empty", false),
+    ] {
+        *mode.lock().unwrap() = kind;
+        s.router.health.reset("alpha", "k0");
+        let mut body = hi("auto");
+        body["stream"] = true.into();
+        let reply = chat(&relay, &token, body);
+        assert_eq!(status_of(&reply), "200", "{kind}: {reply}");
+        let text = first && kind != "limit";
+        assert_eq!(reply.contains("temporarily"), text, "{kind}: {reply}");
+        assert_eq!(reply.contains("hello"), !first, "{kind}: {reply}");
+        let by = relay.log(&token).unwrap().take().unwrap();
+        let name = if first { "ALPHA" } else { "BETA" };
+        assert_eq!(by.entry_name, name, "{kind}");
+    }
+    // Nobody else to ask: the client gets what came, and the error.
+    *mode.lock().unwrap() = "error";
+    s.router.health.reset("alpha", "k0");
+    s.auto(&[("alpha", "m1")]);
+    let mut body = hi("auto");
+    body["stream"] = true.into();
+    let reply = chat(&relay, &token, body);
+    assert!(
+        reply.contains("temporarily") && reply.contains("Upstream"),
+        "{reply}"
+    );
+}
+
+/// A provider that doesn't say which models are free: two that need credit don't hide the third.
+#[test]
+fn models_after_two_unpaid_ones_are_still_asked() {
+    let fake = Fake::new(|request, stream| {
+        if request.starts_with("GET ") {
+            let list = ["m0", "m1", "m2"].map(|id| json!({"id": id}));
+            return answer(stream, 200, "", &json!({"data": list}).to_string());
+        }
+        if body_of(request)["model"] == "m2" {
+            return answer(stream, 200, "", &chat_answer("m2"));
+        }
+        answer(stream, 402, "", "{}");
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    s.router.fill_model_lists();
+    let (relay, token) = s.relay();
+    let reply = chat(&relay, &token, hi("auto"));
+    assert!(reply.contains("\"content\":\"m2\""), "best: {reply}");
+    s.router.health.reset("alpha", "k0");
+    s.auto(&[("alpha", "m0"), ("alpha", "m1"), ("alpha", "m2")]);
+    let reply = chat(&relay, &token, hi("auto"));
+    assert!(reply.contains("\"content\":\"m2\""), "order: {reply}");
+}
+
+/// A model that says a few words and then thinks for longer than the wait keeps its turn (T-201).
+#[test]
+fn a_pause_after_the_first_words_is_not_silence() {
+    let fake = Fake::new(|request, stream| {
+        if request.starts_with("GET ") || provider_of(request) == "beta" {
+            return by_key(request, stream);
+        }
+        let part = |text: &str| {
+            format!(
+                "data: {}\n\n",
+                json!({"choices": [{"delta": {"content": text}}]})
+            )
+        };
+        let head = "HTTP/1.1 200 X\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(format!("{head}{}", part("let me look")).as_bytes());
+        std::thread::sleep(Duration::from_millis(1600));
+        let _ = stream.write_all(format!("{}data: [DONE]\n\n", part("found it")).as_bytes());
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    s.add("beta", &[OTHER]);
+    s.auto(&[("alpha", "m1"), ("beta", "m1")]);
+    let (relay, token) = s.relay();
+    let mut body = hi("auto");
+    body["stream"] = true.into();
+    let reply = chat(&relay, &token, body);
+    assert!(
+        reply.contains("let me look") && reply.contains("found it"),
+        "{reply}"
+    );
+    assert_eq!(fake.chats(), [format!("alpha {GOOD}")]);
 }
