@@ -3,7 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-Nothing right now.
+- [T-193 Connect any API router](tickets/in-progress/T-193-routers.md): OmniRoute, 9Router, OpenRouter, LiteLLM, Bifrost or a custom address, beside FreeLLMAPI
 
 ## Open
 - [T-191 The handoff text shows in the chat after a switch in Plan mode](tickets/open/T-191-handoff-text-after-plan-switch.md): the hidden context is part of the owner's message
