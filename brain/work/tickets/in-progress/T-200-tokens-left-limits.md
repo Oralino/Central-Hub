@@ -19,6 +19,7 @@ Four changes to the tokens left on the Quota tab (T-195), asked for by the owner
 - Added to the built-in list on the owner's request: xKiro, DreamPrompting, PlugSky and Zylo (addresses checked against OmniRoute's provider list as a pointer). Limits from their own pages: xKiro 500k tokens a day, PlugSky 100 requests and 50k tokens, Zylo 7,200 requests and 200k tokens; DreamPrompting gives no number.
 - "Free tier" now means confirmed: stated on the provider's own page, or a free key that worked in the app. Providers not confirmed or not checked lost the tag (owner request).
 - Zylo lists its models under `text`, which Central now reads.
+- A model whose name ends in `:free` counts as free. Routeway and Meldport give no zero price, so all their models were switched on and the key check asked paid ones ("needs credit"). With only the `:free` ones on, both passed in the dev app.
 - Requests and tokens both limited: the smaller of the two, for today, this month and a full month. Tokens per request are the owner's average once there are 5 requests of 100 tokens or more, else 1,000. So an unused SambaNova or Groq model shows less than its token limit.
 - Only shown: what Central API skips is unchanged.
 - Flags: SambaNova marked free, Public AI and LLM7 not. NaVy left (its site refuses automated reading) and Morph left unmarked.
