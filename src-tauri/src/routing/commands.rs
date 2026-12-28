@@ -221,9 +221,9 @@ fn probe_order(
         .filter(|(_, on)| *on)
         .map(|(m, _)| (m, scores.public_quality(&m.id)))
         .collect();
-    // Stable: the provider's order stays within each group.
+    // Stable: free models come before paid ones, then tool-capable models, then quality.
     on.sort_by(|(a, qa), (b, qb)| {
-        let group = |m: &ModelInfo| (m.tools != Some(true), !m.free);
+        let group = |m: &ModelInfo| (!m.free, m.tools != Some(true));
         group(a).cmp(&group(b)).then(qb.total_cmp(qa))
     });
     on.into_iter().map(|(m, _)| m.id.clone()).collect()

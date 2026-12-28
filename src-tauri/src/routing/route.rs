@@ -2,6 +2,7 @@
 //! providers themselves (T-193). Keys leave this PC only in the `Authorization` header to their
 //! own provider (redirects are never followed), and no error text keeps one.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -418,6 +419,8 @@ pub struct Skip {
 
 pub struct Plan {
     pub auto: bool,
+    /// True in scored Auto modes (`Best`, `Fastest`); caps actual attempts at `MAX_TRIES`.
+    pub by_score: bool,
     pub candidates: Vec<Candidate>,
     pub skipped: Vec<Skip>,
 }
@@ -448,8 +451,27 @@ pub struct Need {
     pub conversation: Option<u64>,
 }
 
-/// The most models Central API tries for one request.
-const MAX_TRIES: usize = 8;
+/// The most models Central API tries for one request in scored Auto modes.
+pub const MAX_TRIES: usize = 8;
+/// Primary slots per provider in a scored Auto plan, so one failing provider can't take every
+/// try and hide the rest. Extra models from the same provider go after other providers' top
+/// models, so a single-provider setup still gets all `MAX_TRIES`.
+const MAX_PER_PROVIDER: usize = 2;
+/// Total candidate rows kept in a scored Auto plan across providers.
+const MAX_PLAN_ROWS: usize = 24;
+
+/// Short skip reason for a resting or refused slot, shared by `plan` and `relay::serve`.
+pub fn status_reason(status: &Status) -> Option<&'static str> {
+    match status.state {
+        State::Failed => Some("its key was refused"),
+        State::Limited => Some(match status.detail.as_deref() {
+            Some("Out of quota.") => "out of quota",
+            Some(NO_CREDIT) => "needs credit or a paid plan",
+            _ => "resting after an error",
+        }),
+        _ => None,
+    }
+}
 
 /// A model that takes part in Central API's choice, with its score.
 pub struct Ranked {
@@ -609,12 +631,27 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
 
     let mut plan = Plan {
         auto,
+        by_score,
         candidates: Vec::new(),
         skipped: Vec::new(),
     };
+    let mut primary = Vec::<Candidate>::new();
+    let mut overflow = Vec::<Candidate>::new();
+    let mut primary_rows: usize = 0;
+    let mut per_provider = HashMap::<String, usize>::new();
+    let mut overflow_per_provider = HashMap::<String, usize>::new();
+    let mut loaded_keys = HashMap::<(String, String), Option<SecretString>>::new();
+
     for (row, (entry, provider, model)) in targets.into_iter().enumerate() {
-        if by_score && tried_rows(&plan) >= MAX_TRIES {
+        if by_score && primary_rows >= MAX_PLAN_ROWS {
             break;
+        }
+        // Once a provider has filled its primary and overflow allowances, skip its remaining
+        // ranked models so we reach other providers quickly.
+        let primary_count = per_provider.get(&entry.id).copied().unwrap_or(0);
+        let overflow_count = overflow_per_provider.get(&entry.id).copied().unwrap_or(0);
+        if by_score && primary_count >= MAX_PER_PROVIDER && overflow_count >= MAX_TRIES {
+            continue;
         }
         let name = format!("{} {model}", provider.name);
         let skip = |why: &str, retry_at| Skip {
@@ -641,6 +678,7 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
             plan.skipped.push(skip("has no key switched on", None));
         }
         let several = slots.len() > 1;
+        let mut row_candidates = Vec::new();
         for (key_id, key_label) in slots {
             let label = if several {
                 format!("{name} ({key_label})")
@@ -660,16 +698,7 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
                 continue;
             }
             let status = router.health.model_status(&entry.id, &key_id, model);
-            let why = match status.state {
-                State::Failed => Some("its key was refused"),
-                State::Limited => Some(match status.detail.as_deref() {
-                    Some("Out of quota.") => "out of quota",
-                    Some(NO_CREDIT) => "needs credit or a paid plan",
-                    _ => "resting after an error",
-                }),
-                _ => None,
-            };
-            if let Some(why) = why {
+            if let Some(why) = status_reason(&status) {
                 plan.skipped.push(Skip {
                     label,
                     why: why.into(),
@@ -694,9 +723,18 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
             let key = if key_id.is_empty() {
                 None
             } else {
-                match router.secrets.load(&key_target(&entry.id, &key_id)) {
-                    Ok(Some(k)) => Some(k),
-                    _ => {
+                let loaded = loaded_keys
+                    .entry((entry.id.clone(), key_id.clone()))
+                    .or_insert_with(|| {
+                        router
+                            .secrets
+                            .load(&key_target(&entry.id, &key_id))
+                            .ok()
+                            .flatten()
+                    });
+                match loaded {
+                    Some(k) => Some(k.clone()),
+                    None => {
                         plan.skipped.push(Skip {
                             label,
                             why: "its key can't be read".into(),
@@ -706,7 +744,7 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
                     }
                 }
             };
-            plan.candidates.push(Candidate {
+            row_candidates.push(Candidate {
                 row,
                 entry_id: entry.id.clone(),
                 key_id,
@@ -715,6 +753,36 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
                 model: model.to_string(),
                 label,
             });
+        }
+        if row_candidates.is_empty() {
+            continue;
+        }
+        if !by_score {
+            plan.candidates.extend(row_candidates);
+        } else if primary_count < MAX_PER_PROVIDER {
+            *per_provider.entry(entry.id.clone()).or_default() += 1;
+            primary_rows += 1;
+            primary.extend(row_candidates);
+        } else {
+            *overflow_per_provider.entry(entry.id.clone()).or_default() += 1;
+            overflow.extend(row_candidates);
+        }
+    }
+    if by_score {
+        plan.candidates = primary;
+        // Append overflow rows after all providers' primary slots so single-provider setups keep
+        // up to MAX_TRIES models while multi-provider setups always have other providers first.
+        let mut rows = primary_rows;
+        let mut last_row = None;
+        for c in overflow {
+            if last_row != Some(c.row) {
+                if rows >= MAX_PLAN_ROWS {
+                    break;
+                }
+                rows += 1;
+                last_row = Some(c.row);
+            }
+            plan.candidates.push(c);
         }
     }
     Ok(plan)
@@ -765,13 +833,6 @@ pub fn next_auto_row(router: &Router, data: &Data) -> Option<usize> {
     data.auto
         .iter()
         .position(|row| row.enabled && can_answer(router, data, &row.entry_id, &row.model))
-}
-
-/// How many different models a plan would ask.
-fn tried_rows(plan: &Plan) -> usize {
-    let mut rows: Vec<usize> = plan.candidates.iter().map(|c| c.row).collect();
-    rows.dedup();
-    rows.len()
 }
 
 /// The one sentence for a request nobody could answer, and the seconds until the first of them

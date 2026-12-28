@@ -26,6 +26,8 @@ const ERROR_REST: Duration = Duration::from_secs(30);
 const SILENT_REST: Duration = Duration::from_secs(10 * 60);
 /// How long a model that needs payment isn't asked. Check asks at once.
 const NO_CREDIT_REST: Duration = Duration::from_secs(60 * 60);
+/// Sentinel model slot for all non-free models of a key on a provider that also lists free ones.
+const PAID_MODELS: &str = "*paid";
 /// A key's newer check time alone is saved this often.
 const TIME_SAVE_MS: u64 = 10 * 60 * 1000;
 const LIST_MAX_AGE: Duration = Duration::from_secs(600);
@@ -320,7 +322,19 @@ impl Health {
             .map_or_else(|| Slot::default().status(now), |s| s.status(now))
     }
 
-    /// The key's status, or that of one of its models while that rests.
+    /// Whether `entry`'s cached model list marks `model` as free, and whether any model in it is
+    /// marked free. Releases `lists` before returning so callers never hold both locks at once.
+    fn free_info(&self, entry: &str, model: &str) -> (bool, bool) {
+        let lists = self.lists();
+        let Some(list) = lists.get(entry).and_then(|l| l.models.as_ref()) else {
+            return (false, false);
+        };
+        let any_free = list.iter().any(|m| m.free);
+        let is_free = list.iter().any(|m| m.id == model && m.free);
+        (is_free, any_free)
+    }
+
+    /// The key's status, or that of one of its models (or its paid models) while that rests.
     pub fn model_status(&self, entry: &str, key: &str, model: &str) -> Status {
         let whole = self.status(entry, key);
         if matches!(whole.state, State::Failed | State::Limited) {
@@ -328,10 +342,18 @@ impl Health {
         }
         let one = self.slot_status(entry, key, model);
         if one.state == State::Limited {
-            one
-        } else {
-            whole
+            return one;
         }
+        if !model.is_empty() {
+            let (is_free, any_free) = self.free_info(entry, model);
+            if any_free && !is_free {
+                let paid = self.slot_status(entry, key, PAID_MODELS);
+                if paid.state == State::Limited {
+                    return paid;
+                }
+            }
+        }
+        whole
     }
 
     /// Changes one slot; true when what the UI shows of it changed (a new check time alone
@@ -363,12 +385,21 @@ impl Health {
         })
     }
 
-    /// A model answered, so its key works too. Called by `relay` at an answer's first byte.
+    /// A model answered, so its key works too. A non-free answer also clears any paid-tier
+    /// `NoCredit` rest on this key. Called by `relay` at an answer's first byte.
     pub fn model_worked(&self, entry: &str, key: &str, model: &str) -> bool {
-        let rested = self
-            .slots()
+        let (is_free, _) = self.free_info(entry, model);
+        let now = now_ms();
+        let mut slots = self.slots();
+        let mut rested = slots
             .remove(&(entry.to_string(), key.to_string(), model.to_string()))
-            .is_some_and(|s| s.rest_until > now_ms());
+            .is_some_and(|s| s.rest_until > now);
+        if !model.is_empty() && !is_free {
+            rested |= slots
+                .remove(&(entry.to_string(), key.to_string(), PAID_MODELS.to_string()))
+                .is_some_and(|s| s.rest_until > now);
+        }
+        drop(slots);
         if rested {
             self.save();
         }
@@ -412,12 +443,25 @@ impl Health {
                         s.refused = None;
                         s.checked_at = Some(now);
                     });
-                self.change(entry, key, model, |s, now| {
+                let model_changed = self.change(entry, key, model, |s, now| {
                     s.worked = true;
                     s.refused = None;
                     s.checked_at = Some(now);
                     s.rest(now, NO_CREDIT_REST, NO_CREDIT);
-                }) || known
+                });
+                // On a mixed provider, one paid model needing credit means all paid models on this
+                // key do too, while its free models can still answer.
+                let (is_free, any_free) = self.free_info(entry, model);
+                let paid_changed = !model.is_empty()
+                    && any_free
+                    && !is_free
+                    && self.change(entry, key, PAID_MODELS, |s, now| {
+                        s.worked = true;
+                        s.refused = None;
+                        s.checked_at = Some(now);
+                        s.rest(now, NO_CREDIT_REST, NO_CREDIT);
+                    });
+                model_changed || paid_changed || known
             }
             Failure::Refused(why) => self.change(entry, key, "", |s, now| {
                 s.refused = Some(format!("The key was refused: {why}"));
@@ -601,6 +645,7 @@ fn model_info(entry: &str, m: &Value) -> Option<ModelInfo> {
         .map(|l| l.iter().any(|v| v == "tools"))
         .or_else(|| capabilities["function_calling"].as_bool())
         .or_else(|| m["supports_tools"].as_bool())
+        .or_else(|| m["supports_tool_calling"].as_bool())
         .or_else(|| property("function_calling").map(|v| v == "true" || v == true))
         // Zylo lists what a model can do by name.
         .or_else(|| {
@@ -610,14 +655,36 @@ fn model_info(entry: &str, m: &Value) -> Option<ModelInfo> {
                 .map(|l| l.iter().any(|v| v == "tool-use"))
         });
     let price = |k: &str| number(&m["pricing"][k]);
-    // xKiro says which plan a model is in; Routeway and Meldport mark free ones by name only.
+    let zero_pair = |a: Option<f64>, b: Option<f64>| a == Some(0.0) && b == Some(0.0);
+    // Pricing shapes: OpenRouter/BazaarLink/Zylo (`pricing.{prompt|input, completion|output}`),
+    // Requesty (top-level or array `input_price`/`output_price`), Meldport
+    // (`pricing.{input,output}_per_million_usd`), Routeway (`pricing.{input,output}.price_per_million_t`).
+    let zero_priced = zero_pair(
+        price("prompt").or_else(|| price("input")),
+        price("completion").or_else(|| price("output")),
+    ) || zero_pair(number(&m["input_price"]), number(&m["output_price"]))
+        || m["pricing"].as_array().is_some_and(|tiers| {
+            !tiers.is_empty()
+                && tiers
+                    .iter()
+                    .all(|t| zero_pair(number(&t["input_price"]), number(&t["output_price"])))
+        })
+        || zero_pair(
+            price("input_per_million_usd"),
+            price("output_per_million_usd"),
+        )
+        || zero_pair(
+            number(&m["pricing"]["input"]["price_per_million_t"]),
+            number(&m["pricing"]["output"]["price_per_million_t"]),
+        );
+    // xKiro says which plan a model is in; Kilo sets `isFree`; Routeway and Meldport also mark
+    // free ones with `:free`.
     let free = match m["access_tier"].as_str() {
         Some(tier) => tier == "free",
-        None => {
-            lower.ends_with(":free")
-                || price("prompt").or_else(|| price("input")) == Some(0.0)
-                    && price("completion").or_else(|| price("output")) == Some(0.0)
-        }
+        None => match m["isFree"].as_bool() {
+            Some(free) => free,
+            None => lower.ends_with(":free") || zero_priced,
+        },
     };
     Some(ModelInfo {
         id: id.to_string(),
@@ -795,7 +862,88 @@ mod tests {
         assert_eq!(got[0].id, "@cf/meta/llama");
         assert_eq!(got[0].context_window, Some(24000));
         assert_eq!(got[0].tools, Some(true));
+        // Requesty top-level and array prices, plus supports_tool_calling.
+        let requesty = br#"{"data":[
+            {"id":"anthropic/claude-opus-5-6","input_price":0.000004,"output_price":0.00002,"supports_tool_calling":true},
+            {"id":"typesafe/partial","input_price":0.000001,"output_price":0,"supports_tool_calling":false},
+            {"id":"google/gemma-4-31b-it","input_price":0,"output_price":0,"supports_tool_calling":true},
+            {"id":"nvidia/array-free","pricing":[{"input_price":0,"output_price":0}]},
+            {"id":"nvidia/tiered-paid","pricing":[{"input_price":0,"output_price":0},{"input_price":0.00001,"output_price":0.00002}]}]}"#;
+        let got = parse_models("requesty", requesty).unwrap();
+        assert!(!got[0].free && got[0].tools == Some(true));
+        assert!(!got[1].free && got[1].tools == Some(false));
+        assert!(got[2].free && got[2].tools == Some(true));
+        assert!(got[3].free);
+        assert!(!got[4].free);
+        // Kilo `isFree`, Meldport per-million strings, Routeway nested prices.
+        let others = br#"{"data":[
+            {"id":"kilo-free","isFree":true,"pricing":{"prompt":"1","completion":"1"}},
+            {"id":"kilo-paid:free","isFree":false,"pricing":{"prompt":"0","completion":"0"}},
+            {"id":"meld-free","pricing":{"input_per_million_usd":"0","output_per_million_usd":"0"}},
+            {"id":"meld-paid","pricing":{"input_per_million_usd":"0.5","output_per_million_usd":"1.0"}},
+            {"id":"route-free","pricing":{"input":{"price_per_million_t":0.0},"output":{"price_per_million_t":0.0}}},
+            {"id":"route-paid","pricing":{"input":{"price_per_million_t":0.8},"output":{"price_per_million_t":3.1}}}]}"#;
+        let got = parse_models("e", others).unwrap();
+        assert_eq!(
+            got.iter().map(|m| m.free).collect::<Vec<_>>(),
+            [true, false, true, false, true, false]
+        );
         assert!(parse_models("e", b"{}").is_none());
+    }
+
+    #[test]
+    fn paid_no_credit_rests_all_paid_models_without_blocking_free_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = Health::load(dir.path());
+        let list = vec![
+            ModelInfo {
+                id: "paid-a".into(),
+                context_window: None,
+                tools: Some(true),
+                free: false,
+            },
+            ModelInfo {
+                id: "paid-b".into(),
+                context_window: None,
+                tools: Some(true),
+                free: false,
+            },
+            ModelInfo {
+                id: "free-a".into(),
+                context_window: None,
+                tools: Some(true),
+                free: true,
+            },
+        ];
+        let g = h.list_generation("req");
+        h.finish_list("req", g, Some(list.clone()));
+        assert!(h.record("req", "k", "paid-a", &Failure::NoCredit));
+        assert_eq!(h.model_status("req", "k", "paid-a").state, State::Limited);
+        assert_eq!(
+            h.model_status("req", "k", "paid-b").detail.as_deref(),
+            Some(NO_CREDIT)
+        );
+        assert_eq!(h.model_status("req", "k", "free-a").state, State::Working);
+
+        // Reloading preserves the paid-tier rest once the list is back.
+        let again = Health::load(dir.path());
+        let g = again.list_generation("req");
+        again.finish_list("req", g, Some(list));
+        assert_eq!(
+            again.model_status("req", "k", "paid-b").detail.as_deref(),
+            Some(NO_CREDIT)
+        );
+        // A free model answering does not wake paid models; a paid model answering does.
+        again.model_worked("req", "k", "free-a");
+        assert_eq!(
+            again.model_status("req", "k", "paid-b").state,
+            State::Limited
+        );
+        again.model_worked("req", "k", "paid-a");
+        assert_eq!(
+            again.model_status("req", "k", "paid-b").state,
+            State::Working
+        );
     }
 
     #[test]

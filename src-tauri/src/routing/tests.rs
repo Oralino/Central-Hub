@@ -1069,4 +1069,225 @@ fn a_provider_with_free_models_is_not_unpaid_as_a_whole() {
         .connect("alpha", &BTreeMap::new(), Some(GOOD.into()))
         .unwrap();
     assert_eq!(view.state, State::Working);
+    // Free model is probed first, before the paid tool-capable one.
+    let first_probed = fake
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|r| r.starts_with("POST "))
+        .map(|r| body_of(r)["model"].as_str().unwrap().to_string());
+    assert_eq!(first_probed.as_deref(), Some("small:free"));
+}
+
+/// Requesty-style provider: one failing/unpaid provider with many high-scoring models must not
+/// consume all Auto tries and block other healthy providers (T-201).
+#[test]
+fn auto_fails_over_to_another_provider_instead_of_hammering_one_unpaid_or_down_provider() {
+    let alpha_status = Arc::new(Mutex::new(402u16));
+    let status = Arc::clone(&alpha_status);
+    let fake = Fake::new(move |request, stream| {
+        if request.starts_with("GET ") {
+            if provider_of(request) == "alpha" {
+                // 10 paid models plus 1 free model in Requesty's pricing shape.
+                let mut list: Vec<Value> = (0..10)
+                    .map(|i| {
+                        json!({
+                            "id": format!("paid-{i}"),
+                            "input_price": 0.00001,
+                            "output_price": 0.00002,
+                            "supports_tool_calling": true
+                        })
+                    })
+                    .collect();
+                list.push(json!({
+                    "id": "free-0",
+                    "input_price": 0,
+                    "output_price": 0,
+                    "supports_tool_calling": true
+                }));
+                return answer(stream, 200, "", &json!({"data": list}).to_string());
+            }
+            return answer(stream, 200, "", MODELS);
+        }
+        if provider_of(request) == "alpha" {
+            let code = *status.lock().unwrap();
+            let body = body_of(request);
+            if code == 402 && body["model"] == "free-0" {
+                return answer(stream, 200, "", &chat_answer("alpha-free"));
+            }
+            return answer(stream, code, "", r#"{"error":{"message":"no"}}"#);
+        }
+        answer(stream, 200, "", &chat_answer("beta"))
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    s.add("beta", &[OTHER]);
+    s.router.fill_model_lists();
+    // Explicitly enable all 10 paid models on alpha, and score them above beta and free-0.
+    let mut benchmarks: Vec<Value> = (0..10)
+        .map(|i| {
+            json!({
+                "id": format!("x/paid-{i}"),
+                "benchmarks": {"artificial_analysis": {"intelligence_index": 90 - i}}
+            })
+        })
+        .collect();
+    benchmarks.push(json!({
+        "id": "x/m1",
+        "benchmarks": {"artificial_analysis": {"intelligence_index": 50}}
+    }));
+    benchmarks.push(json!({
+        "id": "x/free-0",
+        "benchmarks": {"artificial_analysis": {"intelligence_index": 40}}
+    }));
+    s.router.scores.learn_quality(
+        json!({"data": benchmarks}).to_string().as_bytes(),
+        crate::providers::now_ms(),
+    );
+    let (relay, token) = s.relay();
+
+    let prompt = |offset: usize| {
+        (offset..)
+            .map(|i| json!({"model": "auto", "messages": [{"role": "user", "content": format!("msg {i}")}]}))
+            .find(|b| !super::score::conversation(b).unwrap().is_multiple_of(10))
+            .unwrap()
+    };
+
+    // 402 on alpha's first paid model rests all paid models on alpha and moves straight to beta.
+    let reply = chat(&relay, &token, prompt(1));
+    assert_eq!(status_of(&reply), "200", "{reply}");
+    assert!(reply.contains("\"content\":\"beta\""), "{reply}");
+    assert_eq!(
+        fake.chats(),
+        [format!("alpha {GOOD}"), format!("beta {OTHER}")]
+    );
+    // All remaining paid models on alpha now report NoCredit; its free model stays usable.
+    assert_eq!(
+        s.router.health.model_status("alpha", "k0", "paid-9").state,
+        State::Limited
+    );
+    assert_eq!(
+        s.router.health.model_status("alpha", "k0", "free-0").state,
+        State::Working
+    );
+
+    // 503 outage on alpha: first failure defers alpha's remaining models and moves to beta.
+    s.router.health.reset("alpha", "k0");
+    *alpha_status.lock().unwrap() = 503;
+    let before = fake.chats().len();
+    let reply = chat(&relay, &token, prompt(100));
+    assert_eq!(status_of(&reply), "200", "{reply}");
+    assert!(reply.contains("\"content\":\"beta\""), "{reply}");
+    assert_eq!(
+        &fake.chats()[before..],
+        [format!("alpha {GOOD}"), format!("beta {OTHER}")]
+    );
+}
+
+/// With only one provider enabled, scored Auto still falls through up to MAX_TRIES models.
+#[test]
+fn single_provider_still_tries_up_to_max_tries_models() {
+    let fake = Fake::new(|request, stream| {
+        if request.starts_with("GET ") {
+            let list: Vec<Value> = (0..10).map(|i| json!({"id": format!("m{i}")})).collect();
+            return answer(stream, 200, "", &json!({"data": list}).to_string());
+        }
+        let model = body_of(request)["model"].as_str().unwrap().to_string();
+        if model == "m7" {
+            answer(stream, 200, "", &chat_answer("m7"))
+        } else {
+            answer(stream, 429, "Retry-After: 60\r\n", "{}")
+        }
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    s.router.fill_model_lists();
+    let benchmarks: Vec<Value> = (0..10)
+        .map(|i| {
+            json!({
+                "id": format!("x/m{i}"),
+                "benchmarks": {"artificial_analysis": {"intelligence_index": 100 - i}}
+            })
+        })
+        .collect();
+    s.router.scores.learn_quality(
+        json!({"data": benchmarks}).to_string().as_bytes(),
+        crate::providers::now_ms(),
+    );
+    let (relay, token) = s.relay();
+    let reply = chat(&relay, &token, hi("auto"));
+    assert_eq!(status_of(&reply), "200", "{reply}");
+    assert!(reply.contains("\"content\":\"m7\""), "{reply}");
+    assert_eq!(fake.chats().len(), super::route::MAX_TRIES);
+}
+
+/// Four rate-limited keys on one provider don't use all 8 tries in Best mode, while Mode::Order
+/// keeps the owner's order on a 503.
+#[test]
+fn multi_key_rate_limits_fail_over_in_best_while_order_stays_in_order() {
+    let fake = Fake::new(|request, stream| {
+        if request.starts_with("GET ") {
+            return answer(stream, 200, "", MODELS);
+        }
+        if provider_of(request) == "alpha" {
+            let model = body_of(request)["model"].as_str().unwrap().to_string();
+            if model == "plain" && key_of(request) == GOOD {
+                return answer(stream, 200, "", &chat_answer("alpha-plain"));
+            }
+            return answer(stream, 429, "Retry-After: 60\r\n", "{}");
+        }
+        answer(stream, 200, "", &chat_answer("beta"))
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[SPENT, BROKEN, OTHER, BAD]);
+    s.add("beta", &[GOOD]);
+    s.router.fill_model_lists();
+    let benchmarks = json!({"data": [
+        {"id": "x/m1", "benchmarks": {"artificial_analysis": {"intelligence_index": 90}}},
+        {"id": "x/plain", "benchmarks": {"artificial_analysis": {"intelligence_index": 80}}}
+    ]});
+    s.router.scores.learn_quality(
+        benchmarks.to_string().as_bytes(),
+        crate::providers::now_ms(),
+    );
+    let (relay, token) = s.relay();
+    let prompt = (1..)
+        .map(|i| json!({"model": "auto", "messages": [{"role": "user", "content": format!("k {i}")}]}))
+        .find(|b| !super::score::conversation(b).unwrap().is_multiple_of(10))
+        .unwrap();
+    let reply = chat(&relay, &token, prompt);
+    assert_eq!(status_of(&reply), "200", "{reply}");
+    assert!(reply.contains("\"content\":\"beta\""), "{reply}");
+    // Two 429s on alpha defer its remaining keys so beta answers on try 3 instead of burning 8.
+    assert_eq!(fake.chats().len(), 3);
+
+    // Mode::Order: 503 on alpha/m1 still tries alpha/plain before beta/m1.
+    let fake2 = Fake::new(|request, stream| {
+        if request.starts_with("GET ") {
+            return answer(stream, 200, "", MODELS);
+        }
+        let body = body_of(request);
+        if provider_of(request) == "alpha" && body["model"] == "m1" {
+            return answer(stream, 503, "", "{}");
+        }
+        answer(
+            stream,
+            200,
+            "",
+            &chat_answer(body["model"].as_str().unwrap()),
+        )
+    });
+    let s2 = setup(&fake2);
+    s2.add("alpha", &[GOOD]);
+    s2.add("beta", &[OTHER]);
+    s2.auto(&[("alpha", "m1"), ("alpha", "plain"), ("beta", "m1")]);
+    let (relay2, token2) = s2.relay();
+    let reply2 = chat(&relay2, &token2, hi("auto"));
+    assert_eq!(status_of(&reply2), "200", "{reply2}");
+    assert!(reply2.contains("\"content\":\"plain\""), "{reply2}");
+    assert_eq!(
+        fake2.chats(),
+        [format!("alpha {GOOD}"), format!("alpha {GOOD}")]
+    );
 }

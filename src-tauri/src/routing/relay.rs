@@ -19,7 +19,6 @@ use serde_json::{Value, json};
 use super::Router;
 use super::answers::{self, Log, Tried};
 use super::compress;
-use super::health::State;
 use super::route::{self, Cancel, Candidate, Failure, Skip};
 use super::score;
 use super::translate::{messages, responses};
@@ -255,51 +254,83 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
         });
     }
 
-    let mut skipped = plan.skipped.clone();
+    let mut skipped = Vec::<Skip>::new();
     let mut rejected: Option<(u16, String)> = None;
     let mut rejected_rows = HashSet::<usize>::new();
-    let mut only_rejected = skipped.is_empty();
+    let mut only_rejected = plan.skipped.is_empty();
     let mut queue: VecDeque<&Candidate> = plan.candidates.iter().collect();
     // Providers with a model that was silent for this request.
     let mut silent = HashSet::<&str>::new();
+    // Providers moved behind others in scored Auto modes (silent, 5xx/down, or repeated 429s).
+    let mut defer_entry = HashSet::<&str>::new();
+    // Keys moved behind others in scored Auto modes (402).
+    let mut defer_key = HashSet::<(&str, &str)>::new();
+    let mut limited_by_entry = HashMap::<&str, usize>::new();
+    let mut no_credit_by_key = HashMap::<(&str, &str), usize>::new();
     let mut put_back = HashSet::<(usize, &str)>::new();
+    let mut attempts: usize = 0;
     while let Some(c) = queue.pop_front() {
+        if plan.by_score && attempts >= route::MAX_TRIES {
+            break;
+        }
         if rejected_rows.contains(&c.row) {
             continue;
         }
-        // Where one model is silent, others that never answered often are too, and each costs the
-        // whole wait: they come last.
-        if plan.auto
-            && !queue.is_empty()
-            && silent.contains(c.entry_id.as_str())
-            && !router.scores.has_answered(&c.entry_id, &c.model)
-            && put_back.insert((c.row, c.key_id.as_str()))
-        {
-            queue.push_back(c);
-            continue;
-        }
-        // An earlier row may have just put this key to rest.
-        let before = router.health.model_status(&c.entry_id, &c.key_id, &c.model);
-        if matches!(before.state, State::Failed | State::Limited) {
+        let key_pair = (c.entry_id.as_str(), c.key_id.as_str());
+        // Two 402s on the same key in one request means this key can't pay for these models.
+        if plan.auto && no_credit_by_key.get(&key_pair).copied().unwrap_or(0) >= 2 {
             only_rejected = false;
             skipped.push(Skip {
                 label: c.label.clone(),
-                why: "out of use".into(),
+                why: "needs credit or a paid plan".into(),
+                retry_at: None,
+            });
+            continue;
+        }
+        // An earlier row may have just put this key (or its paid models) to rest.
+        let before = router.health.model_status(&c.entry_id, &c.key_id, &c.model);
+        if let Some(why) = route::status_reason(&before) {
+            only_rejected = false;
+            skipped.push(Skip {
+                label: c.label.clone(),
+                why: why.into(),
                 retry_at: before.retry_at,
             });
             continue;
         }
+        // In scored Auto modes, move a failing provider or unpaid key behind other providers. In
+        // the owner's own order, only push back untried models of a silent provider.
+        let deferred = if plan.by_score {
+            defer_entry.contains(c.entry_id.as_str()) || defer_key.contains(&key_pair)
+        } else {
+            silent.contains(c.entry_id.as_str())
+                && !router.scores.has_answered(&c.entry_id, &c.model)
+        };
+        if plan.auto && deferred && !queue.is_empty() && put_back.insert((c.row, c.key_id.as_str()))
+        {
+            queue.push_back(c);
+            continue;
+        }
         // The last one that can answer gets all the time it wants.
+        let more_tries = !plan.by_score || attempts + 1 < route::MAX_TRIES;
         let others = plan.auto
+            && more_tries
             && queue.iter().any(|o| {
-                o.row != c.row && !rejected_rows.contains(&o.row) && {
-                    let state = router
-                        .health
-                        .model_status(&o.entry_id, &o.key_id, &o.model)
-                        .state;
-                    !matches!(state, State::Failed | State::Limited)
-                }
+                o.row != c.row
+                    && !rejected_rows.contains(&o.row)
+                    && no_credit_by_key
+                        .get(&(o.entry_id.as_str(), o.key_id.as_str()))
+                        .copied()
+                        .unwrap_or(0)
+                        < 2
+                    && route::status_reason(&router.health.model_status(
+                        &o.entry_id,
+                        &o.key_id,
+                        &o.model,
+                    ))
+                    .is_none()
             });
+        attempts += 1;
         let failure = match attempt(client, router, &ask, c, others, &cancel) {
             Attempt::Answered => {
                 if plan.auto
@@ -313,8 +344,26 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             Attempt::Invalid(why) => return reply_error(client, dialect, 400, &why, None),
             Attempt::Failed(f) => f,
         };
-        if matches!(failure, Failure::Silent(_)) {
-            silent.insert(&c.entry_id);
+        match &failure {
+            Failure::Silent(_) => {
+                silent.insert(&c.entry_id);
+                defer_entry.insert(&c.entry_id);
+            }
+            Failure::Unavailable(_) => {
+                defer_entry.insert(&c.entry_id);
+            }
+            Failure::NoCredit => {
+                *no_credit_by_key.entry(key_pair).or_default() += 1;
+                defer_key.insert(key_pair);
+            }
+            Failure::Limited(_) => {
+                let count = limited_by_entry.entry(c.entry_id.as_str()).or_default();
+                *count += 1;
+                if *count >= 2 {
+                    defer_entry.insert(&c.entry_id);
+                }
+            }
+            Failure::Refused(_) | Failure::Rejected(..) => {}
         }
         tried.borrow_mut().push(Tried {
             model: c.model.clone(),
@@ -374,6 +423,9 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             reply_error(client, dialect, status, &message, None)
         }
         _ => {
+            // Put models tried on this request before pre-skipped resting ones so the error names
+            // what just failed first.
+            skipped.extend(plan.skipped);
             let (message, back) = route::used_up(&skipped, now_ms());
             reply_error(client, dialect, 429, &message, back);
         }
