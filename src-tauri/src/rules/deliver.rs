@@ -107,6 +107,25 @@ pub fn arm_chat(
     }
 }
 
+/// Starts a Claude Code chat on Central API slim (T-205): most free models refuse the 24k tokens
+/// a full chat opens with. It keeps the tools for files, commands and the web and the project's
+/// rules, and leaves out the owner's global rules, MCP servers, skills, subagents and the longer
+/// guides. Called by `chats::runs` instead of `arm_chat`.
+pub fn arm_central_api(
+    cmd: &mut CliCommand,
+    parser: LineParser,
+    chat_id: Option<&str>,
+) -> Result<LineParser, String> {
+    if PLACE.get().is_none() {
+        return Ok(parser);
+    }
+    let set = super::for_central_api(&cmd.cwd);
+    let mut skip = sent_claude_files(&set.sources, &["sent", "near"]);
+    skip.extend(super::claude_globals());
+    slim_chat(cmd, &set.text, &skip)?;
+    Ok(track_session(cmd, parser, chat_id, fingerprint(&set.text)))
+}
+
 /// `text`, and for a folder inside `AppData` (where the hub keeps worktrees) how to work there.
 /// Codex's Windows sandbox runs commands as another Windows user, who can use the folder but not
 /// see the ones above it: PowerShell then starts in `C:\` without a word, and a writer looking
@@ -440,15 +459,6 @@ pub(crate) fn edit_settings(
 /// agent. Only those are kept from loading twice; the owner's settings, hooks, sign-in and any
 /// other rule file Claude Code finds still apply.
 fn lean_claude(cmd: &mut CliCommand, job: Job, text: &str, sent: &[String]) -> Result<(), String> {
-    // The chat guide (charts, pictures, next message) and the browser tools are for chats.
-    for flag in [
-        "--append-system-prompt",
-        "--tools",
-        "--mcp-config",
-        "--allowedTools",
-    ] {
-        take_pair(cmd, flag);
-    }
     let (tools, flag, prompt) = match job {
         Job::ReviewDiff => (
             DIFF_TOOLS,
@@ -458,7 +468,34 @@ fn lean_claude(cmd: &mut CliCommand, job: Job, text: &str, sent: &[String]) -> R
         Job::Read => (READ_TOOLS, "--append-system-prompt-file", text.to_string()),
         Job::Write => (WRITE_TOOLS, "--append-system-prompt-file", text.to_string()),
     };
-    let file = prompt_file(&prompt)?;
+    lean_command(cmd, tools, flag, &prompt, sent)
+}
+
+/// Replaces what a chat's command adds (guide, browser tools, tool list) with `tools` and `prompt`,
+/// and turns off MCP servers, skills, subagents and auto memory. Called by `lean_claude` and
+/// `slim_chat`.
+fn lean_command(
+    cmd: &mut CliCommand,
+    tools: &str,
+    flag: &str,
+    prompt: &str,
+    skip: &[String],
+) -> Result<(), String> {
+    let file = prompt_file(prompt)?;
+    lean_args(cmd, tools, flag, file, skip);
+    Ok(())
+}
+
+/// The arguments of `lean_command`, without writing the prompt file.
+fn lean_args(cmd: &mut CliCommand, tools: &str, flag: &str, file: PathBuf, skip: &[String]) {
+    for flag in [
+        "--append-system-prompt",
+        "--tools",
+        "--mcp-config",
+        "--allowedTools",
+    ] {
+        take_pair(cmd, flag);
+    }
     cmd.args.extend([
         "--strict-mcp-config".into(),
         "--disable-slash-commands".into(),
@@ -469,11 +506,33 @@ fn lean_claude(cmd: &mut CliCommand, job: Job, text: &str, sent: &[String]) -> R
         flag.into(),
         file.into_os_string(),
     ]);
-    skip_files(cmd, sent);
+    skip_files(cmd, skip);
     edit_settings(cmd, |s| {
         s.insert("autoMemoryEnabled".into(), json!(false));
     });
-    Ok(())
+}
+
+/// The command of a slim chat: `rules`, the short chat guide and the tools for the work. The
+/// approval server adds the ones that ask the owner (`AskUserQuestion`, `ExitPlanMode`).
+fn slim_chat(cmd: &mut CliCommand, rules: &str, skip: &[String]) -> Result<(), String> {
+    let guide = format!(
+        "{}\n\n{}",
+        crate::providers::chat_guide::claude_code(),
+        crate::providers::claude_cli::INTERRUPT_NUDGE
+    );
+    let guide = crate::chats::next_prompt::append_to_system(guide);
+    let prompt = if rules.is_empty() {
+        guide
+    } else {
+        format!("{rules}\n\n{guide}")
+    };
+    lean_command(
+        cmd,
+        WRITE_TOOLS,
+        "--append-system-prompt-file",
+        &prompt,
+        skip,
+    )
 }
 
 /// The same for Codex, on the thread it opens: no own rule files (the hub sends them), skills,
@@ -652,6 +711,53 @@ pub(super) fn load_sessions(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T-205: a slim chat keeps its session, model and mode, and loses what a full chat adds.
+    #[test]
+    fn a_slim_chat_drops_the_extras_and_the_global_rules() {
+        let mut c = cmd(&[
+            "--resume",
+            "s1",
+            "--model",
+            "auto",
+            "--permission-mode",
+            "plan",
+            "--mcp-config",
+            "browser.json",
+            "--allowedTools",
+            "mcp__hub-browser",
+            "--tools",
+            "Agent,Bash",
+            "--append-system-prompt",
+            "long guide",
+        ]);
+        let skip = ["C:/u/.claude/CLAUDE.md".to_string()];
+        lean_args(
+            &mut c,
+            WRITE_TOOLS,
+            "--append-system-prompt-file",
+            "p.md".into(),
+            &skip,
+        );
+        let args: Vec<_> = c.args.iter().filter_map(|a| a.to_str()).collect();
+        let all = args.join(" ");
+        assert!(
+            all.starts_with("--resume s1 --model auto --permission-mode plan"),
+            "{all}"
+        );
+        for gone in ["browser", "long guide", "Agent,Bash"] {
+            assert!(!all.contains(gone), "{gone}: {all}");
+        }
+        for kept in [
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            WRITE_TOOLS,
+            "p.md",
+            ".claude/CLAUDE.md",
+        ] {
+            assert!(all.contains(kept), "{kept}: {all}");
+        }
+    }
 
     fn cmd(args: &[&str]) -> CliCommand {
         CliCommand {

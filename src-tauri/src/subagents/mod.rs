@@ -606,6 +606,18 @@ impl Subagents {
         (self.inner.settings)().enabled
     }
 
+    /// Keeps the team the owner picked for a chat, or for a new chat's run until it has an id.
+    /// Called by `arm_parent`, and by `chats::runs` for a run that gets no team tools.
+    pub fn remember_team(&self, run_id: &str, chat_id: Option<&str>, team: Option<&str>) {
+        match (team, chat_id) {
+            (Some(t), Some(chat)) => self.set_chat_team(chat, Some(t)),
+            (Some(t), None) => {
+                self.state().run_teams.insert(run_id.into(), t.into());
+            }
+            _ => {}
+        }
+    }
+
     /// Arms a chat run as a parent when chats use a team and `team` has a member for them:
     /// registers a fresh token for `run_id` and wires `cmd` and its parser (`parent::arm`). Else,
     /// or when the server can't start, the run goes ahead without the tools. Called from `chats::runs::cli_start`.
@@ -622,13 +634,7 @@ impl Subagents {
         parser: LineParser,
     ) -> LineParser {
         // Remembered even when nothing is armed: "No team" is a choice too.
-        match (&team, chat_id.as_deref()) {
-            (Some(t), Some(chat)) => self.set_chat_team(chat, Some(t)),
-            (Some(t), None) => {
-                self.state().run_teams.insert(run_id.into(), t.clone());
-            }
-            _ => {}
-        }
+        self.remember_team(run_id, chat_id.as_deref(), team.as_deref());
         if !matches!(tool, Tool::ClaudeCode | Tool::Codex | Tool::Antigravity)
             || !self.enabled()
             || (self.inner.team)(team.as_deref()).is_none_or(|t| team::chat_members(&t).is_empty())

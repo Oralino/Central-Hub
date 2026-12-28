@@ -48,6 +48,7 @@ import { CustomThemes, addTheme, newThemeId, type SettingsUpdate } from "./Custo
 import { TextSettingsPage } from "./TextSettings";
 import { WorktreeFolderCard } from "./WorktreeFolderCard";
 import { GithubAccountsCard } from "./GithubAccountsCard";
+import { CentralApiSection } from "./CentralApiSection";
 import { RoutingRules } from "./RoutingRules";
 import { ToolsSection } from "./ToolsSection";
 import { RulesSettingsPage } from "./RulesSettings";
@@ -143,8 +144,7 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: "custom", label: "Custom" },
 ];
 
-type CanonicalProviderId =
-  "claude" | "antigravity" | "anthropic" | "openai" | "ollama" | "strata" | "freellm" | "codex";
+type CanonicalProviderId = "claude" | "antigravity" | "anthropic" | "openai" | "ollama" | "strata" | "codex";
 
 const PROVIDER_ORDER: CanonicalProviderId[] = [
   "claude",
@@ -175,9 +175,6 @@ function canonicalId(raw: string): CanonicalProviderId | null {
       return "ollama";
     case "strata":
       return "strata";
-    case "freellm":
-    case "freellmapi":
-      return "freellm";
     case "codex":
     case "codexcli":
       return "codex";
@@ -252,17 +249,6 @@ function defaultProviderFallback(id: CanonicalProviderId): ProviderStatus {
         configured: false,
         maskedKey: null,
         detail: "http://127.0.0.1:8080",
-        models: [],
-      };
-    case "freellm":
-      return {
-        id: "freellm",
-        label: "FreeLLMAPI",
-        kind: "local",
-        available: false,
-        configured: false,
-        maskedKey: null,
-        detail: "http://127.0.0.1:31415",
         models: [],
       };
     case "codex":
@@ -783,9 +769,9 @@ export default function SettingsView({
       const canon = canonicalId(p.id);
       if (canon) {
         byCanonical.set(canon, p);
-      } else if (p.id !== "router") {
-        // API providers have a page of their own (T-193).
-        extras.push(p);
+      } else {
+        // Central API has its own section above (T-205).
+        if (p.id !== "freellm") extras.push(p);
       }
     }
 
@@ -1560,8 +1546,9 @@ export default function SettingsView({
                 </section>
               )}
 
+              {section === "providers" && <CentralApiSection onChanged={() => void loadProviders()} />}
               {section === "providers" && (
-                <section className="space-y-2.5">
+                <section className="mt-6 space-y-2.5">
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0 flex-1">
                       <SectionHeader title="Providers" />

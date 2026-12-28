@@ -6,7 +6,7 @@ import { DecidedGroup, useDecided } from "../../approvals/ApprovalCards";
 import { AnsweredGroup, useAnsweredQuestions } from "../QuestionCards";
 import { ReplyWork } from "../ReplyWork";
 import { useChatSubagents } from "../SubagentList";
-import { type AnsweredBy, type ChatRef } from "../../chats/api";
+import { type ChatRef } from "../../chats/api";
 import { useLiveChat, type PastTasks } from "../../chats/liveRuns";
 import { splitAttached } from "../composer/attachedText";
 import { foldTitle, hasFold, placeInReplies, type Block, type ReplyNote } from "../../chats/replyGroups";
@@ -17,7 +17,7 @@ import { ReplyQuestion } from "../../files/QuestionFence";
 import { cleanEmbeds, fenceBareQuestions } from "../../files/directives";
 import { isBareQuestion, lastQuestionSource } from "../../files/questions";
 import { ReplyWithFiles } from "../../files/ReplyFiles";
-import { Button, Icon, ProviderMark, ReplyFold, Tooltip, type FoldItem, type IconName } from "../../ui";
+import { Button, Icon, ReplyFold, type FoldItem, type IconName } from "../../ui";
 
 // Memoised (T-185): a streaming reply redraws the chat for every chunk, and a long one has
 // hundreds of finished messages that must not be drawn again.
@@ -218,48 +218,6 @@ export function TranscriptBlocks({
   );
 }
 
-/** Which model wrote a Central API reply, and what was asked before it (T-195). */
-function AnsweredLine({ by }: { by: AnsweredBy }) {
-  const tried = by.tried ?? [];
-  const name = (model: string) => <span className="font-mono break-all text-text-secondary">{model}</span>;
-  return (
-    <div className="flex items-center gap-1.5 text-xs text-text-muted" data-answered-by={by.model}>
-      <ProviderMark provider={by.entryId} name={by.entryName} size="sm" />
-      <p className="min-w-0">
-        Answered by {name(by.model)}
-        {tried.length === 1 && (
-          <>
-            , after {name(tried[0].model)} {tried[0].why}
-          </>
-        )}
-        {tried.length > 1 && (
-          <>
-            , after{" "}
-            <Tooltip
-              content={
-                <span className="flex flex-col gap-0.5">
-                  {tried.map((t) => (
-                    <span key={t.model}>
-                      {t.model} {t.why}
-                    </span>
-                  ))}
-                </span>
-              }
-            >
-              <span
-                tabIndex={0}
-                className="rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:shadow-focus"
-              >
-                {tried.length} others didn&apos;t answer
-              </span>
-            </Tooltip>
-          </>
-        )}
-      </p>
-    </div>
-  );
-}
-
 /** One reply: its fold (thoughts, progress texts, answered approvals and questions), then the answer, then
  * any refusal or failure. The newest reply's fold stays open once it is done (T-116). */
 function ReplyView({
@@ -332,7 +290,6 @@ function ReplyView({
           </ReplyQuestion.Provider>
         </div>
       )}
-      {block.answered && block.answer && !block.running && <AnsweredLine by={block.answered} />}
       {block.notes.map((n, i) => (
         <NoteLine key={i} item={n} toolName={toolName} />
       ))}

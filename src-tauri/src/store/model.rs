@@ -33,9 +33,9 @@ pub enum ProviderKind {
     Ollama,
     Strata,
     Antigravity,
+    /// Central API: the connected router. `router` is what the removed own router wrote (T-205).
+    #[serde(alias = "router")]
     FreeLlmApi,
-    /// Central's own API router (T-193); models are `auto` or `<provider>/<model>`.
-    Router,
 }
 
 /// Execution harness used by an agent.
@@ -878,7 +878,11 @@ fn validate_text(raw: &str, field: &str, max_len: usize) -> Result<String, Strin
 pub fn validate_agent(agent: &AgentSpec) -> Result<AgentSpec, String> {
     validate_id(&agent.id, "Agent")?;
     let role = validate_text(&agent.role, "Agent role", MAX_LABEL_LEN)?;
-    let model = validate_text(&agent.model, "Agent model", MAX_MODEL_LEN)?;
+    let mut model = validate_text(&agent.model, "Agent model", MAX_MODEL_LEN)?;
+    // The connected router chooses; names from before it did are not on its list (T-205).
+    if agent.provider == ProviderKind::FreeLlmApi {
+        model = crate::providers::central_api::AUTO.into();
+    }
     if !(MIN_AGENT_COUNT..=MAX_AGENT_COUNT).contains(&agent.count) {
         return Err(format!(
             "Agent count must be between {MIN_AGENT_COUNT} and {MAX_AGENT_COUNT}."

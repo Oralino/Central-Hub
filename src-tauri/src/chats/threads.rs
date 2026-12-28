@@ -81,7 +81,12 @@ impl ThreadStore {
     /// `.bad`, and an unreadable file (after a few retries) makes the store read-only so a later
     /// save cannot overwrite it. Called by `ChatsState::new`.
     pub fn load(data_dir: &Path) -> Self {
-        let (file, saved) = JsonFile::open::<ThreadsFile>(data_dir.join("chat-threads.json"));
+        let (file, mut saved) = JsonFile::open::<ThreadsFile>(data_dir.join("chat-threads.json"));
+        for s in saved.threads.iter_mut().flat_map(|t| &mut t.segments) {
+            if let Some(source) = &mut s.source {
+                crate::providers::central_api::move_over(source, &mut s.model);
+            }
+        }
         Self {
             file,
             threads: Mutex::new(saved.threads),

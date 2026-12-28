@@ -4,16 +4,16 @@
 //! Writes go through a temp file, fsync, atomic rename, and read-back verification.
 //! Corrupt files are quarantined to `<name>.<unix ms>.bad` (earlier copies are kept) and
 //! replaced in memory with safe defaults. Unknown fields are ignored, not quarantined.
+//! Roster members this version can't read are kept in the file (`rosters_file`, T-202).
 
 pub mod backgrounds;
 pub mod io;
 pub mod model;
+mod rosters_file;
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
-
-use serde::{Deserialize, Serialize};
 
 pub use model::{
     AgentSpec, AppSettings, AutoCheckUpdates, BackgroundKind, CloseToTray, CustomTheme,
@@ -24,20 +24,14 @@ pub use model::{
 
 const ROSTERS_FILE_NAME: &str = "rosters.json";
 const SETTINGS_FILE_NAME: &str = "settings.json";
-const ROSTERS_FILE_VERSION: u32 = 1;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RostersFile {
-    version: u32,
-    presets: Vec<RosterPreset>,
-}
 
 /// Thread-safe state for agent roster presets and app settings.
 pub struct StoreState {
     data_dir: PathBuf,
     built_in_rosters: Vec<RosterPreset>,
     custom_rosters: Mutex<Vec<RosterPreset>>,
+    /// What this version can't read in `rosters.json`; written back with every save.
+    unread_rosters: rosters_file::Unread,
     settings: Mutex<AppSettings>,
     /// Why `rosters.json` / `settings.json` could not be read at startup; saves to that
     /// file are refused until the app restarts and can read it.
@@ -53,11 +47,10 @@ impl StoreState {
         let built_in_ids: HashSet<&str> = built_in_rosters.iter().map(|r| r.id.as_str()).collect();
 
         let rosters_path = data_dir.join(ROSTERS_FILE_NAME);
-        let (custom_rosters, rosters_blocked) =
-            match load_custom_rosters(&rosters_path, &built_in_ids) {
-                Ok(r) => (r, None),
-                Err(e) => (Vec::new(), Some(e)),
-            };
+        let (loaded, rosters_blocked) = match rosters_file::load(&rosters_path, &built_in_ids) {
+            Ok(r) => (r, None),
+            Err(e) => (rosters_file::Loaded::default(), Some(e)),
+        };
 
         let settings_path = data_dir.join(SETTINGS_FILE_NAME);
         let (settings, settings_blocked) =
@@ -71,7 +64,8 @@ impl StoreState {
         Self {
             data_dir,
             built_in_rosters,
-            custom_rosters: Mutex::new(custom_rosters),
+            custom_rosters: Mutex::new(loaded.presets),
+            unread_rosters: loaded.unread,
             settings: Mutex::new(settings),
             rosters_blocked,
             settings_blocked,
@@ -130,6 +124,7 @@ impl StoreState {
         let clean = validate_roster(&preset)?;
         model::check_roster_secrets(&clean)?;
         refuse_if_blocked(&self.rosters_blocked)?;
+        self.unread_rosters.check_room(&clean)?;
 
         let mut guard = self
             .custom_rosters
@@ -141,7 +136,7 @@ impl StoreState {
         } else {
             next.push(clean.clone());
         }
-        persist_rosters(&self.rosters_path(), &next)?;
+        rosters_file::persist(&self.rosters_path(), &next, &self.unread_rosters)?;
         *guard = next;
         Ok(clean)
     }
@@ -163,7 +158,7 @@ impl StoreState {
         };
         let mut next = guard.clone();
         next.remove(pos);
-        persist_rosters(&self.rosters_path(), &next)?;
+        rosters_file::persist(&self.rosters_path(), &next, &self.unread_rosters)?;
         *guard = next;
         Ok(())
     }
@@ -213,53 +208,6 @@ fn refuse_if_blocked(blocked: &Option<String>) -> Result<(), String> {
         )),
         None => Ok(()),
     }
-}
-
-fn load_custom_rosters(
-    path: &Path,
-    built_in_ids: &HashSet<&str>,
-) -> Result<Vec<RosterPreset>, String> {
-    let loaded = io::load_json_or_recover::<RostersFile, _>(path, |file| {
-        if file.version != ROSTERS_FILE_VERSION {
-            return Err(format!(
-                "Unsupported rosters file version {}.",
-                file.version
-            ));
-        }
-        let mut seen = HashSet::with_capacity(file.presets.len());
-        for preset in &file.presets {
-            if preset.built_in || built_in_ids.contains(preset.id.as_str()) {
-                return Err(format!(
-                    "Custom roster '{}' collides with a built-in preset.",
-                    preset.id
-                ));
-            }
-            validate_roster(preset)?;
-            if !seen.insert(preset.id.as_str()) {
-                return Err(format!("Duplicate roster id '{}'.", preset.id));
-            }
-        }
-        Ok(())
-    });
-
-    Ok(match loaded? {
-        Some(file) => file
-            .presets
-            .into_iter()
-            .filter_map(|p| validate_roster(&p).ok())
-            .collect(),
-        None => Vec::new(),
-    })
-}
-
-fn persist_rosters(path: &Path, presets: &[RosterPreset]) -> Result<(), String> {
-    let file = RostersFile {
-        version: ROSTERS_FILE_VERSION,
-        presets: presets.to_vec(),
-    };
-    let bytes = serde_json::to_vec_pretty(&file)
-        .map_err(|e| format!("Couldn't serialize rosters: {e}."))?;
-    io::write_atomic_verified(path, &bytes)
 }
 
 // Tauri commands ready to be wired into `src-tauri/src/lib.rs`.

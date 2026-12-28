@@ -74,6 +74,8 @@ pub enum Loads {
     /// and the project's files, so the hub sends that one and has it skip its own copy
     /// (`deliver::skip_files`).
     Claude,
+    /// Claude Code on Central API: the project's `CLAUDE.md`, not the global one (T-205).
+    ClaudeProject,
     /// Codex: `AGENTS.md`.
     Codex,
     /// Antigravity: `AGENTS.md` and `GEMINI.md`.
@@ -89,7 +91,7 @@ pub enum Loads {
 impl Loads {
     fn loads(self, path: &Path) -> bool {
         let names: &[&str] = match self {
-            Loads::Claude => &["CLAUDE.md"],
+            Loads::Claude | Loads::ClaudeProject => &["CLAUDE.md"],
             Loads::Codex => &["AGENTS.md"],
             Loads::Antigravity => &["AGENTS.md", "GEMINI.md"],
             Loads::ClaudeOff | Loads::CodexOff | Loads::Nothing => &[],
@@ -102,7 +104,7 @@ impl Loads {
     /// The project file written for this tool, kept when another is nearly the same.
     fn own_project_file(self) -> &'static str {
         match self {
-            Loads::Claude | Loads::ClaudeOff => "CLAUDE.md",
+            Loads::Claude | Loads::ClaudeProject | Loads::ClaudeOff => "CLAUDE.md",
             Loads::Antigravity => "GEMINI.md",
             Loads::Codex | Loads::CodexOff | Loads::Nothing => "AGENTS.md",
         }
@@ -119,7 +121,7 @@ impl Loads {
                 ".gemini/config/GEMINI.md",
                 ".gemini/config/AGENTS.md",
             ],
-            Loads::Nothing => &[],
+            Loads::ClaudeProject | Loads::Nothing => &[],
         }
     }
 }
@@ -178,6 +180,37 @@ pub fn for_run(cwd: &Path, loads: Loads, who: Audience) -> RuleSet {
         Some(p) => collect(&current(), &p.home, cwd, loads, who),
         None => RuleSet::default(),
     }
+}
+
+/// The rules of a Claude Code chat on Central API: the project's, without the owner's global ones
+/// (T-205). Free models have little room, and the global file alone can fill half of it.
+pub fn for_central_api(cwd: &Path) -> RuleSet {
+    let settings = RulesSettings {
+        global_file: None,
+        extra: String::new(),
+        ..current()
+    };
+    let Some(place) = PLACE.get() else {
+        return RuleSet::default();
+    };
+    collect(
+        &settings,
+        &place.home,
+        cwd,
+        Loads::ClaudeProject,
+        Audience::Main,
+    )
+}
+
+/// The owner's global rules Claude Code would load by itself, as its `claudeMdExcludes` wants them.
+fn claude_globals() -> Vec<String> {
+    let Some(place) = PLACE.get() else {
+        return Vec::new();
+    };
+    [".claude/CLAUDE.md", ".claude/rules/**"]
+        .iter()
+        .map(|f| join(&place.home, f).to_string_lossy().replace('\\', "/"))
+        .collect()
 }
 
 /// Gathers global then project rules. Pure apart from reading the files, so it is testable.
@@ -805,6 +838,14 @@ pub fn get_chat_rules(
             }) =>
         {
             Loads::Nothing
+        }
+        Tool::ClaudeCode
+            if chats
+                .backends
+                .get(&id)
+                .is_some_and(|b| b.source == "freellm") =>
+        {
+            return Ok(for_central_api(&cwd).sources);
         }
         Tool::ClaudeCode => Loads::Claude,
         Tool::Codex => Loads::Codex,

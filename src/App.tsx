@@ -20,8 +20,6 @@ import ClaudeArtifactsView from "./claudeweb/ClaudeArtifactsView";
 import ExploreView from "./claudeweb/ExploreView";
 import { START_CHAT_EVENT, type ChatSeed, type StartChatRequest } from "./claudeweb/seed";
 import ExtensionsView from "./extensions/ExtensionsView";
-import ApiProvidersView from "./providers/ApiProvidersView";
-import { useFailedProvidersCount } from "./providers/useFailedProvidersCount";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
 import { mockInitialView } from "./jobs/mockGate";
 import type { Job } from "./jobs/api";
@@ -165,7 +163,6 @@ export default function App() {
 
   // What waits for the owner (T-090): the "Needs you" screen, the sidebar count and the chats marked Blocked.
   const needsYou = useNeedsYou();
-  const failedProvidersCount = useFailedProvidersCount();
   const approvals = useApprovals();
   const blockedChats = useMemo(
     () => blockedChatIds(jobs, approvals.pending, needsYou.items),
@@ -260,7 +257,7 @@ export default function App() {
     };
     const onView = (e: Event) => {
       const v = (e as CustomEvent<string>).detail;
-      if (v === "usage" || v === "providers") setView(v);
+      if (v === "usage") setView("usage");
     };
     window.addEventListener("hub:open-settings", onSettings);
     window.addEventListener("hub:open-view", onView);
@@ -403,7 +400,6 @@ export default function App() {
           runningJobsCount={runningJobsCount}
           waitingJobsCount={waitingJobsCount}
           needsYouCount={needsYou.items.length}
-          failedProvidersCount={failedProvidersCount}
           blockedChatIds={blockedChats}
           width={sidebarWidth}
           onWidth={setSidebarWidth}
@@ -605,8 +601,6 @@ export default function App() {
           <RosterView />
         ) : view === "extensions" ? (
           <ExtensionsView />
-        ) : view === "providers" ? (
-          <ApiProvidersView />
         ) : view === "explore" ? (
           <ExploreView onStart={startFromArtifact} />
         ) : view === "claude-artifacts" ? (

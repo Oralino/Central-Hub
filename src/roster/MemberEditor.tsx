@@ -38,7 +38,7 @@ const JOB_HINT: Record<RoleKind, string> = { writer: "edits files", reviewer: "r
 const PROVIDER_GROUPS: { label: string; kinds: ProviderKind[] }[] = [
   { label: "Plans", kinds: ["claudeCode", "antigravity", "codex"] },
   { label: "On this PC", kinds: ["ollama", "strata"] },
-  { label: "Your API keys", kinds: ["router"] },
+  { label: "Central API", kinds: ["freeLlmApi"] },
   { label: "Billed per use", kinds: ["anthropicApi", "openAi"] },
 ];
 /** The core can't run a build job's lead on these. */
@@ -257,10 +257,11 @@ export function MemberEditor({
               >
                 {choices.map((m) => (
                   <option key={m} value={m}>
-                    {provider === "router" && m.toLowerCase() === "auto" ? "Central API" : m}
+                    {m}
                   </option>
                 ))}
-                <option value={CUSTOM_MODEL}>Another model…</option>
+                {/* Central API's router chooses the model itself (T-205). */}
+                {draft.provider !== "freeLlmApi" && <option value={CUSTOM_MODEL}>Another model…</option>}
               </select>
             )}
           </FormField>

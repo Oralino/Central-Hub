@@ -30,7 +30,6 @@ export default tseslint.config(
       "src/review/**/*.{ts,tsx}",
       "src/jobs/**/*.{ts,tsx}",
       "src/artifacts/**/*.{ts,tsx}",
-      "src/providers/**/*.{ts,tsx}",
     ],
     rules: {
       "no-restricted-syntax": [

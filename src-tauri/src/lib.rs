@@ -24,7 +24,6 @@ pub mod orchestrator;
 pub mod phone;
 pub mod providers;
 pub mod ram;
-pub mod routing;
 pub mod rules;
 mod run_dir;
 pub mod store;
@@ -40,12 +39,6 @@ pub mod workspace;
 /// The commands that are `async fn`, sorted. Tauri runs those as tasks of its own, so they guard
 /// themselves (`guard::answered`); every other command goes through `run_command`.
 const ASYNC_COMMANDS: &[&str] = &[
-    "add_api_key",
-    "api_compression",
-    "api_provider_models",
-    "api_providers",
-    "api_quota",
-    "api_ranking",
     "apply_change",
     "archive_chat",
     "artifact_preview_ports",
@@ -56,7 +49,7 @@ const ASYNC_COMMANDS: &[&str] = &[
     "browser_dev_drain",
     "browser_go",
     "browser_open",
-    "check_api_provider",
+    "central_api_status",
     "check_for_update",
     "check_team",
     "claude_artifact_source",
@@ -67,28 +60,20 @@ const ASYNC_COMMANDS: &[&str] = &[
     "claude_web_go",
     "claude_web_open",
     "claude_web_open_external",
-    "connect_api_provider",
+    "connect_central_api",
     "copy_antigravity_chat",
     "delete_chat",
     "delete_provider_key",
+    "disconnect_central_api",
     "install_update",
     "list_archived_chats",
     "list_chats",
     "load_transcript",
     "merge_subagent",
-    "order_api_keys",
     "preview_delete_chat",
     "provider_statuses",
-    "remove_api_key",
-    "remove_api_provider",
     "rename_chat",
     "search_chats",
-    "set_api_auto",
-    "set_api_compression",
-    "set_api_limits",
-    "set_api_models",
-    "set_api_provider_enabled",
-    "set_api_routing",
     "set_provider_key",
     "terminal_close",
     "terminal_is_busy",
@@ -96,7 +81,6 @@ const ASYNC_COMMANDS: &[&str] = &[
     "terminal_resize",
     "terminal_write",
     "unarchive_chat",
-    "update_api_key",
 ];
 
 /// Lets only the app's own webview call Central's commands (T-154). The web pages Central shows are
@@ -159,17 +143,6 @@ pub fn run() {
             usage::quota::load_claude_reading(&data_dir);
             tools::load(&data_dir);
             rules::init(&data_dir, &roots.home);
-            // The owner's API providers and their relay's state (T-193).
-            {
-                use tauri::Emitter;
-                let handle = app.handle().clone();
-                routing::init(
-                    &data_dir,
-                    std::sync::Arc::new(move || {
-                        let _ = handle.emit(routing::CHANGED_EVENT, ());
-                    }),
-                );
-            }
             // Take a fresh Claude Code reading at launch so the chat box's usage chip is current
             // without a visit to the Usage page; tell the window when it lands.
             {
@@ -199,6 +172,7 @@ pub fn run() {
                 data_dir.clone(),
             ));
             app.manage(store::StoreState::new(data_dir.clone()));
+            providers::central_api::init(&data_dir);
             app.manage(artifacts::preview::PreviewState::default());
             app.manage(artifacts::ArtifactsState::new(&data_dir));
             // Shells for terminal artifacts (T-076): none exist until the owner opens one.
@@ -543,6 +517,9 @@ pub fn run() {
             usage::get_provider_quotas,
             usage::check_claude_quota,
             providers::provider_statuses,
+            providers::central_api::central_api_status,
+            providers::central_api::connect_central_api,
+            providers::central_api::disconnect_central_api,
             tools::tool_setup_statuses,
             tools::tool_set_path,
             tools::tool_clear_path,
@@ -566,24 +543,6 @@ pub fn run() {
             providers::strata_runtime::strata_stop,
             providers::credentials::set_provider_key,
             providers::credentials::delete_provider_key,
-            routing::commands::api_providers,
-            routing::commands::connect_api_provider,
-            routing::commands::set_api_provider_enabled,
-            routing::commands::remove_api_provider,
-            routing::commands::add_api_key,
-            routing::commands::update_api_key,
-            routing::commands::remove_api_key,
-            routing::commands::order_api_keys,
-            routing::commands::check_api_provider,
-            routing::commands::api_provider_models,
-            routing::commands::set_api_models,
-            routing::commands::set_api_auto,
-            routing::commands::api_compression,
-            routing::commands::set_api_compression,
-            routing::commands::api_quota,
-            routing::commands::set_api_limits,
-            routing::commands::api_ranking,
-            routing::commands::set_api_routing,
             updater::get_updater_state,
             updater::check_for_update,
             updater::get_active_work_counts,

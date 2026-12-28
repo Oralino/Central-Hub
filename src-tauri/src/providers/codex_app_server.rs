@@ -36,11 +36,6 @@ const INITIALIZE: u64 = 1;
 const OPEN: u64 = 2;
 const TURN: u64 = 3;
 const LOGIN: u64 = 4;
-/// The variable the API router's relay token reaches Codex in; `routing::lease_for_env` revokes it
-/// when the process ends. Its name holds TOKEN, so the shell policy keeps it from the agent.
-pub const ROUTER_TOKEN_ENV: &str = "CENTRAL_ROUTER_TOKEN";
-/// The model provider's id in the overrides of `relay_command`.
-const ROUTER_PROVIDER: &str = "central";
 /// Prefix of a steer's request id: `hub-steer-<uuid>`, the uuid being the id the chat shows.
 const STEER_PREFIX: &str = "hub-steer-";
 
@@ -78,31 +73,6 @@ pub fn command(codex: CodexProgram, cwd: PathBuf, key_login: bool) -> CliCommand
         env_remove: Vec::new(),
         env: Vec::new(),
     }
-}
-
-/// `command` for a model of Central's API router (T-193): a model provider on the relay, set on
-/// the command line only (`~/.codex/config.toml` is never written) with credentials in memory, so
-/// no Codex sign-in or OpenAI key is read or used. The token is only in the child's environment.
-/// `relay` and `token` come from `routing::endpoint`. Called by `chats::runs::codex_run`.
-pub fn relay_command(codex: CodexProgram, cwd: PathBuf, relay: &str, token: String) -> CliCommand {
-    let mut cmd = command(codex, cwd, true);
-    let base_url = format!("{relay}/v1");
-    let table = format!("model_providers.{ROUTER_PROVIDER}");
-    for (key, value) in [
-        ("model_provider".to_string(), ROUTER_PROVIDER),
-        (format!("{table}.name"), "Central"),
-        (format!("{table}.base_url"), base_url.as_str()),
-        (format!("{table}.env_key"), ROUTER_TOKEN_ENV),
-        (format!("{table}.wire_api"), "responses"),
-    ] {
-        cmd.args.push("-c".into());
-        // A JSON string is also a TOML basic string, quotes and backslashes escaped.
-        cmd.args
-            .push(format!("{key}={}", Value::from(value)).into());
-    }
-    cmd.env_remove = vec!["OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY"];
-    cmd.env = vec![(ROUTER_TOKEN_ENV.into(), token)];
-    cmd
 }
 
 /// One JSON-RPC request line (no newline).
@@ -289,9 +259,6 @@ pub struct Parser {
     /// The saved OpenAI key to log in with when the owner isn't signed in to Codex; taken
     /// (and so dropped) once the login line is handed over.
     api_key: Option<super::credentials::SecretString>,
-    /// The run is on the API router's relay (T-193): the thread names that provider, and nothing
-    /// it reports counts as the owner's Codex plan.
-    relay: bool,
 }
 
 impl Parser {
@@ -330,15 +297,7 @@ impl Parser {
             text: String::new(),
             ended: false,
             api_key: None,
-            relay: false,
         }
-    }
-
-    /// Marks the run as one on the API router; the command must be `relay_command`. Called by
-    /// `chats::runs::codex_run`.
-    pub fn through_relay(mut self) -> Self {
-        self.relay = true;
-        self
     }
 
     /// Logs the run in with `key` before the thread opens (`account/login/start`), for an
@@ -406,11 +365,6 @@ impl Parser {
         });
         if let Some(m) = &self.model {
             p["model"] = json!(m);
-        }
-        // Named on the thread too: it outranks a profile in the owner's config and the
-        // provider saved with a resumed thread.
-        if self.relay {
-            p["modelProvider"] = json!(ROUTER_PROVIDER);
         }
         p
     }
@@ -581,9 +535,7 @@ impl Parser {
         match method {
             // Plan limits (T-114): stored for the Usage tab; no threadId, no chat event.
             "account/rateLimits/updated" => {
-                if !self.relay {
-                    crate::usage::quota::note_codex_rate_limits(&p["rateLimits"]);
-                }
+                crate::usage::quota::note_codex_rate_limits(&p["rateLimits"]);
                 Vec::new()
             }
             "turn/started" => {
@@ -1264,92 +1216,6 @@ mod tests {
             turn["params"]["summary"], "auto",
             "asks for reasoning summaries (T-116)"
         );
-    }
-
-    fn program() -> CodexProgram {
-        CodexProgram {
-            program: PathBuf::from("node.exe"),
-            prefix: vec!["codex.js".into()],
-        }
-    }
-
-    #[test]
-    fn the_relay_command_sets_the_provider_and_keeps_the_token_out_of_the_args() {
-        let cmd = relay_command(
-            program(),
-            PathBuf::from("C:\\w"),
-            "http://127.0.0.1:5000",
-            "tok-123".into(),
-        );
-        let args: Vec<String> = cmd
-            .args
-            .iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(
-            args,
-            [
-                "codex.js",
-                "app-server",
-                "-c",
-                "cli_auth_credentials_store=\"ephemeral\"",
-                "-c",
-                "model_provider=\"central\"",
-                "-c",
-                "model_providers.central.name=\"Central\"",
-                "-c",
-                "model_providers.central.base_url=\"http://127.0.0.1:5000/v1\"",
-                "-c",
-                "model_providers.central.env_key=\"CENTRAL_ROUTER_TOKEN\"",
-                "-c",
-                "model_providers.central.wire_api=\"responses\"",
-            ]
-        );
-        assert_eq!(
-            cmd.env,
-            [(ROUTER_TOKEN_ENV.to_string(), "tok-123".to_string())]
-        );
-        for k in ["OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY"] {
-            assert!(cmd.env_remove.contains(&k), "{k}");
-        }
-        assert!(!String::from_utf8_lossy(&cmd.stdin).contains("tok-123"));
-        // Codex's default shell excludes drop names holding TOKEN.
-        assert!(ROUTER_TOKEN_ENV.contains("TOKEN"));
-        // A plain chat's command is as before.
-        let plain = command(program(), PathBuf::from("C:\\w"), false);
-        assert_eq!(plain.args, ["codex.js", "app-server"]);
-        assert!(plain.env.is_empty() && plain.env_remove.is_empty());
-    }
-
-    #[test]
-    fn only_a_relay_run_names_the_provider_on_its_thread() {
-        let parser = |open| {
-            Parser::new(
-                open,
-                Path::new("C:\\w"),
-                Some("groq/llama".into()),
-                None,
-                PermissionMode::Ask,
-                (0, 0, 0),
-                "hi",
-            )
-        };
-        for open in [
-            Open::New,
-            Open::Resume {
-                thread_id: "t-1".into(),
-            },
-        ] {
-            let w = writes(&parser(open.clone()).through_relay().line(INIT_OK));
-            assert_eq!(w.len(), 2, "no sign-in step");
-            assert_eq!(w[1]["params"]["modelProvider"], "central");
-            assert_eq!(
-                w[1]["params"]["config"]["shell_environment_policy.ignore_default_excludes"],
-                false
-            );
-            let w = writes(&parser(open).line(INIT_OK));
-            assert!(w[1]["params"].get("modelProvider").is_none());
-        }
     }
 
     #[test]

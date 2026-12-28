@@ -6,6 +6,7 @@ import {
   DEFAULT_SUBAGENTS,
   DEFAULT_TEXT,
   type AppSettings,
+  type CentralApiView,
   type KeyStatus,
   type ProviderStatus,
   type RoutingAgentRef,
@@ -235,7 +236,7 @@ let mockProviders: ProviderStatus[] = [
   },
   {
     id: "freellm",
-    label: "FreeLLMAPI",
+    label: "Central API",
     kind: "local",
     available: true,
     configured: false,
@@ -449,6 +450,22 @@ export async function listSystemFonts(): Promise<string[]> {
 
 export async function providerStatuses(): Promise<ProviderStatus[]> {
   return mockProviders.map((p) => ({ ...p, models: [...p.models] }));
+}
+
+let centralApi: CentralApiView = { connection: null, maskedKey: null, modelCount: 0, problem: null };
+export const centralApiStatus = (): Promise<CentralApiView> => Promise.resolve(centralApi);
+export async function connectCentralApi(address: string, key: string | null) {
+  centralApi = {
+    connection: { router: "freellmapi", address },
+    maskedKey: key ? `••••${key.slice(-4)}` : centralApi.maskedKey,
+    modelCount: 87,
+    problem: null,
+  };
+  return centralApi;
+}
+export async function disconnectCentralApi(): Promise<CentralApiView> {
+  centralApi = { connection: null, maskedKey: null, modelCount: 0, problem: null };
+  return centralApi;
 }
 
 export async function toolSetupStatuses(): Promise<ToolSetupStatus[]> {

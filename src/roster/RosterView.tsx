@@ -141,7 +141,6 @@ export function RosterView() {
             ollama: source("ollama"),
             strata: [...new Set([...source("strata"), ...strata])],
             freeLlmApi: source("freellm"),
-            router: source("router"),
           });
       })
       // The form then offers the built-in lists.

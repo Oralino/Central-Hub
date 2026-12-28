@@ -7,7 +7,6 @@ export function usageProviderName(raw: string, billing?: BillingKind): string {
   const p = toProvider(raw);
   if (p === "claudeCode" && billing === "apiBilled") return "Claude Code API";
   if (p === "openAi") return "OpenAI API";
-  if (p === "freellm") return "FreeLLMAPI";
   return p ? providerName(p) : raw;
 }
 

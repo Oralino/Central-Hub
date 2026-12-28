@@ -188,7 +188,7 @@ subagent, tell it the same.";
 /// Seen with Haiku (T-127): after Stop interrupted an answer while a background task ran, the
 /// CLI's own next turn (woken by the task's end) carried out the stopped request anyway. The hub
 /// cannot add text to a turn the CLI starts itself, so the instructions say it. Part of them.
-const INTERRUPT_NUDGE: &str = "A user message reading \"[Request interrupted by user]\" means \
+pub(crate) const INTERRUPT_NUDGE: &str = "A user message reading \"[Request interrupted by user]\" means \
 the user stopped the request before it: treat that request as cancelled. In later turns, also \
 when a background task or subagent wakes you, do not carry it out or continue it unless the user \
 asks for it again; only deal with what woke you.";

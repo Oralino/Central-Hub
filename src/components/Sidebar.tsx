@@ -6,8 +6,7 @@ import { Badge, Button, Kbd, NavItem, SectionHeader, StatusDot, Wordmark } from 
 // Left sidebar (DESIGN.md v2 "Layout", mockups/02-chat.png): logo, new chat, nav, Claude's own pages,
 // projects with their chats, loose chats, settings. Projects and chats come from other tools' history
 // (ProjectsTree, T-009). Its width is set by dragging the right edge (SidebarResizer, T-022).
-export type View =
-  "chat" | "jobs" | "needsyou" | "roster" | "extensions" | "providers" | "usage" | "explore" | "claude-artifacts";
+export type View = "chat" | "jobs" | "needsyou" | "roster" | "extensions" | "usage" | "explore" | "claude-artifacts";
 
 export default function Sidebar({
   view,
@@ -18,7 +17,6 @@ export default function Sidebar({
   runningJobsCount = 0,
   waitingJobsCount = 0,
   needsYouCount = 0,
-  failedProvidersCount = 0,
   blockedChatIds,
   width,
   onWidth,
@@ -39,8 +37,6 @@ export default function Sidebar({
   waitingJobsCount?: number;
   /** Things waiting for the owner (T-090); the count is hidden at 0. */
   needsYouCount?: number;
-  /** Connected API providers whose state is `failed` (T-193); hidden at 0. */
-  failedProvidersCount?: number;
   /** Ids of chats that wait for the owner; their rows show Blocked. */
   blockedChatIds?: ReadonlySet<string>;
   width: number;
@@ -128,24 +124,6 @@ export default function Sidebar({
           label="Extensions"
           current={view === "extensions"}
           onClick={() => onView("extensions")}
-        />
-        <NavItem
-          icon="plug"
-          label="Central API"
-          current={view === "providers"}
-          onClick={() => onView("providers")}
-          title={
-            failedProvidersCount > 0
-              ? `${failedProvidersCount} API ${failedProvidersCount === 1 ? "provider has" : "providers have"} a problem`
-              : undefined
-          }
-          badge={
-            failedProvidersCount > 0 ? (
-              <Badge tone="warning" mono>
-                {failedProvidersCount}
-              </Badge>
-            ) : undefined
-          }
         />
         <NavItem icon="usage" label="Usage" current={view === "usage"} onClick={() => onView("usage")} />
       </div>

@@ -1,7 +1,6 @@
 // Stand-in for the chat commands so `npm run dev` in a plain browser shows the sidebar tree
 // and a transcript. Chosen by client.ts only when __TAURI_INTERNALS__ is absent.
 import type {
-  Engine,
   ChatTeamStatus,
   PendingHandoff,
   TeamBudgetChoice,
@@ -48,7 +47,6 @@ import type {
 } from "./api";
 import { chatKey, withVia } from "./api";
 import { FILES_DEMO_MESSAGES } from "../files/devMockReplies";
-import { mockRouterSource } from "../providers/devMock";
 import { readingFolders, readingMessages } from "./devMockReading";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
@@ -254,7 +252,7 @@ interface MockChatState {
   model: string;
   modelLabel: string;
   source: LocalSourceId | null;
-  engine: Engine | null;
+  engine: "claudeCode" | "plain" | null;
   thread: string | null;
   visitedTargets: string[];
 }
@@ -705,14 +703,12 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
 
 function targetLabel(target: SwitchTarget): string {
   if (target.source) {
-    if (target.source === "router" && target.model.toLowerCase() === "auto") return "Central API";
     const names: Record<LocalSourceId, string> = {
       ollama: "Ollama",
       strata: "Strata",
-      freellm: "FreeLLMAPI",
+      freellm: "Central API",
       anthropic: "Anthropic API",
       openai: "OpenAI API",
-      router: "Central API",
     };
     return `${target.model} · ${names[target.source]}`;
   }
@@ -851,10 +847,9 @@ export const switchChatModel = (
         {
           ollama: "Ollama",
           strata: "Strata",
-          freellm: "FreeLLMAPI",
+          freellm: "Central API",
           anthropic: "Anthropic API",
           openai: "OpenAI API",
-          router: "Central API",
         }[target.source]
       }`
     : null;
@@ -974,7 +969,6 @@ export const listModels = (): Promise<ModelCatalog> =>
       ],
       codexError: null,
       local: [
-        mockRouterSource(),
         {
           id: "ollama",
           label: "Ollama",
@@ -1006,12 +1000,9 @@ export const listModels = (): Promise<ModelCatalog> =>
         },
         {
           id: "freellm",
-          label: "FreeLLMAPI",
-          hint: "free",
-          models: [
-            { id: "auto", label: "auto", efforts: [] },
-            { id: "fast", label: "fast", efforts: [] },
-          ],
+          label: "Central API",
+          hint: "Through FreeLLMAPI, which picks the model",
+          models: [{ id: "auto", label: "Auto", efforts: [] }],
           note: null,
           engines: ["claudeCode", "plain"],
           toolsNote: null,

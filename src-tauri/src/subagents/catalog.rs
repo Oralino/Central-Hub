@@ -113,10 +113,6 @@ pub fn group(
             }
         }
         "Local" => {
-            // A team member on the API router needs its model listed, also right after a start.
-            if let Some(router) = crate::routing::shared() {
-                router.fill_model_lists();
-            }
             // Naming one local source keeps the paid APIs' lists from being fetched.
             let sources = runs::current_local_sources(roots, Some("ollama"));
             let installed = installed();
@@ -155,7 +151,6 @@ fn local_models(s: &LocalSource, on_disk: &[String]) -> Vec<SubagentModel> {
             id: id.clone(),
             label: id.clone(),
             efforts: Vec::new(),
-            group: None,
         })
         .collect();
     let idle = LocalSource {
@@ -209,11 +204,7 @@ fn source_models(s: &LocalSource) -> Vec<SubagentModel> {
             } else {
                 format!("local:{}:{}", s.id, m.id)
             },
-            // Two API providers can list the same model name.
-            label: match &m.group {
-                Some(group) => format!("{} ({})", m.label, group.name),
-                None => m.label.clone(),
-            },
+            label: m.label.clone(),
             provider: s.id.clone(),
             group: if paid { "Paid API" } else { "Local" }.into(),
             pays_from: s.hint.clone(),
@@ -256,7 +247,6 @@ mod tests {
                 id: "m1".into(),
                 label: "Model 1".into(),
                 efforts: vec![],
-                group: None,
             }],
             note: None,
             engines,
@@ -297,7 +287,6 @@ mod tests {
             id: "f".into(),
             label: "F".into(),
             efforts,
-            group: None,
         };
         assert_eq!(
             agy_effort(&family(vec![Low, Medium, High]), None),

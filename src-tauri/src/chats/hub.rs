@@ -44,9 +44,6 @@ pub struct StoredMessage {
         skip_serializing_if = "Option::is_none"
     )]
     pub thought_seconds: Option<u64>,
-    /// Which model wrote this reply, on Central API (T-195).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answered: Option<crate::routing::answers::AnsweredBy>,
 }
 
 impl StoredMessage {
@@ -56,7 +53,6 @@ impl StoredMessage {
             text: text.into(),
             thinking: None,
             thought_seconds: None,
-            answered: None,
         }
     }
 
@@ -75,9 +71,9 @@ impl StoredMessage {
             StoredRole::User => Role::User,
             StoredRole::Assistant => Role::Assistant,
         };
-        let mut message = Message::new(role, self.text.clone());
-        message.answered = self.answered.clone();
-        thought.into_iter().chain(std::iter::once(message))
+        thought
+            .into_iter()
+            .chain(std::iter::once(Message::new(role, self.text.clone())))
     }
 }
 
@@ -213,7 +209,7 @@ impl HubStore {
         }
         let bytes = std::fs::read(self.path(id))
             .map_err(|_| "This Hub chat's file is gone. Refresh and try again.")?;
-        serde_json::from_slice(&bytes).map_err(|_| "This Hub chat's file couldn't be read.".into())
+        read_chat(&bytes).map_err(|_| "This Hub chat's file couldn't be read.".into())
     }
 
     /// Adds a message to a saved chat and returns the chat as it is now. An empty message is
@@ -260,7 +256,7 @@ impl HubStore {
             }
             let chat = std::fs::read(&path)
                 .ok()
-                .and_then(|b| serde_json::from_slice::<HubChat>(&b).ok())
+                .and_then(|b| read_chat(&b).ok())
                 .filter(|c| super::runs::valid_id(&c.id));
             match chat {
                 Some(c) => out.push(c),
@@ -305,6 +301,13 @@ fn title_of(first_message: &str) -> String {
     } else {
         title
     }
+}
+
+/// A chat as saved; one on the removed own router moves to Central API (T-205).
+fn read_chat(bytes: &[u8]) -> serde_json::Result<HubChat> {
+    let mut chat: HubChat = serde_json::from_slice(bytes)?;
+    crate::providers::central_api::move_over(&mut chat.source, &mut chat.model);
+    Ok(chat)
 }
 
 #[cfg(test)]
