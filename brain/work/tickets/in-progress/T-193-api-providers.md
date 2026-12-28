@@ -27,6 +27,7 @@ Its own page, a sidebar row between Extensions and Usage, laid out like Extensio
 | `store.rs` | `<app data>/api-providers.json`: what the owner added |
 | `health.rs` | key state, cooldowns, model lists and their cache |
 | `route.rs` | picks provider and key for a request, fallback |
+| `compress.rs` | shortens command output before it is sent; pure |
 | `relay.rs` | the local HTTP server |
 | `translate/messages.rs`, `translate/responses.rs` | Anthropic Messages and OpenAI Responses to and from Chat Completions; pure, no I/O |
 | `commands.rs` | the Tauri commands |
@@ -57,6 +58,14 @@ Its own page, a sidebar row between Extensions and Usage, laid out like Extensio
 - `<entry>/<model>`: that provider, over its enabled keys in order. `auto`: the enabled Auto rows in order, each over its keys; a row known to lack tools is skipped when the request has tools.
 - 429: that key rests until `Retry-After` or the reset header, else 60 s, doubling to 1 h. 401 or 403: `failed` until edited or checked. 5xx, a refused connection or a timeout: next candidate, 30 s rest. 400, 404, 413 and 422 for a named model go back to the caller; in `auto`, the next row is tried. Nothing is retried once the first byte of an answer was passed on.
 - Every candidate used up: 429 with one sentence naming what was tried and when the first is back.
+
+### Prompt compression (owner, 2026-12-27)
+OmniRoute's idea, our own rules (its docs were read, its code was not). The relay runs `compress::compress` on the Chat Completions body, after translation. Levels: Off, Standard (default), Strong.
+- Only tool results change; the owner's words, system prompts, the model's text and files that were read stay exact, because an edit needs the exact text. Rejected from OmniRoute: rewriting prompts to drop filler words, turning context into images, and shortening by age on every turn.
+- Standard: colour codes, redrawn progress lines, repeated lines, runs of passing tests, and a repeat of an earlier output (becomes a pointer to it). Every cut leaves a note for the model.
+- Strong adds: the middle of command output over 220 lines, except lines that report problems; and, once the chat fills 3/4 of the model's window, the oldest results.
+- The same output always shrinks the same way, so providers' prompt caches keep working; only the 3/4 step changes old messages, in one big step.
+- `api_compression() -> { level, savedChars, sentChars }`, `set_api_compression({ level })`; level and running totals are kept in `api-providers.json`. Phone: reading yes, setting desktop only. The control needs a mockup first.
 
 ### Rules
 - Keys only in Credential Manager, Central's memory and the header to that provider's own address; never in args, child environments, logs, errors, files or replies (masked last 4 only). Provider error text is cut and stripped of the key before it is shown. Redirects are never followed.
