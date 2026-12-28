@@ -1315,6 +1315,7 @@ function mockBudget(currentNow: number): QuotaBudget {
     basis,
     today: { used, left },
     month: { used: used * 9, left: left + 12 * (used + left) },
+    fullMonth: 30 * (used + left),
     requests,
     backAt: left === 0 ? currentNow + 5 * HOUR_MS : null,
   });
@@ -1326,6 +1327,7 @@ function mockBudget(currentNow: number): QuotaBudget {
       row("google", "Google AI Studio", { model: "gemini-3.5-flash" }, "estimate", 184_000, 0, { used: 20, left: 0 }),
     ],
     unknown: 31,
+    unknownBy: [{ entryId: "google", entryName: "Google AI Studio", models: 14 }],
     notInPlan: 3,
     checked: "2026-12-28",
   };

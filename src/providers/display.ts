@@ -434,6 +434,17 @@ export function budgetTotal(rows: readonly QuotaBudgetRow[], period: BudgetPerio
   };
 }
 
+/** What a whole month gives over all limits, used or not. */
+export function budgetFullMonth(rows: readonly QuotaBudgetRow[]): string {
+  return formatQuotaTokens(rows.reduce((n, r) => n + r.fullMonth, 0));
+}
+
+/** One provider's switched-on models whose limit isn't known. */
+export function unknownText({ entryName, models }: QuotaBudget["unknownBy"][number]): string {
+  const more = models === 1 ? "1 more model" : `${formatQuotaCount(models)} more models`;
+  return `${entryName}: ${more} you can use, limit not known yet`;
+}
+
 /** The amounts of one budget row. */
 export function budgetRowText(
   row: QuotaBudgetRow,
@@ -465,7 +476,12 @@ export function budgetNote(budget: QuotaBudget): string {
       : date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
     parts.push(`Limits a provider hasn't told Central are from its own page, checked ${day}.`);
   }
-  if (has("estimate")) parts.push('"About" is the requests left times what you use per request.');
+  if (has("estimate"))
+    parts.push(
+      '"About" is an estimate: requests count as what you use per request, or as a short chat of 1,000 tokens.',
+    );
+  if (budget.rows.some((r) => r.entryId === "cloudflare" && typeof r.covers === "string"))
+    parts.push("Cloudflare's daily neurons are turned into tokens by its price per model.");
   if (budget.unknown > 0)
     parts.push(
       budget.unknown === 1

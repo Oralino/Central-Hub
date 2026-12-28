@@ -204,6 +204,8 @@ export interface QuotaBudgetRow {
   today: QuotaShare;
   month: QuotaShare;
   /** Told by the provider, set by the owner, from the provider's page, or estimated from requests. */
+  /** What a whole month gives, used or not. */
+  fullMonth: number;
   basis: "provider" | "owner" | "published" | "estimate";
   requests: QuotaShare | null;
   /** Used up until then. */
@@ -212,6 +214,8 @@ export interface QuotaBudgetRow {
 
 export interface QuotaBudget {
   rows: QuotaBudgetRow[];
+  /** The providers of the models in `unknown`. */
+  unknownBy: { entryId: string; entryName: string; models: number }[];
   /** Switched-on models without a known limit. */
   unknown: number;
   notInPlan: number;

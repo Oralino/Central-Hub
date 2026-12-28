@@ -3,7 +3,16 @@
 import { useState } from "react";
 import { Button, Card, ProviderMark, Segmented } from "../ui";
 import type { QuotaBudget as Budget, QuotaBudgetRow } from "./api";
-import { budgetNote, budgetRowName, budgetRowText, budgetTotal, formatQuotaTokens, type BudgetPeriod } from "./display";
+import {
+  budgetFullMonth,
+  budgetNote,
+  budgetRowName,
+  budgetRowText,
+  budgetTotal,
+  formatQuotaTokens,
+  unknownText,
+  type BudgetPeriod,
+} from "./display";
 
 /** One chart colour per provider, in the order they come. */
 const COLOURS = ["bg-chart-1", "bg-chart-3", "bg-chart-6", "bg-chart-2", "bg-chart-5", "bg-chart-4"];
@@ -41,9 +50,15 @@ export function QuotaBudget({ budget, now }: { budget: Budget; now: number }) {
         />
       </div>
 
-      <p className="text-xs text-text-muted tabular-nums">
-        <span className="text-sm font-medium text-text">{total.lead}</span>, {total.rest}
-      </p>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs text-text-muted tabular-nums">
+        <p>
+          <span className="text-sm font-medium text-text">{total.lead}</span>, {total.rest}
+        </p>
+        <p>
+          A full month gives about{" "}
+          <span className="text-sm font-medium text-text">{budgetFullMonth(budget.rows)} tokens</span>
+        </p>
+      </div>
 
       <div className="flex h-2.5 gap-0.5" role="img" aria-label={`${total.lead}, ${total.rest}`}>
         {budget.rows.map((r) => {
@@ -63,7 +78,7 @@ export function QuotaBudget({ budget, now }: { budget: Budget; now: number }) {
         })}
       </div>
 
-      <ul className="grid grid-cols-1 gap-x-9 gap-y-2 @3xl:grid-cols-2">
+      <ul className="grid grid-cols-1 gap-x-9 gap-y-2 @5xl:grid-cols-2">
         {shown.map((r) => {
           const t = budgetRowText(r, period, now);
           return (
@@ -93,6 +108,16 @@ export function QuotaBudget({ budget, now }: { budget: Budget; now: number }) {
             {showAll ? "Show fewer" : `Show all ${budget.rows.length}`}
           </Button>
         </div>
+      )}
+      {budget.unknownBy.length > 0 && (
+        <ul className="flex flex-col gap-1">
+          {budget.unknownBy.map((u) => (
+            <li key={u.entryId} className="flex min-w-0 items-center gap-2 text-xs text-text-secondary">
+              <ProviderMark provider={u.entryId} name={u.entryName} size="sm" />
+              {unknownText(u)}
+            </li>
+          ))}
+        </ul>
       )}
       {note && <p className="text-xs text-text-muted">{note}</p>}
     </Card>

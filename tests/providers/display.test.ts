@@ -255,6 +255,7 @@ describe("providers display helpers", () => {
       covers: { model: "gpt-oss-20b" },
       today: { used: 15_000, left: 185_000 },
       month: { used: 15_000, left: 785_000 },
+      fullMonth: 6_000_000,
       basis: "published",
       requests: { used: 5, left: 95 },
       backAt: null,
@@ -279,7 +280,7 @@ describe("providers display helpers", () => {
     assert.equal(budgetRowText(guess, "today", 0).left, "about 49k of 50k");
     assert.match(budgetRowText(spent, "today", 0).usedUp, /^Used up, back at /);
     assert.equal(budgetRowText(known, "month", 0).requests, "");
-    const note = budgetNote({ rows: [known, guess], unknown: 1, notInPlan: 3, checked: "2026-12-28" });
+    const note = budgetNote({ rows: [known, guess], unknown: 1, unknownBy: [], notInPlan: 3, checked: "2026-12-28" });
     assert.match(note, /checked Dec 28, 2026\. "About" is .* 1 more model has .* 3 aren't in your plan\.$/);
   });
 

@@ -173,7 +173,7 @@
     "keyUrl": "https://token.llm7.io/",
     "docsUrl": "https://llm7.io/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -393,7 +393,7 @@
     "keyUrl": "https://platform.publicai.co/",
     "docsUrl": "https://platform.publicai.co/docs",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -591,7 +591,7 @@
     "keyUrl": "https://cloud.sambanova.ai/apis",
     "docsUrl": "https://docs.sambanova.ai/",
     "keyless": false,
-    "freeTier": false,
+    "freeTier": true,
     "modelsPath": "/models",
     "fields": []
   },
