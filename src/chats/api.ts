@@ -131,6 +131,17 @@ export interface Message {
   denied?: boolean;
   /** When a user message was sent (ms), when the history keeps it (T-149). */
   atMs?: number;
+  /** Which model wrote this reply, on Central API (T-195). */
+  answered?: AnsweredBy;
+}
+
+/** The model behind a Central API reply, and the ones asked before it. Mirrors routing/answers.rs. */
+export interface AnsweredBy {
+  entryId: string;
+  entryName: string;
+  model: string;
+  /** `why` follows the name: "said nothing for 45 seconds". */
+  tried?: { model: string; why: string }[];
 }
 
 export interface Transcript {
@@ -315,7 +326,7 @@ export interface RuleSource {
 
 export type SubagentRole = "reviewer" | "qa" | "coder" | "writer";
 export type SubagentProvider =
-  "claude" | "antigravity" | "codex" | "ollama" | "strata" | "freellm" | "anthropic" | "openai";
+  "claude" | "antigravity" | "codex" | "ollama" | "strata" | "freellm" | "anthropic" | "openai" | "router";
 
 /** One MCP server (connector) of a Claude Code session (T-074). */
 export interface McpServerStatus {
@@ -341,6 +352,8 @@ export type ProviderEvent =
   | ({ kind: "usage" } & Usage)
   | { kind: "billing"; api_key: boolean }
   | { kind: "cost"; total_usd: number; session_total: boolean }
+  // Which model wrote the reply, just before "done" (T-195).
+  | ({ kind: "answered" } & AnsweredBy)
   | { kind: "notice"; text: string }
   | { kind: "tasks"; tasks: PlanTask[] }
   // The live background tasks, the whole list each time; may arrive after "done" (T-055).
@@ -409,6 +422,8 @@ export interface ModelFamily {
   id: string;
   label: string;
   efforts: Effort[];
+  /** Provider group inside the `router` source (T-193); absent for `auto` and other sources. */
+  group?: { id: string; name: string };
 }
 
 export interface ModelCatalog {
@@ -426,9 +441,15 @@ export interface ModelCatalog {
 }
 
 /** How a chat on a Local · API model runs: Claude Code on the model (T-034), or text only (T-035). */
-export type Engine = "claudeCode" | "plain";
+export type Engine = "claudeCode" | "plain" | "codex";
+/** The tool whose chats an engine runs (T-193 added Codex, on API providers). */
+export const engineTool = (engine: Engine): ChatTool =>
+  engine === "plain" ? "hub" : engine === "codex" ? "codex" : "claudeCode";
+/** The engine a chat of `tool` on a Local or API source runs on. */
+export const toolEngine = (tool: ChatTool): Engine =>
+  tool === "hub" ? "plain" : tool === "codex" ? "codex" : "claudeCode";
 
-export type LocalSourceId = "ollama" | "strata" | "freellm" | "anthropic" | "openai";
+export type LocalSourceId = "ollama" | "strata" | "freellm" | "anthropic" | "openai" | "router";
 
 /** One source in the picker's Local · API group. Mirrors `LocalSource` in chats/runs.rs. */
 export interface LocalSource {

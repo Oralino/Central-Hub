@@ -32,6 +32,7 @@ export { PaceBar } from "./PaceBar";
 export { Announcer } from "./Announcer";
 export { Answer, type AnswerTone } from "./Answer";
 export { ExpandRow } from "./ExpandRow";
+export { SelectRow } from "./SelectRow";
 export { ShareRow } from "./ShareRow";
 export { Heatmap, heatStep } from "./Heatmap";
 export { Tooltip, TooltipRow, TooltipTitle } from "./Tooltip";

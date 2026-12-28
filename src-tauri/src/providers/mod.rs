@@ -239,6 +239,8 @@ pub enum ProviderEvent {
         total_usd: f64,
         session_total: bool,
     },
+    /// Which model wrote the reply that ends now, on Central API (T-195). Just before `Done`.
+    Answered(crate::routing::answers::AnsweredBy),
     /// A line for the owner beside the reply, such as a cost limit warning (T-073).
     Notice {
         text: String,
@@ -496,6 +498,8 @@ pub struct RunningTask {
     control: Option<std::sync::Arc<process::Control>>,
     /// The Job Object the task's processes run in, when it runs a CLI (T-063: its RAM).
     job: Option<std::sync::Arc<process::Job>>,
+    /// Who answers it, when it runs on Central's API router (T-195).
+    answers: Option<crate::routing::answers::Log>,
 }
 
 impl RunningTask {
@@ -505,6 +509,7 @@ impl RunningTask {
             cancel,
             control: None,
             job: None,
+            answers: None,
         }
     }
 
@@ -519,6 +524,7 @@ impl RunningTask {
             cancel,
             control: Some(control),
             job: None,
+            answers: None,
         }
     }
 
@@ -537,6 +543,16 @@ impl RunningTask {
     /// The Job Object the task's processes run in, if any, for the RAM tracker (T-063).
     pub fn job(&self) -> Option<std::sync::Arc<process::Job>> {
         self.job.clone()
+    }
+
+    /// The same task, with the relay's notes on who answers it. Called where a run gets a token.
+    pub fn with_answers(mut self, log: Option<crate::routing::answers::Log>) -> Self {
+        self.answers = log;
+        self
+    }
+
+    pub fn answers(&self) -> Option<crate::routing::answers::Log> {
+        self.answers.clone()
     }
 
     /// The event stream and the stop function, for owners that keep them apart
@@ -588,7 +604,7 @@ pub fn provider_statuses_with(
     ollama_url: &str,
     strata_bin: Option<&std::path::Path>,
     strata_url: &str,
-    freellm_url: &str,
+    freellm_url: Option<&str>,
 ) -> Vec<ProviderStatus> {
     let probe_timeout = std::time::Duration::from_millis(500);
 
@@ -613,9 +629,29 @@ pub fn provider_statuses_with(
     };
 
     let strata_status = strata::check_status(strata_bin, strata_url, probe_timeout);
-    let freellm_status = freellm::check_status(freellm_url, Some(store), probe_timeout);
+    // None while the connection is switched off (`freellm::ENABLED`): not asked and not listed.
+    let freellm_row = freellm_url.map(|url| {
+        let status = freellm::check_status(url, Some(store), probe_timeout);
+        ProviderStatus {
+            id: "freellm".into(),
+            label: "FreeLLMAPI".into(),
+            kind: ProviderKind::Local,
+            available: status.running,
+            configured: status.running || freellm_key.as_ref().is_some_and(|k| k.configured),
+            masked_key: freellm_key.and_then(|k| k.masked),
+            // The token problem beats the URL: it's the one thing the owner must fix (T-033).
+            detail: Some(
+                status
+                    .error
+                    .clone()
+                    .filter(|e| e == freellm::NEEDS_TOKEN)
+                    .unwrap_or_else(|| freellm::normalize_base_url(Some(url))),
+            ),
+            models: status.models,
+        }
+    });
 
-    vec![
+    let mut rows = vec![
         ProviderStatus {
             id: "claude_code".into(),
             label: "Claude Code".into(),
@@ -691,24 +727,6 @@ pub fn provider_statuses_with(
                 .or(strata_status.error),
         },
         ProviderStatus {
-            id: "freellm".into(),
-            label: "FreeLLMAPI".into(),
-            kind: ProviderKind::Local,
-            available: freellm_status.running,
-            configured: freellm_status.running
-                || freellm_key.as_ref().is_some_and(|k| k.configured),
-            masked_key: freellm_key.and_then(|k| k.masked),
-            // The token problem beats the URL: it's the one thing the owner must fix (T-033).
-            detail: Some(
-                freellm_status
-                    .error
-                    .clone()
-                    .filter(|e| e == freellm::NEEDS_TOKEN)
-                    .unwrap_or_else(|| freellm::normalize_base_url(Some(freellm_url))),
-            ),
-            models: freellm_status.models,
-        },
-        ProviderStatus {
             id: "antigravity".into(),
             label: "Antigravity".into(),
             kind: ProviderKind::Cli,
@@ -718,7 +736,27 @@ pub fn provider_statuses_with(
             detail: (!agy_ok).then(|| "agy.exe not found (~\\.gemini\\bin\\agy.exe)".into()),
             models: Vec::new(),
         },
-    ]
+    ];
+    if let Some(row) = freellm_row {
+        rows.insert(rows.len() - 1, row);
+    }
+    rows
+}
+
+/// The `router` entry (T-193): available when one of the owner's API providers is usable.
+/// Added by `provider_statuses`, since it comes from the router's files, not a probe.
+fn router_status() -> ProviderStatus {
+    let available = crate::routing::shared().is_some_and(|r| r.any_usable());
+    ProviderStatus {
+        id: crate::routing::SOURCE.into(),
+        label: crate::routing::LABEL.into(),
+        kind: ProviderKind::Api,
+        available,
+        configured: available,
+        masked_key: None,
+        detail: (!available).then(|| "Add a key on the Central API page.".into()),
+        models: Vec::new(),
+    }
 }
 
 /// Tauri command: reports availability and masked key status for every provider.
@@ -728,14 +766,16 @@ pub async fn provider_statuses() -> Result<Vec<ProviderStatus>, String> {
         tauri::async_runtime::spawn_blocking(|| {
             let roots = crate::extensions::roots::Roots::from_env();
             let strata_bin = strata::find_strata();
-            Ok(provider_statuses_with(
+            let mut statuses = provider_statuses_with(
                 &credentials::WindowsCredentialStore,
                 roots.as_ref(),
                 ollama::DEFAULT_BASE_URL,
                 strata_bin.as_deref(),
                 strata::DEFAULT_BASE_URL,
-                freellm::DEFAULT_BASE_URL,
-            ))
+                freellm::ENABLED.then_some(freellm::DEFAULT_BASE_URL),
+            );
+            statuses.push(router_status());
+            Ok(statuses)
         })
         .await
         .map_err(|e| format!("Failed to check provider statuses: {e}"))?
@@ -1130,8 +1170,23 @@ pub(crate) mod http {
         tcp_request(method, &parsed, headers, req_body, timeout)
     }
 
+    /// What came back from `exchange` besides a successful body.
+    #[derive(Debug)]
+    pub struct Exchange {
+        /// 0 when the request was cancelled before an answer.
+        pub status: u16,
+        /// Response headers, names in lower case.
+        pub headers: Vec<(String, String)>,
+        pub outcome: StreamOutcome,
+        /// The start of the body of a non-2xx answer (at most `MAX_ERROR_BODY`).
+        pub error_body: Vec<u8>,
+    }
+
+    /// One request whose answer keeps its status and headers: a 2xx body goes to `on_bytes` as it
+    /// arrives (false stops reading), any other body is kept in `error_body`. Used by
+    /// `stream_lines` and the API router (`routing`), which needs `Retry-After`.
     #[allow(clippy::too_many_arguments)]
-    pub fn stream_lines(
+    pub fn exchange(
         method: &str,
         url: &str,
         headers: &[(&str, &str)],
@@ -1139,8 +1194,8 @@ pub(crate) mod http {
         cancelled: &Arc<AtomicBool>,
         slot: &Arc<CancelSlot>,
         idle_timeout: Duration,
-        on_line: &mut dyn FnMut(&str) -> bool,
-    ) -> Result<StreamOutcome, String> {
+        on_bytes: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<Exchange, String> {
         let parsed = parse_url(url)?;
         check_headers(headers)?;
         let _tool = ollama_use(method, &parsed)?;
@@ -1153,7 +1208,7 @@ pub(crate) mod http {
                 cancelled,
                 slot,
                 idle_timeout,
-                on_line,
+                on_bytes,
             );
         }
         tcp_stream(
@@ -1164,8 +1219,61 @@ pub(crate) mod http {
             cancelled,
             slot,
             idle_timeout,
-            on_line,
+            on_bytes,
         )
+    }
+
+    /// `exchange` split into lines, a non-2xx answer as an error. Used by the provider adapters
+    /// and the harness's raw models.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stream_lines(
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+        cancelled: &Arc<AtomicBool>,
+        slot: &Arc<CancelSlot>,
+        idle_timeout: Duration,
+        on_line: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<StreamOutcome, String> {
+        let mut line_buf = Vec::new();
+        let mut stopped_early = false;
+        let done = exchange(
+            method,
+            url,
+            headers,
+            body,
+            cancelled,
+            slot,
+            idle_timeout,
+            &mut |chunk| {
+                for &b in chunk {
+                    if b == b'\n' {
+                        let s = String::from_utf8_lossy(&line_buf);
+                        let keep_going = on_line(s.trim_end_matches('\r'));
+                        line_buf.clear();
+                        if !keep_going {
+                            stopped_early = true;
+                            return false;
+                        }
+                    } else if line_buf.len() < MAX_LINE_BYTES {
+                        line_buf.push(b);
+                    }
+                }
+                true
+            },
+        )?;
+        if done.outcome == StreamOutcome::Cancelled {
+            return Ok(StreamOutcome::Cancelled);
+        }
+        if !(200..=299).contains(&done.status) {
+            return Err(format_http_error(done.status, &done.error_body));
+        }
+        if !stopped_early && !line_buf.is_empty() {
+            let s = String::from_utf8_lossy(&line_buf);
+            let _ = on_line(s.trim_end_matches('\r'));
+        }
+        Ok(StreamOutcome::Completed)
     }
 
     fn connect_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, String> {
@@ -1214,6 +1322,7 @@ pub(crate) mod http {
         status: u16,
         chunked: bool,
         content_length: Option<usize>,
+        headers: Vec<(String, String)>,
         leftover: Vec<u8>,
     }
 
@@ -1272,10 +1381,12 @@ pub(crate) mod http {
 
         let mut chunked = false;
         let mut content_length = None;
+        let mut headers = Vec::new();
         for line in lines {
             if let Some((name, val)) = line.split_once(':') {
                 let name = name.trim();
                 let val = val.trim();
+                headers.push((name.to_ascii_lowercase(), val.to_string()));
                 if name.eq_ignore_ascii_case("transfer-encoding")
                     && val.to_ascii_lowercase().contains("chunked")
                 {
@@ -1291,6 +1402,7 @@ pub(crate) mod http {
             status,
             chunked,
             content_length,
+            headers,
             leftover,
         }))
     }
@@ -1529,8 +1641,8 @@ pub(crate) mod http {
         cancelled: &Arc<AtomicBool>,
         slot: &Arc<CancelSlot>,
         idle_timeout: Duration,
-        on_line: &mut dyn FnMut(&str) -> bool,
-    ) -> Result<StreamOutcome, String> {
+        on_bytes: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<Exchange, String> {
         let mut stream = connect_tcp(parsed.host, parsed.port, Duration::from_secs(10))?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
@@ -1538,52 +1650,38 @@ pub(crate) mod http {
             slot.set_tcp(cloned);
         }
 
-        let res = (|| -> Result<StreamOutcome, String> {
+        let res = (|| -> Result<Exchange, String> {
             write_http_request(&mut stream, method, parsed, headers, body)?;
-            let info = match read_headers(&mut stream, cancelled, idle_timeout)? {
+            let mut info = match read_headers(&mut stream, cancelled, idle_timeout)? {
                 Ok(i) => i,
-                Err(outcome) => return Ok(outcome),
+                Err(outcome) => {
+                    return Ok(Exchange {
+                        status: 0,
+                        headers: Vec::new(),
+                        outcome,
+                        error_body: Vec::new(),
+                    });
+                }
             };
+            let headers = std::mem::take(&mut info.headers);
             let mut reader =
                 BufferedTcp::new(&mut stream, info.leftover.clone(), cancelled, idle_timeout);
-
-            if !(200..=299).contains(&info.status) {
-                let mut err_body = Vec::new();
+            let mut error_body = Vec::new();
+            let outcome = if (200..=299).contains(&info.status) {
+                read_decoded_body(&mut reader, &info, usize::MAX, &mut *on_bytes)?
+            } else {
                 let _ = read_decoded_body(&mut reader, &info, MAX_ERROR_BODY, |chunk| {
-                    err_body.extend_from_slice(chunk);
+                    error_body.extend_from_slice(chunk);
                     true
                 });
-                return Err(format_http_error(info.status, &err_body));
-            }
-
-            let mut line_buf = Vec::new();
-            let mut stopped_early = false;
-            let outcome = read_decoded_body(&mut reader, &info, usize::MAX, |chunk| {
-                for &b in chunk {
-                    if b == b'\n' {
-                        let s = String::from_utf8_lossy(&line_buf);
-                        let trimmed = s.trim_end_matches('\r');
-                        let keep_going = on_line(trimmed);
-                        line_buf.clear();
-                        if !keep_going {
-                            stopped_early = true;
-                            return false;
-                        }
-                    } else if line_buf.len() < MAX_LINE_BYTES {
-                        line_buf.push(b);
-                    }
-                }
-                true
-            })?;
-
-            if outcome == StreamOutcome::Cancelled {
-                return Ok(StreamOutcome::Cancelled);
-            }
-            if !stopped_early && !line_buf.is_empty() {
-                let s = String::from_utf8_lossy(&line_buf);
-                let _ = on_line(s.trim_end_matches('\r'));
-            }
-            Ok(StreamOutcome::Completed)
+                StreamOutcome::Completed
+            };
+            Ok(Exchange {
+                status: info.status,
+                headers,
+                outcome,
+                error_body,
+            })
         })();
 
         let _ = slot.clear();
@@ -1612,8 +1710,8 @@ pub(crate) mod http {
     #[cfg(windows)]
     mod win {
         use super::{
-            CancelSlot, MAX_ERROR_BODY, MAX_JSON_BODY, MAX_LINE_BYTES, ParsedUrl, StreamOutcome,
-            format_http_error,
+            CancelSlot, Exchange, MAX_ERROR_BODY, MAX_HEADER_BYTES, MAX_JSON_BODY, ParsedUrl,
+            StreamOutcome,
         };
         use std::ffi::{c_int, c_void};
         use std::io;
@@ -1625,9 +1723,24 @@ pub(crate) mod http {
         const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
         const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
         const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
+        const WINHTTP_QUERY_RAW_HEADERS_CRLF: u32 = 22;
         const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
         const WINHTTP_OPTION_REDIRECT_POLICY: u32 = 88;
         const WINHTTP_OPTION_REDIRECT_POLICY_NEVER: u32 = 0;
+
+        /// The last WinHTTP error in words: Windows has no text for its own codes. `what` names the
+        /// step for the others.
+        fn failed(what: &str) -> String {
+            let e = io::Error::last_os_error();
+            match e.raw_os_error() {
+                Some(12002) => "It didn't answer in time.".into(),
+                Some(12007) => "Its address wasn't found. Check the internet connection.".into(),
+                Some(12029) => "Couldn't connect to it. Check the internet connection.".into(),
+                Some(12030 | 12152) => "The connection broke off.".into(),
+                Some(12175) => "The secure connection to it failed.".into(),
+                _ => format!("{what}: {e}"),
+            }
+        }
 
         #[link(name = "winhttp")]
         unsafe extern "system" {
@@ -1734,6 +1847,7 @@ pub(crate) mod http {
                 &AtomicBool::new(false),
                 None,
                 timeout,
+                None,
                 |status, chunk| {
                     if status >= 300 && body.len() >= MAX_ERROR_BODY {
                         return false;
@@ -1760,12 +1874,10 @@ pub(crate) mod http {
             cancelled: &Arc<AtomicBool>,
             slot: &Arc<CancelSlot>,
             idle_timeout: Duration,
-            on_line: &mut dyn FnMut(&str) -> bool,
-        ) -> Result<StreamOutcome, String> {
-            let mut err_body = Vec::new();
-            let mut line_buf = Vec::new();
-            let mut stopped_early = false;
-            let mut response_status = 0u16;
+            on_bytes: &mut dyn FnMut(&[u8]) -> bool,
+        ) -> Result<Exchange, String> {
+            let mut error_body = Vec::new();
+            let mut response_headers = Vec::new();
 
             let (status, outcome) = send_and_read(
                 method,
@@ -1775,43 +1887,25 @@ pub(crate) mod http {
                 cancelled.as_ref(),
                 Some(slot),
                 idle_timeout,
+                Some(&mut response_headers),
                 |status, chunk| {
-                    response_status = status;
                     if !(200..=299).contains(&status) {
                         let take = chunk
                             .len()
-                            .min(MAX_ERROR_BODY.saturating_sub(err_body.len()));
-                        err_body.extend_from_slice(&chunk[..take]);
-                        return err_body.len() < MAX_ERROR_BODY;
+                            .min(MAX_ERROR_BODY.saturating_sub(error_body.len()));
+                        error_body.extend_from_slice(&chunk[..take]);
+                        return error_body.len() < MAX_ERROR_BODY;
                     }
-                    for &b in chunk {
-                        if b == b'\n' {
-                            let s = String::from_utf8_lossy(&line_buf);
-                            let keep_going = on_line(s.trim_end_matches('\r'));
-                            line_buf.clear();
-                            if !keep_going {
-                                stopped_early = true;
-                                return false;
-                            }
-                        } else if line_buf.len() < MAX_LINE_BYTES {
-                            line_buf.push(b);
-                        }
-                    }
-                    true
+                    on_bytes(chunk)
                 },
             )?;
 
-            if outcome == StreamOutcome::Cancelled {
-                return Ok(StreamOutcome::Cancelled);
-            }
-            if !(200..=299).contains(&status) {
-                return Err(format_http_error(status, &err_body));
-            }
-            if !stopped_early && !line_buf.is_empty() {
-                let s = String::from_utf8_lossy(&line_buf);
-                let _ = on_line(s.trim_end_matches('\r'));
-            }
-            Ok(StreamOutcome::Completed)
+            Ok(Exchange {
+                status,
+                headers: response_headers,
+                outcome,
+                error_body,
+            })
         }
 
         #[allow(clippy::too_many_arguments)]
@@ -1823,6 +1917,7 @@ pub(crate) mod http {
             cancelled: &AtomicBool,
             slot: Option<&Arc<CancelSlot>>,
             idle_timeout: Duration,
+            response_headers: Option<&mut Vec<(String, String)>>,
             mut on_bytes: impl FnMut(u16, &[u8]) -> bool,
         ) -> Result<(u16, StreamOutcome), String> {
             let agent = to_wide("CentralHub/1.0");
@@ -1946,10 +2041,7 @@ pub(crate) mod http {
                     if cancelled.load(Ordering::SeqCst) {
                         return Ok((0, StreamOutcome::Cancelled));
                     }
-                    return Err(format!(
-                        "HTTPS request failed: {}",
-                        io::Error::last_os_error()
-                    ));
+                    return Err(failed("HTTPS request failed"));
                 }
 
                 // SAFETY: `req_h` was sent successfully and is still open (guarded).
@@ -1962,10 +2054,7 @@ pub(crate) mod http {
                     if cancelled.load(Ordering::SeqCst) {
                         return Ok((0, StreamOutcome::Cancelled));
                     }
-                    return Err(format!(
-                        "HTTPS response failed: {}",
-                        io::Error::last_os_error()
-                    ));
+                    return Err(failed("HTTPS response failed"));
                 }
 
                 let mut status_code: u32 = 0;
@@ -1984,12 +2073,39 @@ pub(crate) mod http {
                     return Ok((0, StreamOutcome::Cancelled));
                 };
                 if ok == 0 {
-                    return Err(format!(
-                        "Could not read HTTP status: {}",
-                        io::Error::last_os_error()
-                    ));
+                    return Err(failed("Could not read HTTP status"));
                 }
                 let status = status_code as u16;
+
+                if let Some(out) = response_headers {
+                    let mut wide = vec![0u16; MAX_HEADER_BYTES / 2];
+                    let wide_ptr = wide.as_mut_ptr();
+                    let mut size = MAX_HEADER_BYTES as u32;
+                    // SAFETY: `wide` holds `size` bytes; headers that don't fit are left out.
+                    let Some(ok) = guarded(&mut || unsafe {
+                        WinHttpQueryHeaders(
+                            req_h,
+                            WINHTTP_QUERY_RAW_HEADERS_CRLF,
+                            ptr::null(),
+                            wide_ptr.cast(),
+                            &raw mut size,
+                            ptr::null_mut(),
+                        )
+                    }) else {
+                        return Ok((status, StreamOutcome::Cancelled));
+                    };
+                    if ok != 0 {
+                        let len = (size as usize / 2).min(wide.len());
+                        for line in String::from_utf16_lossy(&wide[..len]).split("\r\n") {
+                            if let Some((name, value)) = line.split_once(':') {
+                                out.push((
+                                    name.trim().to_ascii_lowercase(),
+                                    value.trim().to_string(),
+                                ));
+                            }
+                        }
+                    }
+                }
 
                 let mut buf = [0u8; 8192];
                 loop {
@@ -2008,10 +2124,7 @@ pub(crate) mod http {
                         if cancelled.load(Ordering::SeqCst) {
                             return Ok((status, StreamOutcome::Cancelled));
                         }
-                        return Err(format!(
-                            "HTTPS stream read failed: {}",
-                            io::Error::last_os_error()
-                        ));
+                        return Err(failed("HTTPS stream read failed"));
                     }
                     if read_len == 0 {
                         break;
@@ -2036,7 +2149,7 @@ pub(crate) mod http {
 
     #[cfg(not(windows))]
     mod win {
-        use super::{CancelSlot, ParsedUrl, StreamOutcome};
+        use super::{CancelSlot, Exchange, ParsedUrl};
         use std::sync::Arc;
         use std::sync::atomic::AtomicBool;
         use std::time::Duration;
@@ -2058,8 +2171,8 @@ pub(crate) mod http {
             _cancelled: &Arc<AtomicBool>,
             _slot: &Arc<CancelSlot>,
             _idle_timeout: Duration,
-            _on_line: &mut dyn FnMut(&str) -> bool,
-        ) -> Result<StreamOutcome, String> {
+            _on_bytes: &mut dyn FnMut(&[u8]) -> bool,
+        ) -> Result<Exchange, String> {
             Err("HTTPS requests via WinHTTP are only supported on Windows.".into())
         }
     }
@@ -2276,7 +2389,7 @@ mod tests {
             &ollama_url,
             None,
             "http://127.0.0.1:1",
-            &freellm_url,
+            Some(&freellm_url),
         );
         ollama_server.join().unwrap();
         freellm_server.join().unwrap();

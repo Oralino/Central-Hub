@@ -2,7 +2,7 @@
 
 Windows desktop app that runs an orchestrator agent (e.g. Opus 5.5) which delegates tasks to other agents (Claude Code, Anthropic API, OpenAI/Codex, Ollama, Strata, Antigravity) to build software together. Goals and scope: [brain/product/REQUIREMENTS.md](brain/product/REQUIREMENTS.md).
 
-Status: beta `v0.1.15`, with signed auto-updates. Working: chats with Claude Code, Codex, Antigravity and local or API models (Ollama, Strata, FreeLLMAPI, Anthropic and OpenAI APIs), with model switching inside a chat; build jobs with an LLM, Claude Code or Antigravity orchestrator and workers in their own git worktrees; rosters, usage and quotas, the Extensions tab, the Telemetry design system and custom themes. Open work: [TASKS.md](brain/work/TASKS.md). <!-- x-release-please-version -->
+Status: beta `v0.1.15`, with signed auto-updates. Working: chats with Claude Code, Codex, Antigravity and local or API models (Ollama, Strata, Anthropic and OpenAI APIs, and 129 API providers through Central's own router), with model switching inside a chat; build jobs with an LLM, Claude Code or Antigravity orchestrator and workers in their own git worktrees; rosters, usage and quotas, the Extensions tab, the Telemetry design system and custom themes. Open work: [TASKS.md](brain/work/TASKS.md). <!-- x-release-please-version -->
 
 ## Stack
 Tauri 2 (Rust core in `src-tauri/`) + React + TypeScript + Tailwind CSS (UI in `src/`, Vite, rendered by WebView2). Windows only. Details: [ARCHITECTURE.md](brain/engineering/ARCHITECTURE.md).
@@ -16,6 +16,7 @@ Run from the repo root unless noted.
 - `npm run typecheck`: TypeScript check. `npm run build`: typecheck plus frontend build.
 - `npm run lint`: ESLint. `npm run format` / `npm run format:check`: Prettier (CI runs the check).
 - `npm run icons`: regenerate `src/ui/icons.tsx` after adding an SVG to `brain/design/brand/icons/`.
+- The Rust version is fixed in `rust-toolchain.toml` for every PC, CI and releases; rustup installs it by itself (T-196).
 - In `src-tauri/`: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
 
 ## Documents

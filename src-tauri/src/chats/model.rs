@@ -156,6 +156,9 @@ pub struct Message {
     /// (T-140).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub denied: bool,
+    /// Which model wrote this reply, on Central API (T-195).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answered: Option<crate::routing::answers::AnsweredBy>,
 }
 
 impl Message {
@@ -170,6 +173,7 @@ impl Message {
             thought_seconds: None,
             detail: None,
             at_ms: None,
+            answered: None,
             denied: false,
         }
     }

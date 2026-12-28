@@ -151,6 +151,16 @@ const mockStatuses: ProviderStatus[] = [
     models: ["auto", "gemini-2.5-pro", "deepseek-r1"],
   },
   {
+    id: "router",
+    label: "Central API",
+    kind: "api",
+    available: true,
+    configured: true,
+    maskedKey: null,
+    detail: null,
+    models: ["auto", "google/gemini-3.5-flash", "openrouter/qwen/qwen3-coder:free"],
+  },
+  {
     id: "ollama",
     label: "Ollama",
     kind: "local",

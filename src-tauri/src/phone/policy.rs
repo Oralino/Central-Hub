@@ -187,6 +187,26 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "strata_stop" => Yes,
         "delete_roster" => Confirm,
 
+        // API providers (T-193): the phone sees them; settings and keys stay on the PC.
+        "api_providers"
+        | "api_provider_models"
+        | "api_compression"
+        | "api_quota"
+        | "api_ranking" => Yes,
+        "connect_api_provider"
+        | "set_api_provider_enabled"
+        | "remove_api_provider"
+        | "add_api_key"
+        | "update_api_key"
+        | "remove_api_key"
+        | "order_api_keys"
+        | "check_api_provider"
+        | "set_api_models"
+        | "set_api_auto"
+        | "set_api_compression"
+        | "set_api_limits"
+        | "set_api_routing" => Desktop("Central API and its keys are set on the PC."),
+
         // Settings, keys, tools, extensions and updates change what runs on the PC.
         "get_settings"
         | "get_rules_overview"
@@ -286,6 +306,7 @@ pub const EVENTS: &[&str] = &[
     "tool-install",
     "tool-update",
     "updater-status",
+    "api-providers-changed",
     "terminal-output",
     "terminal-exit",
 ];

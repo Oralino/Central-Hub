@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- T-200 mockup: the full month under the tokens left, with the owner's real numbers of 2026-12-28 (the Google line's 14 is made up). Picture: central-api-quota-full-month.png -->
+<html class="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="../brand/tokens.css">
+<style>
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 Geist,"Segoe UI",sans-serif;width:1100px}
+header{display:flex;align-items:center;gap:16px;padding:16px 28px;border-bottom:1px solid var(--line)}
+h1{font-size:16px;margin:0}.seg{display:flex;border:1px solid var(--line);border-radius:12px;padding:3px;font-size:12px;color:var(--text-secondary)}
+.seg span{padding:4px 11px;border-radius:9px}.seg .on{background:var(--surface-raised);color:var(--text)}
+main{padding:22px 28px 26px}.big{font-size:21px}.mu{color:var(--text-muted);font-size:12px}
+.row{display:flex;justify-content:space-between;align-items:baseline}
+.box{border:1px solid var(--line);border-radius:12px;background:var(--surface-card);padding:16px 18px;margin:18px 0}
+.bar{display:flex;gap:2px;height:10px;margin:12px 0 14px}.bar i{display:block;border-radius:2px;background:linear-gradient(to right,var(--c) var(--l),var(--line-strong) var(--l))}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px 36px}
+.it{display:flex;align-items:center;gap:9px;font-size:12px}.it b{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.it img{width:14px;height:14px}.it span{font-family:"Geist Mono",Consolas,monospace;flex:1}.it em{font-style:normal;font-family:"Geist Mono",Consolas,monospace;color:var(--text-secondary)}
+.it small{color:var(--text-muted);font-size:12px;margin-left:8px}.red{color:var(--danger)!important}
+.p{display:grid;grid-template-columns:190px 1fr 1fr 16px;align-items:center;padding:13px 8px;border-top:1px solid var(--line);font-size:12px}
+.p div{display:flex;gap:10px;align-items:center}.p img{width:16px;height:16px}
+.co{--c:var(--chart-1)}.cf{--c:var(--chart-3)}.q{--c:var(--chart-6)}.o{--c:var(--chart-2)}.tot{text-align:right}.tot div{margin-top:2px}
+</style></head><body>
+<header><h1>Central API</h1><div class="seg"><span>Providers</span><span>Routing</span><span class="on">Quota</span><span>Compression</span></div><span style="flex:1"></span><div class="seg"><span class="on">Today</span><span>30 days</span></div></header>
+<main><div class="big">25.4k tokens used today</div><div class="mu">4 providers counted.</div>
+<div class="box"><div class="row"><span style="font-weight:500">Left today</span><div class="seg"><span class="on">Today</span><span>This month</span></div></div>
+<div class="row" style="margin-top:10px"><span class="mu"><span style="color:var(--text);font-weight:600;font-size:14px">About 1.8M tokens left</span>, 99% of 1.8M, 25.4k used</span><span class="mu">A full month gives about <span style="color:var(--text);font-weight:600;font-size:14px">25M tokens</span></span></div>
+<div class="bar"><i class="co" style="flex:995010;--l:100%"></i><i class="cf" style="flex:273758;--l:100%"></i><i class="q" style="flex:188925;--l:100%"></i><i class="q" style="flex:200000;--l:92%"></i><i class="q" style="flex:126100;--l:94%"></i><i class="o" style="flex:17441;--l:84%"></i></div>
+<div class="grid"><div class="it co"><b></b><img src="../brand/providers/cohere.svg"><span style="font-family:inherit">All models</span><em>about 995k of 995k <small>995 of 1,000 requests</small></em></div><div class="it cf"><b></b><img src="../brand/providers/cloudflare.svg"><span style="font-family:inherit">All free models</span><em>about 274k of 274k</em></div><div class="it q"><b></b><img src="../brand/providers/groq-on-dark.svg"><span>qwen3.8-27b</span><em>about 189k of 189k <small>100 of 100 requests</small></em></div><div class="it q"><b></b><img src="../brand/providers/groq-on-dark.svg"><span>gpt-oss-20b</span><em>185k of 200k <small>94 of 100 requests</small></em></div><div class="it q"><b></b><img src="../brand/providers/groq-on-dark.svg"><span>gpt-oss-120b</span><em>about 119k of 126k <small>94 of 100 requests</small></em></div><div class="it o"><b></b><img src="../brand/providers/openrouter-on-dark.svg"><span style="font-family:inherit">All free models</span><em>about 14.7k of 17.4k <small>38 of 50 requests</small></em></div></div>
+<div class="it" style="margin-top:12px;color:var(--text-secondary)"><img src="../brand/providers/google.svg">Google AI Studio: 14 more models you can use, limit not known yet</div>
+<div class="mu" style="margin-top:10px">Limits a provider hasn't told Central are from its own page, checked Dec 28, 2026. "About" is an estimate: requests count as what you use per request, or as a short chat of 1,000 tokens. Cloudflare's daily neurons are turned into tokens by its price per model. 98 more models have no known limit and aren't counted.</div></div>
+</main></body></html>

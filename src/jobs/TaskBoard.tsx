@@ -3,6 +3,7 @@
 // moving; an ended one drops the empty ones. A card opens its task in TaskPanel, below the board (JobsView).
 import { useMemo, useState, type KeyboardEvent } from "react";
 import { formatDuration, toTimestampMs } from "../lib/time";
+import { parseRouterModel } from "../providers/display";
 import { Button, Icon, ProviderLogo, StatusDot, toProvider, type IconName } from "../ui";
 import type { AgentState, Job, Task } from "./api";
 import { bucketTasks, gateBlock, isJobActive } from "./display";
@@ -194,7 +195,8 @@ function TaskCard({
   open: boolean;
   onOpen: () => void;
 }) {
-  const provider = toProvider(agent?.provider ?? "");
+  const routerEntry = agent?.provider === "router" ? parseRouterModel(agent.model).entryId : null;
+  const provider = toProvider(routerEntry ?? agent?.provider ?? "");
   const edge =
     task.status === "blocked"
       ? "border-warning"

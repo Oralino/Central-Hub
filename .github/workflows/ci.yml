@@ -60,9 +60,8 @@ jobs:
       - name: Empty frontend folder
         run: mkdir dist
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Rust version from rust-toolchain.toml
+        run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -85,7 +84,8 @@ jobs:
       - name: Empty frontend folder
         run: mkdir dist
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust version from rust-toolchain.toml
+        run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@v2
         with:

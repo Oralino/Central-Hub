@@ -1,5 +1,5 @@
-//! Which model each Claude Code chat started on a Local · API source runs on (T-034).
-//! Claude Code saves the chat itself, but on resume it would fall back to the owner's plan
+//! Which model each Claude Code chat started on a Local · API source runs on (T-034), and each
+//! Codex chat started on the API router (T-193). Claude Code saves the chat itself, but on resume it would fall back to the owner's plan
 //! model, so `runs::plan_run` looks the chat up here and points the child at the same
 //! source and model again. Written by `runs::launch` when a new chat's id arrives; the
 //! sidebar's "· model via source" tag comes from here too. No secrets: ids and names only.
@@ -15,7 +15,7 @@ use crate::store::io::JsonFile;
 /// The source and model one chat runs on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatBackend {
-    /// A `LocalSource` id: `ollama`, `strata`, `freellm` or `anthropic`.
+    /// A `LocalSource` id: `ollama`, `strata`, `freellm`, `anthropic` or `router`.
     pub source: String,
     pub model: String,
 }
@@ -23,7 +23,20 @@ pub struct ChatBackend {
 impl ChatBackend {
     /// The sidebar tag, such as "qwen38-27b-64k via Ollama".
     pub fn label(&self) -> String {
+        if self.source == crate::routing::SOURCE && self.model == crate::routing::AUTO {
+            return crate::routing::NAME.into();
+        }
+        // The API router's models name their provider: "llama-3.3 via Groq" (T-193).
+        if self.source == crate::routing::SOURCE
+            && let Some((entry, model)) = self.model.split_once('/')
+            && let Some(provider) = crate::routing::catalog::builtin()
+                .iter()
+                .find(|p| p.id == entry)
+        {
+            return format!("{model} via {}", provider.name);
+        }
         let source = match self.source.as_str() {
+            "router" => crate::routing::LABEL,
             "ollama" => "Ollama",
             "strata" => "Strata",
             "freellm" => "FreeLLMAPI",
@@ -36,7 +49,7 @@ impl ChatBackend {
     }
 }
 
-/// The map, kept in `<app data>/chat-backends.json`, keyed by Claude Code session id.
+/// The map, kept in `<app data>/chat-backends.json`, keyed by Claude Code session or Codex thread id.
 pub struct Backends {
     file: JsonFile,
     map: Mutex<HashMap<String, ChatBackend>>,

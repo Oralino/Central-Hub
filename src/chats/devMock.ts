@@ -1,6 +1,7 @@
 // Stand-in for the chat commands so `npm run dev` in a plain browser shows the sidebar tree
 // and a transcript. Chosen by client.ts only when __TAURI_INTERNALS__ is absent.
 import type {
+  Engine,
   ChatTeamStatus,
   PendingHandoff,
   TeamBudgetChoice,
@@ -47,6 +48,7 @@ import type {
 } from "./api";
 import { chatKey, withVia } from "./api";
 import { FILES_DEMO_MESSAGES } from "../files/devMockReplies";
+import { mockRouterSource } from "../providers/devMock";
 import { readingFolders, readingMessages } from "./devMockReading";
 
 const pause = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(v), ms));
@@ -252,7 +254,7 @@ interface MockChatState {
   model: string;
   modelLabel: string;
   source: LocalSourceId | null;
-  engine: "claudeCode" | "plain" | null;
+  engine: Engine | null;
   thread: string | null;
   visitedTargets: string[];
 }
@@ -703,12 +705,14 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
 
 function targetLabel(target: SwitchTarget): string {
   if (target.source) {
+    if (target.source === "router" && target.model.toLowerCase() === "auto") return "Central API";
     const names: Record<LocalSourceId, string> = {
       ollama: "Ollama",
       strata: "Strata",
       freellm: "FreeLLMAPI",
       anthropic: "Anthropic API",
       openai: "OpenAI API",
+      router: "Central API",
     };
     return `${target.model} · ${names[target.source]}`;
   }
@@ -844,9 +848,14 @@ export const switchChatModel = (
   const activeTool: ChatTool = target.source ? (target.engine === "plain" ? "hub" : "claudeCode") : target.tool;
   const activeVia = target.source
     ? `${target.model} via ${
-        { ollama: "Ollama", strata: "Strata", freellm: "FreeLLMAPI", anthropic: "Anthropic API", openai: "OpenAI API" }[
-          target.source
-        ]
+        {
+          ollama: "Ollama",
+          strata: "Strata",
+          freellm: "FreeLLMAPI",
+          anthropic: "Anthropic API",
+          openai: "OpenAI API",
+          router: "Central API",
+        }[target.source]
       }`
     : null;
   const handoff = buildMockHandoff(tool, id, target);
@@ -965,6 +974,7 @@ export const listModels = (): Promise<ModelCatalog> =>
       ],
       codexError: null,
       local: [
+        mockRouterSource(),
         {
           id: "ollama",
           label: "Ollama",

@@ -38,7 +38,7 @@ const JOB_HINT: Record<RoleKind, string> = { writer: "edits files", reviewer: "r
 const PROVIDER_GROUPS: { label: string; kinds: ProviderKind[] }[] = [
   { label: "Plans", kinds: ["claudeCode", "antigravity", "codex"] },
   { label: "On this PC", kinds: ["ollama", "strata"] },
-  { label: "Free gateway", kinds: ["freeLlmApi"] },
+  { label: "Your API keys", kinds: ["router"] },
   { label: "Billed per use", kinds: ["anthropicApi", "openAi"] },
 ];
 /** The core can't run a build job's lead on these. */
@@ -257,7 +257,7 @@ export function MemberEditor({
               >
                 {choices.map((m) => (
                   <option key={m} value={m}>
-                    {m}
+                    {provider === "router" && m.toLowerCase() === "auto" ? "Central API" : m}
                   </option>
                 ))}
                 <option value={CUSTOM_MODEL}>Another model…</option>

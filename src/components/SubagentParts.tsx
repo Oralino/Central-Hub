@@ -14,6 +14,7 @@ const DOT_CLASS: Record<SubagentProvider, string> = {
   ollama: "bg-provider-ollama",
   strata: "bg-provider-strata",
   freellm: "bg-provider-freellm",
+  router: "bg-provider-codex",
 };
 
 export const PROVIDER_LABEL: Record<SubagentProvider, string> = {
@@ -25,6 +26,7 @@ export const PROVIDER_LABEL: Record<SubagentProvider, string> = {
   ollama: "Ollama",
   strata: "Strata",
   freellm: "FreeLLM",
+  router: "Central API",
 };
 
 /** The provider's colour as a small dot. Decorative: the provider's name always sits next to it. */

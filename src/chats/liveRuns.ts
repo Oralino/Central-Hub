@@ -10,6 +10,7 @@ import { pauseFollowUps, queueFollowUpFirst } from "./followUps";
 import { endLiveSubagents } from "./subagentEnd";
 import {
   chatKey,
+  type AnsweredBy,
   type ActiveChatRun,
   type ChatEvent,
   type ChatRef,
@@ -26,6 +27,7 @@ import {
   type ProviderEvent,
   type SwitchCarry,
   type SwitchTarget,
+  engineTool,
 } from "./api";
 
 export type LiveItem =
@@ -40,6 +42,8 @@ export type LiveItem =
   /** `spared`: the background tasks kept running (only the answer was interrupted, T-127). */
   | { kind: "stopped"; spared?: boolean }
   | { kind: "notice"; text: string }
+  /** Who wrote the reply on Central API (T-195). */
+  | { kind: "answered"; by: AnsweredBy }
   | { kind: "failed"; error: string };
 
 export interface LiveRun {
@@ -310,6 +314,10 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
       // A cost limit warning or stop (T-073).
       case "notice":
         return { ...c, items: [...items, { kind: "notice", text: ev.text }] };
+      case "answered": {
+        const { kind: _, ...by } = ev;
+        return { ...c, items: [...items, { kind: "answered", by }] };
+      }
       case "context_usage":
         return { ...c, contextTick: (c.contextTick ?? 0) + 1 };
       case "usage":
@@ -917,7 +925,7 @@ export function startNewChat(
 ): string {
   const key = `new:${++nextNew}`;
   const title = promptTitle(prompt);
-  if (local) tool = local.engine === "plain" ? "hub" : "claudeCode";
+  if (local) tool = engineTool(local.engine);
   pending.set(key, { tool, model, source: local?.source ?? null, folder, title, mode });
   update(key, () => ({
     items: [{ kind: "user", text: prompt, atMs: Date.now() }],

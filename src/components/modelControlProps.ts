@@ -9,6 +9,7 @@ import type {
   SwitchTarget,
   Transcript,
 } from "../chats/api";
+import { engineTool, toolEngine } from "../chats/api";
 import { fitEffort, type useNewChatPicks } from "./NewChatControls";
 import { matchModel } from "../chats/modelMatch";
 import type { ModelControlProps } from "./ModelControl";
@@ -81,7 +82,7 @@ export function buildModelControlProps(a: {
           a.activeModel,
         )
       : null;
-  const activeEngine: Engine | null = a.activeSource ? (chat.tool === "hub" ? "plain" : "claudeCode") : null;
+  const activeEngine: Engine | null = a.activeSource ? toolEngine(chat.tool) : null;
   return {
     ...common,
     value: pendingSwitch
@@ -98,7 +99,7 @@ export function buildModelControlProps(a: {
     },
     engine: pendingSwitch ? a.pendingEngine : activeEngine,
     onEngine: (e) => {
-      const tool: ChatTool = e === "plain" ? "hub" : "claudeCode";
+      const tool = engineTool(e);
       if (pendingSwitch) setPendingSwitch({ ...pendingSwitch, engine: e, tool });
       else if (a.activeSource) {
         setPendingSwitch({ tool, model: a.activeModel, effort: null, source: a.activeSource, engine: e });

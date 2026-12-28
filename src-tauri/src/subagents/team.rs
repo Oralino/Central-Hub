@@ -73,6 +73,7 @@ fn provider_label(p: ProviderKind) -> &'static str {
         ProviderKind::Strata => "Strata",
         ProviderKind::Antigravity => "Antigravity",
         ProviderKind::FreeLlmApi => "FreeLLMAPI",
+        ProviderKind::Router => crate::routing::LABEL,
     }
 }
 
@@ -85,6 +86,7 @@ fn catalog_place(p: ProviderKind) -> (&'static str, &'static str) {
         ProviderKind::Ollama => ("local:ollama:", "Local"),
         ProviderKind::Strata => ("local:strata:", "Local"),
         ProviderKind::FreeLlmApi => ("local:freellm:", "Local"),
+        ProviderKind::Router => ("local:router:", "Local"),
         ProviderKind::AnthropicApi => ("api:anthropic:", "Paid API"),
         ProviderKind::OpenAi => ("api:openai:", "Paid API"),
     }
