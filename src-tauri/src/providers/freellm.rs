@@ -157,12 +157,15 @@ pub fn harness_a_env_from_store(
     base_url: Option<&str>,
     store: &dyn CredentialStore,
 ) -> Result<Vec<(String, String)>, String> {
-    let connected = super::central_api::base_url();
-    let base_url = base_url.or((!connected.is_empty()).then_some(connected.as_str()));
-    if base_url.is_none() {
-        return Err(super::central_api::NOT_CONNECTED.into());
-    }
-    let token = load_provider_key(store, "freellm")?;
+    let (connected, token) = match base_url {
+        Some(_) => (None, load_provider_key(store, "freellm")?),
+        None => {
+            let (c, key) =
+                super::central_api::access(store).ok_or(super::central_api::NOT_CONNECTED)?;
+            (Some(c.address), key)
+        }
+    };
+    let base_url = base_url.or(connected.as_deref());
     // Always a token: without one Claude Code would use the owner's own sign-in on the router.
     Ok(harness_a_env(
         base_url,

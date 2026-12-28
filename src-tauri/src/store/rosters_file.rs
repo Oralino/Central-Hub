@@ -92,6 +92,13 @@ pub fn load(path: &Path, built_in_ids: &HashSet<&str>) -> Result<Loaded, String>
             "rosters.json is from a newer version of Central (format {version}) and couldn't be read"
         ));
     }
+    // A member from the removed own router (`router`, T-205) is written once in its new form, which
+    // Central 0.1.15 and older can read too. A failed save only leaves it for the next start.
+    if found.as_ref().is_some_and(names_the_removed_router)
+        && let Err(e) = persist(path, &loaded.presets, &loaded.unread)
+    {
+        eprintln!("central-hub: couldn't rewrite rosters.json: {e}");
+    }
     if found.is_some() && !loaded.unread.is_empty() {
         eprintln!(
             "central-hub: rosters.json has {} members and {} rosters this version can't read; they are kept",
@@ -100,6 +107,13 @@ pub fn load(path: &Path, built_in_ids: &HashSet<&str>) -> Result<Loaded, String>
         );
     }
     Ok(loaded)
+}
+
+fn names_the_removed_router(file: &Value) -> bool {
+    let presets = file["presets"].as_array().into_iter().flatten();
+    presets
+        .flat_map(|p| p["agents"].as_array().into_iter().flatten())
+        .any(|a| a["provider"] == "router")
 }
 
 /// Splits the file into what this version can use and what it only keeps. Err for a file that is

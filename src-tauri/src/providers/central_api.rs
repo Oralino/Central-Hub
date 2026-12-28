@@ -87,7 +87,7 @@ pub fn base_url() -> String {
 }
 
 /// Changes the key (`Some(None)` deletes it) and the connection together. The lock is held for
-/// both, so nobody reads the new key with the old address; when one can't be saved, the other
+/// both, so `access` never pairs the new key with the old address; when one can't be saved, the other
 /// stays as it was.
 fn change(
     store: &dyn CredentialStore,
@@ -118,8 +118,9 @@ fn change(
     Ok(())
 }
 
-/// The connected router with its key, read together.
-fn access(store: &dyn CredentialStore) -> Option<(Connection, Option<SecretString>)> {
+/// The connected router with its key, read together. Called by `view` and
+/// `freellm::harness_a_env_from_store`.
+pub fn access(store: &dyn CredentialStore) -> Option<(Connection, Option<SecretString>)> {
     let state = state();
     let connection = state.connection.clone()?;
     Some((connection, load_provider_key(store, KEY).ok().flatten()))

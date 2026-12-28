@@ -260,7 +260,8 @@ export function MemberEditor({
                     {m}
                   </option>
                 ))}
-                <option value={CUSTOM_MODEL}>Another model…</option>
+                {/* Central API's router chooses the model itself (T-205). */}
+                {draft.provider !== "freeLlmApi" && <option value={CUSTOM_MODEL}>Another model…</option>}
               </select>
             )}
           </FormField>

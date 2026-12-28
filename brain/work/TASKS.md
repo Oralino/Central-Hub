@@ -6,7 +6,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-194 Plain chats don't get the rule files](tickets/in-progress/T-194-plain-chats-without-rules.md): "say hello" used 6,000 tokens
 - [T-196 One fixed Rust version](tickets/in-progress/T-196-fixed-rust-version.md): CI took the newest Rust and failed on a rule this PC did not have
 - [T-202 The roster vanished after opening an older Central](tickets/in-progress/T-202-roster-survives-unknown-members.md): one member it didn't know made it set the whole file aside
-- [T-205 Central API connects your own router](tickets/in-progress/T-205-central-api-connects-a-router.md): our own router (T-193) is removed; FreeLLMAPI or OmniRoute does that job
+- [T-205 Central API connects your own router](tickets/in-progress/T-205-central-api-connects-a-router.md): our own router (T-193) is removed; your FreeLLMAPI does that job
 
 ## Open
 - [T-203 One unknown value resets all settings](tickets/open/T-203-settings-survive-unknown-values.md): the same cause as T-202, in `settings.json`

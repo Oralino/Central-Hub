@@ -1141,3 +1141,27 @@ fn a_later_rosters_format_is_not_touched() {
     assert_eq!(read_json(&path), later);
     assert!(bad_copies(dir.path(), "rosters.json").is_empty());
 }
+
+/// T-205: a member on the removed own router becomes one on Central API, in the file too, so an
+/// older Central can read it.
+#[test]
+fn a_member_from_the_removed_router_moves_to_central_api() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("rosters.json");
+    let member = |id: &str, provider: &str| {
+        serde_json::json!({"id": id, "role": "Coder", "provider": provider, "model": "groq/m",
+            "harness": "claudeCode", "count": 1})
+    };
+    let team = serde_json::json!({"id": "t", "name": "T", "builtIn": false,
+        "agents": [member("a", "router"), member("b", "futureProvider")]});
+    write_json(&path, &serde_json::json!({"version": 1, "presets": [team]}));
+    let store = StoreState::new(dir.path().to_path_buf());
+    let a = &store.get_roster("t").unwrap().agents[0];
+    assert_eq!(
+        (a.provider, a.model.as_str()),
+        (ProviderKind::FreeLlmApi, "auto")
+    );
+    let agents = read_json(&path)["presets"][0]["agents"].clone();
+    assert_eq!(agents[0]["provider"], "freeLlmApi");
+    assert_eq!(agents[1], member("b", "futureProvider"));
+}

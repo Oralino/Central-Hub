@@ -253,7 +253,7 @@ type StatusDotProps = { status: Status; label?: string }  // label shown next to
 The provider's official logo on a neutral tile, so the owner sees at a glance which agent or model does the work.
 
 - Logos are the providers' own (Claude Code, Claude, Anthropic, Antigravity, Ollama, OpenAI Codex), from Lobe Icons (MIT). Files and sources: [brand/providers/](brand/providers/) and its README. They are trademarks of their owners and only identify the integration.
-- Strata and FreeLLM publish no logo, so they use a hub monogram in their provider colour until they do.
+- Strata publishes no logo, so it uses a hub monogram in its provider colour until it does. Central API (`freellm`) uses Central's own mark (T-205).
 - The tile is always neutral (`--surface-raised` with a `--line` ring): colour logos keep their own colours, monochrome logos take `--text` through `currentColor` so they work in both themes. Never recolour or tint a logo.
 - Provider colours (`--provider-*`) stay for what has no logo room: chart series, share bars and timeline dots.
 - 24px (`ch-mark`) in rows, menus and chips; 36px (`--lg`) in cards and the roster. Show the provider's name next to it the first time it appears in a view.
