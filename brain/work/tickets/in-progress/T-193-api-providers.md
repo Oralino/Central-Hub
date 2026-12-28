@@ -10,7 +10,7 @@ The owner adds keys for API providers (Groq, Google AI Studio, OpenRouter and ma
 
 ## Decision
 - **Central routes itself** (owner, 2026-12-27). Size goal: match FreeLLMAPI's list of chat providers.
-- **Out of scope for now** (owner, 2026-12-27): connecting OmniRoute, FreeLLMAPI or a custom address as a row. Keep the design open for it: an entry only needs an address. The existing FreeLLMAPI source stays exactly as it is.
+- **Out of scope for now** (owner, 2026-12-27): connecting OmniRoute, FreeLLMAPI or a custom address as a row. Keep the design open for it: an entry only needs an address. The existing FreeLLMAPI connection is switched off (owner, same day): not offered in the model menu, Settings, rosters or jobs, and never probed. Its code, the saved key and old chats stay; replying in such a chat asks for another model. One constant turns it back on.
 - **Own implementation.** FreeLLMAPI and OmniRoute (MIT) show what is possible; their code is not copied or translated line by line, and their catalog files are not imported. Write from the public API docs of OpenAI, Anthropic and each provider. If a part ever is ported closely, its MIT notice must be added.
 - **No risk warnings in the UI** (owner).
 - **One local relay for everything.** Plain chats, the tool loop, Claude Code and Codex all talk to one server inside Central on `127.0.0.1` (random port, a token per run, like `ollama_relay`). It holds the routing and the translation, and it alone reads provider keys, so no key ever reaches a child process.
