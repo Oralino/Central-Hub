@@ -24,7 +24,7 @@ import {
 } from "../ui";
 import { errorText, type CatalogProvider, type EntryView, type KeyView, type ProviderModel } from "./api";
 import { api } from "./client";
-import { fieldLabel, formatClockTime, formatContextWindow, keyStatusText, providerStateStatus } from "./display";
+import { fieldLabel, formatCheckedAt, formatContextWindow, keyStatusText, providerStateStatus } from "./display";
 
 /** How many models render per step so providers with ~500 models (OpenRouter) stay fast. */
 const MODELS_STEP = 40;
@@ -179,7 +179,7 @@ function AddedProviderPanel({
     }
   }
 
-  const checkedText = entry.checkedAt ? `Checked ${formatClockTime(entry.checkedAt)}` : "Not checked yet";
+  const checkedText = entry.checkedAt ? `Checked ${formatCheckedAt(entry.checkedAt)}` : "Not checked yet";
   const totalModels = models ? models.length : entry.modelCount;
   const modelsOn = models ? models.filter((m) => m.enabled).length : entry.modelsOn;
 

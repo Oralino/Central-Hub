@@ -15,6 +15,7 @@ import {
   formatRankingScore,
   formatResetTime,
   keyStatusText,
+  formatCheckedAt,
   latestCheckedAt,
   mergeOwnLimit,
   parsePositiveWholeNumber,
@@ -238,6 +239,13 @@ describe("providers display helpers", () => {
     const thirtyDays = quotaSummary(entries, "30d");
     assert.equal(thirtyDays.title, "1.2M tokens used in 30 days");
     assert.equal(thirtyDays.detail, "409 requests over 5 providers.");
+  });
+
+  it("dates a check from another day", () => {
+    const at = new Date(2026, 11, 27, 19, 4).getTime();
+    assert.match(formatCheckedAt(at, new Date(2026, 11, 27, 23, 0).getTime()), /^7:04/);
+    assert.match(formatCheckedAt(at, new Date(2026, 11, 28, 1, 0).getTime()), /^Dec 27, 7:04/);
+    assert.equal(formatCheckedAt(null), "");
   });
 
   it("adds up the tokens left and says what they rest on", () => {

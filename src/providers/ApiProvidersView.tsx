@@ -8,7 +8,7 @@ import { AddAutoModelDialog } from "./AutoOrderView";
 import { CentralApiView } from "./CentralApiView";
 import { CompressionView } from "./CompressionView";
 import { api } from "./client";
-import { formatClockTime, latestCheckedAt, type QuotaRange } from "./display";
+import { formatCheckedAt, latestCheckedAt, type QuotaRange } from "./display";
 import { ProviderDetails } from "./ProviderDetails";
 import { AddedProviderRow, CatalogProviderRow } from "./ProviderRow";
 import { QuotaView } from "./QuotaView";
@@ -309,7 +309,7 @@ export default function ApiProvidersView() {
           {tab === "providers" ? (
             <>
               <span className="truncate text-xs text-text-muted" aria-live="polite">
-                {refreshing ? "Checking…" : checkedAt ? `Checked ${formatClockTime(checkedAt)}` : ""}
+                {refreshing ? "Checking…" : checkedAt ? `Checked ${formatCheckedAt(checkedAt)}` : ""}
               </span>
               <Button
                 variant="ghost"

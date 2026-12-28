@@ -1,7 +1,7 @@
 //! What the router knows about each key and provider right now (T-193): whether a key works, how
-//! long it rests after an error, and the model lists with their cache. In memory, except the rests
-//! (`<app data>/api-rests.json`): after a restart every key is unchecked again, but a model that
-//! was silent or out of quota isn't tried before its time. Keys are named by entry and key id, never by value.
+//! long it rests after an error, and the model lists with their cache. Keys and rests are kept in
+//! `<app data>/api-health.json`, so a restart forgets neither; the lists are read again. Keys are
+//! named by entry and key id, never by value.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
@@ -26,6 +26,8 @@ const ERROR_REST: Duration = Duration::from_secs(30);
 const SILENT_REST: Duration = Duration::from_secs(10 * 60);
 /// How long a model that needs payment isn't asked. Check asks at once.
 const NO_CREDIT_REST: Duration = Duration::from_secs(60 * 60);
+/// A key's newer check time alone is saved this often.
+const TIME_SAVE_MS: u64 = 10 * 60 * 1000;
 const LIST_MAX_AGE: Duration = Duration::from_secs(600);
 /// A failed read is kept this long, so being offline doesn't ask on every call.
 const LIST_FAILED_AGE: Duration = Duration::from_secs(60);
@@ -176,65 +178,126 @@ struct Rest {
     why: String,
 }
 
+/// What was last known of a key, as it is saved. Provider texts in it have the key taken out
+/// (`route::scrub`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Known {
+    entry: String,
+    key: String,
+    worked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    checked_at: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved {
+    keys: Vec<Known>,
+    rests: Vec<Rest>,
+}
+
+impl Saved {
+    /// Nothing worth writing changed: every answer moves a key's time, so that alone waits.
+    fn same(&self, new: &Saved) -> bool {
+        self.rests == new.rests
+            && self.keys.len() == new.keys.len()
+            && self.keys.iter().zip(&new.keys).all(|(a, b)| {
+                b.checked_at.saturating_sub(a.checked_at) < TIME_SAVE_MS
+                    && Known {
+                        checked_at: b.checked_at,
+                        ..a.clone()
+                    } == *b
+            })
+    }
+}
+
 /// Keyless providers have one slot with an empty key id.
 #[derive(Default)]
 pub struct Health {
-    /// Where the rests are kept, with the ones last written; None in tests of this file.
-    file: Option<(JsonFile, Mutex<Vec<Rest>>)>,
+    /// Where keys and rests are kept, with what was last written; None in tests of this file.
+    file: Option<(JsonFile, Mutex<Saved>)>,
     slots: Mutex<SlotMap>,
     lists: Mutex<HashMap<String, List>>,
 }
 
 impl Health {
-    /// Opens the saved rests. Called by `Router::new`.
+    /// Opens what was known before the restart. Called by `Router::new`.
     pub fn load(data_dir: &std::path::Path) -> Self {
-        let (file, mut rests) = JsonFile::open::<Vec<Rest>>(data_dir.join("api-rests.json"));
+        let (file, mut saved) = JsonFile::open::<Saved>(data_dir.join("api-health.json"));
         let now = now_ms();
         let latest = now + LONGEST_TOLD.as_millis() as u64;
         // A time further away than any rest is a clock that was wrong.
-        rests.retain(|r| r.until > now && r.until <= latest);
-        let slots = rests.iter().map(|r| {
-            let slot = Slot {
-                rest_until: r.until,
-                rest_why: r.why.clone(),
-                ..Slot::default()
-            };
-            ((r.entry.clone(), r.key.clone(), r.model.clone()), slot)
-        });
+        saved.rests.retain(|r| r.until > now && r.until <= latest);
+        let mut slots = SlotMap::new();
+        for k in &saved.keys {
+            let slot = slots
+                .entry((k.entry.clone(), k.key.clone(), String::new()))
+                .or_default();
+            slot.worked = k.worked;
+            slot.refused = k.refused.clone();
+            slot.note = k.note.clone();
+            slot.checked_at = Some(k.checked_at.min(now));
+        }
+        for r in &saved.rests {
+            let slot = slots
+                .entry((r.entry.clone(), r.key.clone(), r.model.clone()))
+                .or_default();
+            slot.rest_until = r.until;
+            slot.rest_why = r.why.clone();
+        }
         Self {
-            slots: Mutex::new(slots.collect()),
+            slots: Mutex::new(slots),
             lists: Mutex::default(),
-            file: Some((file, Mutex::new(rests))),
+            file: Some((file, Mutex::new(saved))),
         }
     }
 
-    /// Writes the rests when they changed. Called after every change that can start or end one;
-    /// the lock on the last written ones keeps an older state from landing on a newer one.
-    fn save_rests(&self) {
+    /// Writes keys and rests when they changed. Called after every change of a slot; the lock on
+    /// what was last written keeps an older state from landing on a newer one.
+    fn save(&self) {
         let Some((file, written)) = &self.file else {
             return;
         };
         let mut written = written.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_ms();
-        let mut rests: Vec<Rest> = self
-            .slots()
-            .iter()
-            .filter(|(_, s)| s.rest_until > now)
-            .map(|((entry, key, model), s)| Rest {
-                entry: entry.clone(),
-                key: key.clone(),
-                model: model.clone(),
-                until: s.rest_until,
-                why: s.rest_why.clone(),
-            })
-            .collect();
-        rests.sort_by(|a, b| (&a.entry, &a.key, &a.model).cmp(&(&b.entry, &b.key, &b.model)));
+        let mut new = Saved::default();
+        for ((entry, key, model), s) in self.slots().iter() {
+            if model.is_empty()
+                && let Some(checked_at) = s.checked_at
+            {
+                new.keys.push(Known {
+                    entry: entry.clone(),
+                    key: key.clone(),
+                    worked: s.worked,
+                    refused: s.refused.clone(),
+                    note: s.note.clone(),
+                    checked_at,
+                });
+            }
+            if s.rest_until > now {
+                new.rests.push(Rest {
+                    entry: entry.clone(),
+                    key: key.clone(),
+                    model: model.clone(),
+                    until: s.rest_until,
+                    why: s.rest_why.clone(),
+                });
+            }
+        }
+        new.keys
+            .sort_by(|a, b| (&a.entry, &a.key).cmp(&(&b.entry, &b.key)));
+        new.rests
+            .sort_by(|a, b| (&a.entry, &a.key, &a.model).cmp(&(&b.entry, &b.key, &b.model)));
         // One that ran out meanwhile is no reason to write.
-        written.retain(|r| r.until > now);
-        if *written != rests {
-            // A failed save only costs one more try of a resting model after a restart.
-            let _ = file.save(&rests);
-            *written = rests;
+        written.rests.retain(|r| r.until > now);
+        if !written.same(&new) {
+            // A failed save only costs a check or one more try of a resting model.
+            let _ = file.save(&new);
+            *written = new;
         }
     }
 
@@ -280,14 +343,10 @@ impl Health {
             .entry((entry.to_string(), key.to_string(), model.to_string()))
             .or_default();
         let before = slot.status(now);
-        let rested = slot.rest_until;
         f(slot, now);
         let after = slot.status(now);
-        let rest_changed = slot.rest_until != rested;
         drop(slots);
-        if rest_changed {
-            self.save_rests();
-        }
+        self.save();
         (before.state, before.detail, before.retry_at)
             != (after.state, after.detail, after.retry_at)
     }
@@ -311,7 +370,7 @@ impl Health {
             .remove(&(entry.to_string(), key.to_string(), model.to_string()))
             .is_some_and(|s| s.rest_until > now_ms());
         if rested {
-            self.save_rests();
+            self.save();
         }
         self.worked(entry, key) || rested
     }
@@ -389,13 +448,13 @@ impl Health {
     /// Back to unchecked: the key was edited or is being checked.
     pub fn reset(&self, entry: &str, key: &str) {
         self.slots().retain(|(e, k, _), _| e != entry || k != key);
-        self.save_rests();
+        self.save();
     }
 
     /// Drops everything about a removed provider.
     pub fn forget(&self, entry: &str) {
         self.slots().retain(|(e, _, _), _| e != entry);
-        self.save_rests();
+        self.save();
         self.invalidate(entry);
         if let Some(list) = self.lists().get_mut(entry) {
             list.models = None;
@@ -612,7 +671,7 @@ mod tests {
         assert_eq!(status.state, State::Limited);
         assert_eq!(status.retry_at, h.model_status("e", "k", "m").retry_at);
         assert!(status.detail.unwrap().contains("said nothing"));
-        assert_eq!(again.status("e", "k").state, State::Unchecked);
+        assert_eq!(again.status("e", "k").state, State::Working);
         again.model_worked("e", "k", "m");
         let third = Health::load(dir.path());
         assert_ne!(third.model_status("e", "k", "m").state, State::Limited);
@@ -620,6 +679,33 @@ mod tests {
         third.forget("e");
         let last = Health::load(dir.path());
         assert_ne!(last.model_status("e", "k", "n").state, State::Limited);
+    }
+
+    #[test]
+    fn what_a_check_found_outlives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = Health::load(dir.path());
+        h.worked("a", "k");
+        h.record("b", "k", "", &Failure::Refused("HTTP 401".into()));
+        h.unsure("c", "k", "It didn't answer in time.");
+        h.record("d", "k", "", &Failure::NoCredit);
+        h.worked("gone", "k");
+        h.reset("gone", "k");
+        let again = Health::load(dir.path());
+        for id in ["a", "b", "c", "d"] {
+            assert_eq!(again.status(id, "k"), h.status(id, "k"), "{id}");
+            assert!(again.status(id, "k").checked_at.is_some());
+        }
+        assert_eq!(again.status("a", "k").state, State::Working);
+        assert_eq!(again.status("b", "k").state, State::Failed);
+        assert_eq!(again.status("gone", "k").checked_at, None);
+
+        // Answers in a row don't write the file each time.
+        let path = dir.path().join("api-health.json");
+        let before = std::fs::read(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        again.model_worked("a", "k", "m");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     #[test]

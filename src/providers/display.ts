@@ -31,6 +31,15 @@ export function formatClockTime(ms: number | null | undefined): string {
   return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
+/** When something was checked: "7:04 PM" today, "Dec 27, 7:04 PM" before, as results outlive a restart. */
+export function formatCheckedAt(ms: number | null | undefined, now = Date.now()): string {
+  const time = formatClockTime(ms);
+  if (!time || !ms) return "";
+  const date = new Date(ms);
+  if (date.toDateString() === new Date(now).toDateString()) return time;
+  return `${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+}
+
 /** Short context-window label for model rows and the model menu, e.g. "1M" or "128K". */
 export function formatContextWindow(tokens: number | null | undefined): string {
   if (!tokens || tokens <= 0) return "";
