@@ -193,8 +193,10 @@ pub fn cleanup(dir: &Path, referenced: &HashSet<String>, min_age: Duration) -> u
 }
 
 /// Cleanup with the production grace period; called by `StoreState::save_settings`.
-pub fn cleanup_unreferenced(dir: &Path, settings: &AppSettings) {
-    cleanup(dir, &referenced_files(settings), CLEANUP_GRACE);
+pub fn cleanup_unreferenced(dir: &Path, settings: &AppSettings, also_keep: HashSet<String>) {
+    let mut referenced = referenced_files(settings);
+    referenced.extend(also_keep);
+    cleanup(dir, &referenced, CLEANUP_GRACE);
 }
 
 /// Deletes one background unless a saved theme still uses it. Inner part of

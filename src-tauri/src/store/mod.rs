@@ -10,6 +10,7 @@ pub mod backgrounds;
 pub mod io;
 pub mod model;
 mod rosters_file;
+mod settings_file;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -33,6 +34,8 @@ pub struct StoreState {
     /// What this version can't read in `rosters.json`; written back with every save.
     unread_rosters: rosters_file::Unread,
     settings: Mutex<AppSettings>,
+    /// What this version can't read in `settings.json`; written back on save.
+    unread_settings: Mutex<settings_file::Unread>,
     /// Why `rosters.json` / `settings.json` could not be read at startup; saves to that
     /// file are refused until the app restarts and can read it.
     rosters_blocked: Option<String>,
@@ -53,10 +56,10 @@ impl StoreState {
         };
 
         let settings_path = data_dir.join(SETTINGS_FILE_NAME);
-        let (settings, settings_blocked) =
-            match io::load_json_or_recover(&settings_path, validate_settings) {
-                Ok(s) => (s.unwrap_or_default(), None),
-                Err(e) => (AppSettings::default(), Some(e)),
+        let ((settings, unread_settings), settings_blocked) =
+            match settings_file::load(&settings_path) {
+                Ok(s) => (s, None),
+                Err(e) => (Default::default(), Some(e)),
             };
         crate::chats::next_prompt::set_enabled(settings.prompt_suggestions.0);
         crate::rules::set_current(&settings.rules);
@@ -67,6 +70,7 @@ impl StoreState {
             custom_rosters: Mutex::new(loaded.presets),
             unread_rosters: loaded.unread,
             settings: Mutex::new(settings),
+            unread_settings: Mutex::new(unread_settings),
             rosters_blocked,
             settings_blocked,
         }
@@ -79,6 +83,23 @@ impl StoreState {
     /// Folder holding imported theme backgrounds (T-030).
     pub fn backgrounds_dir(&self) -> PathBuf {
         self.data_dir.join(backgrounds::BACKGROUNDS_DIR)
+    }
+
+    /// Refuses to start a build job while one of the owner's limits can't be read (T-203): it would
+    /// run without it. Called by the `start_job` command.
+    pub fn check_limits(&self) -> Result<(), String> {
+        let unread = self
+            .unread_settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let lost = unread.lost_limits();
+        if lost.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "This version of Central can't read your {}, so a job would run without it. Set it again in Settings; you can turn it off after that.",
+            lost.join(" and ")
+        ))
     }
 
     pub fn settings_path(&self) -> PathBuf {
@@ -181,10 +202,14 @@ impl StoreState {
     pub fn save_settings(&self, settings: AppSettings) -> Result<AppSettings, String> {
         validate_settings(&settings)?;
         refuse_if_blocked(&self.settings_blocked)?;
-        let bytes = serde_json::to_vec_pretty(&settings)
-            .map_err(|e| format!("Couldn't serialize settings: {e}."))?;
         let mut guard = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-        io::write_atomic_verified(&self.settings_path(), &bytes)?;
+        let mut unread = self
+            .unread_settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        settings_file::persist(&self.settings_path(), &settings, &mut unread)?;
+        let hidden_backgrounds = unread.background_files();
+        drop(unread);
         let before = backgrounds::referenced_files(&guard);
         *guard = settings.clone();
         drop(guard);
@@ -192,7 +217,8 @@ impl StoreState {
         crate::rules::set_current(&settings.rules);
         // Backgrounds no saved theme uses any more (T-030), only when the used set changed.
         if before != backgrounds::referenced_files(&settings) {
-            backgrounds::cleanup_unreferenced(&self.backgrounds_dir(), &settings);
+            let dir = self.backgrounds_dir();
+            backgrounds::cleanup_unreferenced(&dir, &settings, hidden_backgrounds);
         }
         Ok(settings)
     }

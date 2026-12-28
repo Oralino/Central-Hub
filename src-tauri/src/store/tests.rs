@@ -398,12 +398,8 @@ fn corrupt_settings_file_is_quarantined_and_recovered() {
     assert_eq!(store.get_settings().theme, ThemeMode::Dark);
     assert_eq!(bad_copies(dir.path(), "settings.json").len(), 1);
 
-    // Case 3: negative cost limit on disk; the earlier .bad copy is kept.
-    std::fs::write(
-        &settings_path,
-        br#"{"theme":"dark","costLimitUsd":-5.0,"tokenLimit":null}"#,
-    )
-    .unwrap();
+    // Case 3: JSON that isn't an object is corrupt too; the earlier .bad copy is kept.
+    std::fs::write(&settings_path, br#"["dark"]"#).unwrap();
     let store = StoreState::new(dir.path().to_path_buf());
     assert_eq!(store.get_settings(), AppSettings::default());
     assert_eq!(bad_copies(dir.path(), "settings.json").len(), 2);
@@ -1026,6 +1022,126 @@ fn github_accounts_are_names_only_and_old_settings_files_load() {
     }
 }
 
+// Settings this version can't read (T-203).
+
+/// A temp data folder holding `json` as its `settings.json`, with the store loaded from it.
+fn store_with_settings(json: &str) -> (TempDir, StoreState) {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("settings.json"), json).unwrap();
+    let store = StoreState::new(dir.path().to_path_buf());
+    (dir, store)
+}
+
+#[test]
+fn an_unknown_theme_keeps_the_other_settings_and_the_limits() {
+    let file = r#"{"theme":"neon","costLimitUsd":5.0,"tokenLimit":1000,"workerMaxMinutes":30,"closeToTray":false,"future":{"a":1}}"#;
+    let (dir, store) = store_with_settings(file);
+    let mut settings = store.get_settings();
+    assert_eq!(settings.theme, ThemeMode::default());
+    assert_eq!(settings.cost_limit_usd, Some(5.0));
+    assert_eq!(settings.token_limit, Some(1000));
+    assert_eq!(settings.worker_max_minutes, Some(30));
+    assert!(!settings.close_to_tray.0);
+    // Loading alone neither writes nor copies.
+    assert_eq!(
+        std::fs::read_to_string(store.settings_path()).unwrap(),
+        file
+    );
+    assert!(bad_copies(dir.path(), "settings.json").is_empty());
+
+    settings.token_limit = Some(2000);
+    store.save_settings(settings.clone()).unwrap();
+    let saved = read_json(&store.settings_path());
+    assert_eq!(saved["theme"], "neon");
+    assert_eq!(saved["future"]["a"], 1);
+    assert_eq!(saved["tokenLimit"], 2000);
+    let copies = bad_copies(dir.path(), "settings.json");
+    assert_eq!(copies.len(), 1);
+    assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), file);
+
+    // The owner changing that setting replaces it, for good; only one copy is made.
+    settings.theme = ThemeMode::Light;
+    store.save_settings(settings.clone()).unwrap();
+    assert_eq!(read_json(&store.settings_path())["theme"], "light");
+    settings.theme = ThemeMode::default();
+    store.save_settings(settings).unwrap();
+    let saved = read_json(&store.settings_path());
+    assert_ne!(saved["theme"], "neon");
+    assert_eq!(saved["future"]["a"], 1);
+    assert_eq!(bad_copies(dir.path(), "settings.json").len(), 1);
+}
+
+#[test]
+fn bad_nested_values_and_entries_keep_their_neighbours() {
+    let theme = serde_json::to_value(sample_theme("good")).unwrap();
+    let mut newer = serde_json::to_value(sample_theme("newer")).unwrap();
+    newer["base"] = "neon".into();
+    let file = serde_json::json!({
+        "costLimitUsd": -5.0,
+        "subagents": { "maxRunning": 5, "budgetTokens": "lots", "enabled": false },
+        "githubAccounts": { "C:\\a": "octocat", "C:\\b": "not an account" },
+        "customThemes": [newer, theme],
+        // Only valid together with the theme list, and beside values that aren't.
+        "theme": "custom",
+        "activeCustomTheme": "good",
+    });
+    let (_dir, store) = store_with_settings(&file.to_string());
+    let settings = store.get_settings();
+    assert_eq!(settings.cost_limit_usd, None);
+    assert_eq!(settings.subagents.max_running, 5);
+    assert!(!settings.subagents.enabled);
+    assert_eq!(settings.subagents.budget_tokens, 400_000);
+    assert_eq!(settings.github_accounts.len(), 1);
+    assert_eq!(settings.custom_themes.len(), 1);
+    assert_eq!(settings.theme, ThemeMode::Custom);
+
+    store.save_settings(settings).unwrap();
+    let saved = read_json(&store.settings_path());
+    for key in ["costLimitUsd", "githubAccounts", "customThemes", "theme"] {
+        assert_eq!(saved[key], file[key], "{key}");
+    }
+    assert_eq!(saved["subagents"]["budgetTokens"], "lots");
+}
+
+#[test]
+fn a_custom_theme_that_cannot_be_read_waits_with_its_background() {
+    let mut newer = serde_json::to_value(sample_theme("newer")).unwrap();
+    newer["base"] = "neon".into();
+    let file = serde_json::json!({
+        "customThemes": [newer], "theme": "custom", "activeCustomTheme": "newer",
+    });
+    let (dir, store) = store_with_settings(&file.to_string());
+    let settings = store.get_settings();
+    assert!(settings.custom_themes.is_empty());
+    assert_eq!(settings.theme, ThemeMode::default());
+
+    store.save_settings(settings).unwrap();
+    let saved = read_json(&store.settings_path());
+    for key in ["customThemes", "theme", "activeCustomTheme"] {
+        assert_eq!(saved[key], file[key], "{key}");
+    }
+    let (_, unread) = settings_file::load(&dir.path().join("settings.json")).unwrap();
+    assert!(unread.background_files().contains("0123456789abcdef.png"));
+}
+
+#[test]
+fn a_good_settings_file_round_trips_unchanged() {
+    let dir = TempDir::new().unwrap();
+    let store = StoreState::new(dir.path().to_path_buf());
+    let settings = AppSettings {
+        cost_limit_usd: Some(2.5),
+        ..AppSettings::default()
+    };
+    store.save_settings(settings.clone()).unwrap();
+    let bytes = std::fs::read(store.settings_path()).unwrap();
+
+    let again = StoreState::new(dir.path().to_path_buf());
+    assert_eq!(again.get_settings(), settings);
+    again.save_settings(settings).unwrap();
+    assert_eq!(std::fs::read(again.settings_path()).unwrap(), bytes);
+    assert!(bad_copies(dir.path(), "settings.json").is_empty());
+}
+
 /// `rosters.json` with a member on a provider only a newer Central knows, and a roster made of
 /// nothing else.
 fn rosters_from_a_newer_version() -> serde_json::Value {
@@ -1164,4 +1280,31 @@ fn a_member_from_the_removed_router_moves_to_central_api() {
     let agents = read_json(&path)["presets"][0]["agents"].clone();
     assert_eq!(agents[0]["provider"], "freeLlmApi");
     assert_eq!(agents[1], member("b", "futureProvider"));
+}
+
+/// A limit that can't be read would be no limit at all: jobs wait until the owner sets it again.
+#[test]
+fn a_limit_that_cannot_be_read_stops_new_jobs_until_it_is_set_again() {
+    let (_dir, store) = store_with_settings(r#"{"costLimitUsd":{"perDay":5},"tokenLimit":1000}"#);
+    let err = store.check_limits().unwrap_err();
+    assert!(
+        err.contains("cost limit") && !err.contains("token limit"),
+        "{err}"
+    );
+    let mut settings = store.get_settings();
+    assert_eq!(settings.token_limit, Some(1000));
+    // Saving something else doesn't answer it.
+    settings.close_to_tray.0 = false;
+    store.save_settings(settings.clone()).unwrap();
+    assert!(store.check_limits().is_err());
+    settings.cost_limit_usd = Some(3.0);
+    store.save_settings(settings.clone()).unwrap();
+    assert!(store.check_limits().is_ok());
+    // Then it may be turned off, as always.
+    settings.cost_limit_usd = None;
+    store.save_settings(settings).unwrap();
+    assert!(store.check_limits().is_ok());
+
+    let (_dir, store) = store_with_settings(r#"{"theme":"neon"}"#);
+    assert!(store.check_limits().is_ok());
 }
