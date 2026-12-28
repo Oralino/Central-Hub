@@ -515,7 +515,11 @@ fn lean_args(cmd: &mut CliCommand, tools: &str, flag: &str, file: PathBuf, skip:
 /// The command of a slim chat: `rules`, the short chat guide and the tools for the work. The
 /// approval server adds the ones that ask the owner (`AskUserQuestion`, `ExitPlanMode`).
 fn slim_chat(cmd: &mut CliCommand, rules: &str, skip: &[String]) -> Result<(), String> {
-    let guide = crate::providers::chat_guide::claude_code();
+    let guide = format!(
+        "{}\n\n{}",
+        crate::providers::chat_guide::claude_code(),
+        crate::providers::claude_cli::INTERRUPT_NUDGE
+    );
     let guide = crate::chats::next_prompt::append_to_system(guide);
     let prompt = if rules.is_empty() {
         guide

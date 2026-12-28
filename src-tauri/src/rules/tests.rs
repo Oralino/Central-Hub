@@ -354,3 +354,19 @@ fn a_copy_is_only_left_out_for_text_the_tool_really_loads() {
     fs::write(w.repo.join("AGENTS.override.md"), "other").unwrap();
     assert_eq!(state(Loads::Codex), "sent");
 }
+
+/// T-205: on Central API the global file isn't there at all, so a project file that repeats it is
+/// still sent.
+#[test]
+fn central_api_gets_the_projects_rules_without_the_global_ones() {
+    let w = world();
+    fs::write(w.repo.join("AGENTS.md"), "GLOBAL").unwrap();
+    fs::write(w.repo.join("CLAUDE.md"), "PROJECT").unwrap();
+    let s = RulesSettings::default();
+    let set = collect(&s, &w.home, &w.repo, Loads::ClaudeProject, Audience::Main);
+    assert!(set.text.contains("GLOBAL") && !set.text.contains("PROJECT"));
+    assert_eq!(
+        states(&set),
+        pairs(&[("AGENTS.md", "sent"), ("CLAUDE.md", "native")])
+    );
+}

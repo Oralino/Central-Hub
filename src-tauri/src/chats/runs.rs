@@ -1282,6 +1282,8 @@ fn cli_start_with_budget(
         let slim =
             tool == Tool::ClaudeCode && local.as_ref().is_some_and(|b| b.source == "freellm");
         let parser = if slim {
+            // Kept for when the chat moves to a model that can use a team.
+            subagents.remember_team(run_id, chat_id.as_deref(), team.as_deref());
             crate::rules::deliver::arm_central_api(&mut cmd, parser, chat_id.as_deref())?
         } else {
             let parser = crate::rules::deliver::arm_chat(

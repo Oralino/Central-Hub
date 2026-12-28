@@ -74,6 +74,8 @@ pub enum Loads {
     /// and the project's files, so the hub sends that one and has it skip its own copy
     /// (`deliver::skip_files`).
     Claude,
+    /// Claude Code on Central API: the project's `CLAUDE.md`, not the global one (T-205).
+    ClaudeProject,
     /// Codex: `AGENTS.md`.
     Codex,
     /// Antigravity: `AGENTS.md` and `GEMINI.md`.
@@ -89,7 +91,7 @@ pub enum Loads {
 impl Loads {
     fn loads(self, path: &Path) -> bool {
         let names: &[&str] = match self {
-            Loads::Claude => &["CLAUDE.md"],
+            Loads::Claude | Loads::ClaudeProject => &["CLAUDE.md"],
             Loads::Codex => &["AGENTS.md"],
             Loads::Antigravity => &["AGENTS.md", "GEMINI.md"],
             Loads::ClaudeOff | Loads::CodexOff | Loads::Nothing => &[],
@@ -102,7 +104,7 @@ impl Loads {
     /// The project file written for this tool, kept when another is nearly the same.
     fn own_project_file(self) -> &'static str {
         match self {
-            Loads::Claude | Loads::ClaudeOff => "CLAUDE.md",
+            Loads::Claude | Loads::ClaudeProject | Loads::ClaudeOff => "CLAUDE.md",
             Loads::Antigravity => "GEMINI.md",
             Loads::Codex | Loads::CodexOff | Loads::Nothing => "AGENTS.md",
         }
@@ -119,7 +121,7 @@ impl Loads {
                 ".gemini/config/GEMINI.md",
                 ".gemini/config/AGENTS.md",
             ],
-            Loads::Nothing => &[],
+            Loads::ClaudeProject | Loads::Nothing => &[],
         }
     }
 }
@@ -191,18 +193,23 @@ pub fn for_central_api(cwd: &Path) -> RuleSet {
     let Some(place) = PLACE.get() else {
         return RuleSet::default();
     };
-    let mut set = collect(&settings, &place.home, cwd, Loads::Claude, Audience::Main);
-    // Claude Code's own global file: `deliver::arm_central_api` keeps it from loading.
-    set.sources.retain(|s| s.scope != "global");
-    set
+    collect(
+        &settings,
+        &place.home,
+        cwd,
+        Loads::ClaudeProject,
+        Audience::Main,
+    )
 }
 
-/// The global rule files Claude Code would load by itself.
+/// The owner's global rules Claude Code would load by itself, as its `claudeMdExcludes` wants them.
 fn claude_globals() -> Vec<String> {
-    let home = PLACE.get().map(|p| p.home.clone());
-    home.iter()
-        .flat_map(|h| Loads::Claude.own_globals().iter().map(|f| join(h, f)))
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
+    let Some(place) = PLACE.get() else {
+        return Vec::new();
+    };
+    [".claude/CLAUDE.md", ".claude/rules/**"]
+        .iter()
+        .map(|f| join(&place.home, f).to_string_lossy().replace('\\', "/"))
         .collect()
 }
 
