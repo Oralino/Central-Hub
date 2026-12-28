@@ -3,7 +3,8 @@
 //! Manager; only its last 4 characters ever go back to the UI.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -13,14 +14,16 @@ use super::compress::Level;
 use super::health::{ModelInfo, State, Status};
 use super::quota::{self, Limit, ModelUse, OwnLimit};
 use super::route::{self, Failure};
-use super::score::Mode;
+use super::score::{Mode, Scores};
 use super::store::{self, AutoRow, Compression, Data, Entry, Key, key_target};
 use crate::providers::credentials::{SecretString, mask_key};
 
 const MAX_LABEL: usize = 60;
 const MAX_KEY: usize = 2000;
 /// How many models a check tries before it gives up on getting an answer.
-const PROBES: usize = 3;
+const PROBES: usize = 5;
+/// How long the first of them has before the others are asked too.
+const FIRST_PROBE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 8 });
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -195,49 +198,95 @@ fn new_id() -> Result<String, String> {
     Ok(id)
 }
 
-/// The models worth a test message: switched-on ones, those listed with tools and free first.
-fn probe_order<'a>(
+/// The models worth a test message, the likeliest to answer first: switched-on ones, those listed
+/// with tools and free, then by public quality, as a list in the alphabet's order can begin with
+/// retired and special ones (NVIDIA's does).
+fn probe_order(
+    scores: &Scores,
     switched: &BTreeMap<String, bool>,
-    models: &'a [ModelInfo],
-) -> Vec<&'a ModelInfo> {
-    let mut on: Vec<&ModelInfo> = models
+    models: &[ModelInfo],
+) -> Vec<String> {
+    let mut on: Vec<(&ModelInfo, f64)> = models
         .iter()
         .zip(store::models_on(switched, models))
         .filter(|(_, on)| *on)
-        .map(|(m, _)| m)
+        .map(|(m, _)| (m, scores.public_quality(&m.id)))
         .collect();
     // Stable: the provider's order stays within each group.
-    on.sort_by_key(|m| (m.tools != Some(true), !m.free));
-    on
+    on.sort_by(|(a, qa), (b, qb)| {
+        let group = |m: &ModelInfo| (m.tools != Some(true), !m.free);
+        group(a).cmp(&group(b)).then(qb.total_cmp(qa))
+    });
+    on.into_iter().map(|(m, _)| m.id.clone()).collect()
 }
 
-/// Sends a test message with up to `PROBES` models. Err when the key is refused.
+/// Sends a test message to up to `PROBES` of `models`: the first alone, as it mostly answers, then
+/// the others at once, so one that is gone, silent or overloaded doesn't decide about the key.
+/// Err when the key is refused.
 fn test_message(
     base: &str,
     key: Option<&SecretString>,
-    models: &[ModelInfo],
-    switched: &BTreeMap<String, bool>,
+    models: &[String],
 ) -> Result<Checked, String> {
+    let (tx, rx) = mpsc::channel();
+    let ask = |model: &String, timeout| {
+        let (tx, base, key, model) = (
+            tx.clone(),
+            base.to_string(),
+            key.cloned(),
+            model.to_string(),
+        );
+        // Not waited for once another one answered; its timeout ends it.
+        std::thread::spawn(move || {
+            let said = route::probe(&base, key.as_ref(), &model, timeout);
+            let _ = tx.send((model, said));
+        });
+    };
     let mut refused = None;
+    let mut refusals = 0;
     let mut unsure = None;
+    let mut gone = None;
     let mut limited = None;
-    for model in probe_order(switched, models).into_iter().take(PROBES) {
-        match route::probe(base, key, &model.id) {
-            Ok(()) => return Ok(Checked::Working(model.id.clone())),
+    let mut models = models.iter().take(PROBES);
+    let mut waiting = 0;
+    if let Some(first) = models.next() {
+        ask(first, FIRST_PROBE);
+        waiting = 1;
+    }
+    let mut others = Some(models);
+    while waiting > 0 {
+        // Longer than any of them takes: only a crashed one is still missing then.
+        let Ok((model, said)) = rx.recv_timeout(route::CHECK_TIMEOUT * 2) else {
+            break;
+        };
+        waiting -= 1;
+        match said {
+            Ok(()) => return Ok(Checked::Working(model)),
             // Limits are mostly per model: another one may answer.
             Err(f @ Failure::Limited(_)) => limited = Some(f),
-            // 401 is the key; a 403 can be about one model, so the next is asked too.
+            // 401 is the key; a 403 can be about one model, so the others are asked too.
             Err(Failure::Refused(why)) if why.starts_with("HTTP 401") => return Err(why),
-            Err(Failure::Refused(why)) => refused = Some(why),
-            Err(Failure::Rejected(_, why)) => unsure = Some(why),
-            Err(Failure::Unavailable(why)) => return Ok(Checked::Unsure(why)),
-            Err(f @ Failure::Silent(_)) => return Ok(Checked::Unsure(f.text())),
+            Err(Failure::Refused(why)) => {
+                refused = Some(why);
+                refusals += 1;
+            }
+            // The model is gone, which says nothing about the key.
+            Err(Failure::Rejected(404 | 410, why)) => gone = Some(why),
+            Err(f) => unsure = Some(format!("{model} didn't answer the test: {}", f.text())),
+        }
+        for model in others.take().into_iter().flatten() {
+            ask(model, route::CHECK_TIMEOUT);
+            waiting += 1;
         }
     }
     if let Some(f) = limited {
         return Ok(Checked::Limited(f));
     }
-    match (unsure, refused) {
+    // Twice is the key, whatever else happened: one 403 can be a model the plan doesn't have.
+    if refusals > 1 {
+        return Err(refused.unwrap_or_default());
+    }
+    match (unsure.or(gone.filter(|_| refused.is_none())), refused) {
         (None, Some(why)) => Err(why),
         (Some(why), _) => Ok(Checked::Unsure(why)),
         (None, None) => Ok(Checked::Unsure("It lists no chat models.".into())),
@@ -247,6 +296,7 @@ fn test_message(
 /// Checks a key before it is saved: reads the model list, then sends one tiny message. A refused
 /// key, or a provider that can't be asked at all, is an error and nothing is saved.
 fn verify(
+    scores: &Scores,
     provider: &Provider,
     fields: &BTreeMap<String, String>,
     key: Option<&SecretString>,
@@ -266,7 +316,12 @@ fn verify(
         Err(Failure::Refused(why)) => return Err(refused(why)),
         Err(f) => return Err(format!("Couldn't check with {name}. {}", f.text())),
     };
-    let checked = test_message(&provider.base(fields)?, key, &models, switched).map_err(refused)?;
+    let checked = test_message(
+        &provider.base(fields)?,
+        key,
+        &probe_order(scores, switched, &models),
+    )
+    .map_err(refused)?;
     Ok(Verified {
         checked,
         models: Some(models),
@@ -665,7 +720,13 @@ impl Router {
             None if provider.keyless => None,
             None => return Err("Paste the API key first.".into()),
         };
-        let found = verify(&provider, &fields, key.as_ref(), &BTreeMap::new())?;
+        let found = verify(
+            &self.scores,
+            &provider,
+            &fields,
+            key.as_ref(),
+            &BTreeMap::new(),
+        )?;
 
         let key_id = match &key {
             Some(_) => new_id()?,
@@ -675,9 +736,9 @@ impl Router {
             self.secrets.save(&key_target(id, &key_id), k.expose())?;
         }
         let models = found.models.as_deref().unwrap_or_default();
-        let first = probe_order(&BTreeMap::new(), models)
-            .first()
-            .map(|m| m.id.clone());
+        let first = probe_order(&self.scores, &BTreeMap::new(), models)
+            .into_iter()
+            .next();
         let saved = self.store.update(|data| {
             if data.entry(id).is_some() {
                 return Err(already.clone());
@@ -753,7 +814,13 @@ impl Router {
         let key = clean_key(key)?;
         let label = clean_label(label, Some(&key))?
             .unwrap_or_else(|| format!("Key {}", entry.keys.len() + 1));
-        let found = verify(&provider, &entry.fields, Some(&key), &entry.models)?;
+        let found = verify(
+            &self.scores,
+            &provider,
+            &entry.fields,
+            Some(&key),
+            &entry.models,
+        )?;
 
         let key_id = new_id()?;
         self.secrets.save(&key_target(id, &key_id), key.expose())?;
@@ -885,7 +952,11 @@ impl Router {
                 }
             }
             let models = list.as_deref().unwrap_or_default();
-            match test_message(&base, key.as_ref(), models, &entry.models) {
+            match test_message(
+                &base,
+                key.as_ref(),
+                &probe_order(&self.scores, &entry.models, models),
+            ) {
                 Ok(checked) => self.note(id, key_id, &checked),
                 Err(why) => {
                     self.health.record(id, key_id, "", &Failure::Refused(why));

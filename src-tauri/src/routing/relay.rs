@@ -7,7 +7,7 @@
 //! client leaves. Each run has its own token, revoked when the run ends; tokens are never logged.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -259,8 +259,23 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
     let mut rejected: Option<(u16, String)> = None;
     let mut rejected_rows = HashSet::<usize>::new();
     let mut only_rejected = skipped.is_empty();
-    for (i, c) in plan.candidates.iter().enumerate() {
+    let mut queue: VecDeque<&Candidate> = plan.candidates.iter().collect();
+    // Providers with a model that was silent for this request.
+    let mut silent = HashSet::<&str>::new();
+    let mut put_back = HashSet::<(usize, &str)>::new();
+    while let Some(c) = queue.pop_front() {
         if rejected_rows.contains(&c.row) {
+            continue;
+        }
+        // Where one model is silent, others that never answered often are too, and each costs the
+        // whole wait: they come last.
+        if plan.auto
+            && !queue.is_empty()
+            && silent.contains(c.entry_id.as_str())
+            && !router.scores.has_answered(&c.entry_id, &c.model)
+            && put_back.insert((c.row, c.key_id.as_str()))
+        {
+            queue.push_back(c);
             continue;
         }
         // An earlier row may have just put this key to rest.
@@ -276,7 +291,7 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
         }
         // The last one that can answer gets all the time it wants.
         let others = plan.auto
-            && plan.candidates[i + 1..].iter().any(|o| {
+            && queue.iter().any(|o| {
                 o.row != c.row && !rejected_rows.contains(&o.row) && {
                     let state = router
                         .health
@@ -298,6 +313,9 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             Attempt::Invalid(why) => return reply_error(client, dialect, 400, &why, None),
             Attempt::Failed(f) => f,
         };
+        if matches!(failure, Failure::Silent(_)) {
+            silent.insert(&c.entry_id);
+        }
         tried.borrow_mut().push(Tried {
             model: c.model.clone(),
             why: answers::why(&failure),

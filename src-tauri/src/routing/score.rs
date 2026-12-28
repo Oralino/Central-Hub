@@ -271,6 +271,11 @@ impl Scores {
         self.save_soon();
     }
 
+    /// A model's public quality, 0 without one. For which model a check asks first.
+    pub fn public_quality(&self, model: &str) -> f64 {
+        self.data().quality(model, false).unwrap_or(0.0)
+    }
+
     /// When the public scores were read, in ms since the epoch.
     pub fn quality_at(&self) -> Option<u64> {
         self.data().saved.quality_at

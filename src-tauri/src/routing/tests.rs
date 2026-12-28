@@ -321,6 +321,45 @@ fn a_key_out_of_quota_is_saved_as_limited() {
     assert!(view.retry_at.is_some());
 }
 
+/// NVIDIA's list begins with a retired model and one that never answers (T-197).
+#[test]
+fn one_dead_model_does_not_decide_about_a_key() {
+    let fake = Fake::new(|request, stream| {
+        if request.starts_with("GET ") {
+            let list = ["aaa-silent", "gone", "good"].map(|id| json!({"id": id}));
+            return answer(stream, 200, "", &json!({"data": list}).to_string());
+        }
+        let model = body_of(request)["model"].as_str().unwrap().to_string();
+        // As NVIDIA answers a wrong key.
+        if key_of(request) == BAD && model != "gone" {
+            return answer(stream, 403, "", r#"{"detail":"Authorization failed"}"#);
+        }
+        match model.as_str() {
+            "aaa-silent" => std::thread::sleep(Duration::from_secs(4)),
+            "gone" => answer(stream, 410, "", r#"{"detail":"end of life"}"#),
+            _ => answer(stream, 200, "", &chat_answer("good")),
+        }
+    });
+    let s = setup(&fake);
+    let wrong = s.router.connect("beta", &BTreeMap::new(), Some(BAD.into()));
+    assert!(wrong.unwrap_err().contains("refused the key"));
+    let began = std::time::Instant::now();
+    let view = s
+        .router
+        .connect("alpha", &BTreeMap::new(), Some(GOOD.into()))
+        .unwrap();
+    assert_eq!(view.state, State::Working);
+    assert!(began.elapsed() < Duration::from_secs(3));
+    // With public scores the likeliest is asked first.
+    let list = json!({"data": [{"id": "x/good", "benchmarks": {"artificial_analysis": {"intelligence_index": 50}}}]});
+    s.router
+        .scores
+        .learn_quality(list.to_string().as_bytes(), crate::providers::now_ms());
+    let before = fake.chats().len();
+    assert_eq!(s.router.check("alpha").unwrap().state, State::Working);
+    assert_eq!(fake.chats().len(), before + 1);
+}
+
 #[test]
 fn keys_and_auto_rows_are_tried_in_order_and_resting_ones_are_skipped() {
     let fake = Fake::new(by_key);
@@ -927,4 +966,27 @@ fn a_silent_model_is_given_up_while_another_can_answer() {
         assert!(took > Duration::from_secs(2), "{model}: {took:?}");
         assert_eq!(fake.chats().last().unwrap(), &format!("alpha {GOOD}"));
     }
+}
+
+/// NVIDIA had five silent models in a row: after the first, another provider gets its turn.
+#[test]
+fn after_a_silent_model_its_providers_untried_ones_come_last() {
+    let fake = Fake::new(|request, stream| {
+        if !request.starts_with("GET ") && provider_of(request) == "alpha" {
+            return std::thread::sleep(Duration::from_millis(2500));
+        }
+        by_key(request, stream);
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD, SPENT]);
+    s.add("beta", &[OTHER]);
+    s.auto(&[("alpha", "m1"), ("alpha", "plain"), ("beta", "m1")]);
+    let (relay, token) = s.relay();
+    let mut body = hi("auto");
+    body["stream"] = true.into();
+    assert!(chat(&relay, &token, body).contains("hello"));
+    assert_eq!(
+        fake.chats(),
+        [format!("alpha {GOOD}"), format!("beta {OTHER}")]
+    );
 }

@@ -167,7 +167,12 @@ pub fn fetch_models(
 }
 
 /// One tiny chat, to see that the key really answers.
-pub fn probe(base: &str, key: Option<&SecretString>, model: &str) -> Result<(), Failure> {
+pub fn probe(
+    base: &str,
+    key: Option<&SecretString>,
+    model: &str,
+    timeout: Duration,
+) -> Result<(), Failure> {
     let body = json!({
         "model": model,
         "messages": [{"role": "user", "content": "Hi"}],
@@ -180,7 +185,7 @@ pub fn probe(base: &str, key: Option<&SecretString>, model: &str) -> Result<(), 
         &url,
         key,
         Some(body.as_bytes()),
-        CHECK_TIMEOUT,
+        timeout,
         &Cancel::default(),
     )?;
     if (200..=299).contains(&sent.status) {

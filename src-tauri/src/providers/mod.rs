@@ -1728,6 +1728,20 @@ pub(crate) mod http {
         const WINHTTP_OPTION_REDIRECT_POLICY: u32 = 88;
         const WINHTTP_OPTION_REDIRECT_POLICY_NEVER: u32 = 0;
 
+        /// The last WinHTTP error in words: Windows has no text for its own codes. `what` names the
+        /// step for the others.
+        fn failed(what: &str) -> String {
+            let e = io::Error::last_os_error();
+            match e.raw_os_error() {
+                Some(12002) => "It didn't answer in time.".into(),
+                Some(12007) => "Its address wasn't found. Check the internet connection.".into(),
+                Some(12029) => "Couldn't connect to it. Check the internet connection.".into(),
+                Some(12030 | 12152) => "The connection broke off.".into(),
+                Some(12175) => "The secure connection to it failed.".into(),
+                _ => format!("{what}: {e}"),
+            }
+        }
+
         #[link(name = "winhttp")]
         unsafe extern "system" {
             fn WinHttpOpen(
@@ -2027,10 +2041,7 @@ pub(crate) mod http {
                     if cancelled.load(Ordering::SeqCst) {
                         return Ok((0, StreamOutcome::Cancelled));
                     }
-                    return Err(format!(
-                        "HTTPS request failed: {}",
-                        io::Error::last_os_error()
-                    ));
+                    return Err(failed("HTTPS request failed"));
                 }
 
                 // SAFETY: `req_h` was sent successfully and is still open (guarded).
@@ -2043,10 +2054,7 @@ pub(crate) mod http {
                     if cancelled.load(Ordering::SeqCst) {
                         return Ok((0, StreamOutcome::Cancelled));
                     }
-                    return Err(format!(
-                        "HTTPS response failed: {}",
-                        io::Error::last_os_error()
-                    ));
+                    return Err(failed("HTTPS response failed"));
                 }
 
                 let mut status_code: u32 = 0;
@@ -2065,10 +2073,7 @@ pub(crate) mod http {
                     return Ok((0, StreamOutcome::Cancelled));
                 };
                 if ok == 0 {
-                    return Err(format!(
-                        "Could not read HTTP status: {}",
-                        io::Error::last_os_error()
-                    ));
+                    return Err(failed("Could not read HTTP status"));
                 }
                 let status = status_code as u16;
 
@@ -2119,10 +2124,7 @@ pub(crate) mod http {
                         if cancelled.load(Ordering::SeqCst) {
                             return Ok((status, StreamOutcome::Cancelled));
                         }
-                        return Err(format!(
-                            "HTTPS stream read failed: {}",
-                            io::Error::last_os_error()
-                        ));
+                        return Err(failed("HTTPS stream read failed"));
                     }
                     if read_len == 0 {
                         break;
