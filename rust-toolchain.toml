@@ -1,0 +1,6 @@
+# The one Rust version for every PC, CI and releases (T-196). rustup installs it by itself.
+# To update: change the number, run the checks in src-tauri/, and fix what the new clippy reports.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
