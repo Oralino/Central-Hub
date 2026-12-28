@@ -741,7 +741,7 @@ type ThoughtProps = { text: string; seconds?: number | null; live?: boolean }
 
 ### WorkLine
 
-`src/ui/WorkLine.tsx` (T-207, mockup `mockups/chat-messages-quieter.html` approved 2026-12-28, which slims down `mockups/chat-messages-redesign.html`). What the agent did after one of its messages, as a small grey count right under it. UI font, never the serif voice. **No command text shows in the chat until a step is opened.**
+`src/ui/WorkLine.tsx` (T-207, mockup `mockups/chat-messages-quieter.html` approved 2026-12-28, which slims down `mockups/chat-messages-redesign.html`). What the agent did after one of its messages, as a small grey count right under it. UI font, never the serif voice. **A command shows only in the agent's own words, or shortened when it gave none.**
 
 **Where it sits.** `ReplyView` in `src/components/chat/ChatTranscript.tsx` shows a reply in the order it came: a message, a WorkLine for the steps after it, the next message. Messages keep their place, size and colour. With `attached` (a message right before it) the line sits 4px under that message. Grouping is `src/chats/replyGroups.ts`. Under them come the answered questions and allowed requests, subagents and task lists, notes (refused, stopped, failed, cost limit) and the DoneRow.
 
@@ -749,8 +749,8 @@ The line is a 12px `text-muted` button with `aria-expanded` and `aria-controls`,
 
 - **Closed:** "5 steps", "5 steps, 1 failed" or "1 step, 1 denied" (`workCount` in `src/chats/steps.ts`). A failure stays grey here: the agent usually fixes it itself.
 - **Running:** a spinner and the step in words, or "Thinking…" between steps.
-- **Open:** one line per step, behind a `line-strong` left rule. The words are the agent's own summary of a command (Claude Code's `description`, Antigravity's `toolSummary`), else `stepLine`: "Read client.ts", "Ran npm test". A failed step ends with "Failed: exit code 1" in `danger`. A step opens to its whole command and the end of a failed one's output, in a sunk box, when its words leave something out.
-- **Thoughts** show only in the Everything view: "Thought for 7s" and the text in italic. Work that was only thinking has no line in the other views.
+- **Open:** one line per step, behind a `line-strong` left rule. The words are the agent's own summary of a command (Claude Code's `description`, Antigravity's `toolSummary`), else `stepLine`: "Read client.ts", "Ran npm test". A failed step ends with "Failed: exit code 1" in `danger`. A step with a `chev-r` opens to the agent's thinking right after it (`thoughtsOf`: steps that ran together share it, and a last step falls back to the thinking before it), and to the end of a failed one's output in a sunk box. The command itself is never shown (owner, 2026-12-28). A step with neither is plain text.
+- **Thoughts** between the steps show in the Everything view: "Thought for 7s" and the text in italic. In Steps they open under their step. Work that was only thinking has no line in the other views.
 
 **Three views.** The header of an open chat has `WorkViewSwitch` (`src/components/chat/ChatViewControls.tsx`), a small [Segmented](#segmented) labelled "How much of the agent's work to show". The choice holds for every chat and after a restart (`src/chats/workView.ts`, localStorage `hub.chat.workView`).
 

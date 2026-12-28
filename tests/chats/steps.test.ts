@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { currentActivity, stepLine, workCount } from "../../src/chats/steps.ts";
+import { currentActivity, stepLine, thoughtsOf, workCount } from "../../src/chats/steps.ts";
 import type { LiveItem } from "../../src/chats/liveRuns.ts";
 import type { WorkItem } from "../../src/chats/replyGroups.ts";
 
@@ -71,4 +71,23 @@ test("stepLine never ends empty or in a space", () => {
   assert.equal(stepLine(step("Bash", ""), "running").text, "Running a command");
   assert.equal(stepLine(step("TodoWrite", "3 items")).text, "Updated tasks");
   assert.equal(stepLine(step("mcp__team-progress__progress", "")).text, "Used progress");
+});
+
+test("a step opens to the thinking after it, and steps that ran together share it", () => {
+  const thought = (text: string): WorkItem => ({ kind: "thought", text, seconds: 1, live: false });
+  const items = [
+    thought("plan"),
+    step("Bash", "a"),
+    step("Bash", "b"),
+    thought(" "),
+    thought("found it"),
+    step("Bash", "c"),
+  ];
+  const of = (at: number) => thoughtsOf(items, at).map((t) => t.text);
+  assert.deepEqual(of(1), ["found it"]);
+  assert.deepEqual(of(2), ["found it"]);
+  // Nothing after the last step: the thinking that led to it.
+  assert.deepEqual(of(5), ["found it"]);
+  assert.deepEqual(thoughtsOf([thought("one"), thought("two"), step("Bash", "a")], 2).length, 2);
+  assert.deepEqual(thoughtsOf([step("Bash", "a")], 0), []);
 });

@@ -24,6 +24,7 @@ Mockup `brain/design/mockups/chat-messages-redesign.html`, approved by the owner
 - Phone: it shows the same chat view, so it gets the new layout and the switch.
 
 - **Slimmed down the same day** (mockup `brain/design/mockups/chat-messages-quieter.html`, approved by the owner). With real replies the lines were cluttered: the first mockup had only short sample commands, real ones are long scripts. The line is now a small grey "5 steps, 1 failed" under its message; the raw command, the check icon, the thinking time, the red row and the dimmed messages are gone. Opened steps read in the agent's own words, which Claude Code and Antigravity send with each command and Central dropped until now (`summary` on `ProviderEvent::ToolUse` and `Message`). Codex sends none, so its commands are shortened. This replaces the points above about naming files and commands, dimming and the failed row.
+- **A step opens to the thought after it,** not to its command (owner, 2026-12-28: there is no point in seeing the command). A failed step also shows its output.
 - Lesson: check a mockup of a list or a log with real data before asking for approval.
 
 ## Changes
