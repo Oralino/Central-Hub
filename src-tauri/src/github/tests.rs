@@ -119,6 +119,9 @@ impl Rig {
                 Arc::new(move |_job, n| notices.lock().unwrap().push(n.clone()))
             },
         );
+        // Unit tests drive `refresh` synchronously; keep the background poller thread off so
+        // it cannot race with `rig.events` and `rig.fake.calls` on slow CI runners (T-166).
+        github.polling.store(true, Ordering::SeqCst);
         Self {
             _tmp: tmp,
             repo,
