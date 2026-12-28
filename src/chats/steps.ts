@@ -1,5 +1,5 @@
-// The words for an agent's tool steps: "Reading client.ts" while one runs, "Read client.ts" after, and
-// the one line that names a group of them (T-207). Every provider sends the same steps, so Claude, Codex,
+// The words for an agent's tool steps: its own summary of a command when it gave one, else "Reading
+// client.ts" while one runs and "Read client.ts" after; and the count of a group of them (T-207). Every provider sends the same steps, so Claude, Codex,
 // Qwen and Gemini look the same. Used by the chat's WorkLine and the panel's ChatStepsSection. No React,
 // so tests can run it.
 import type { LiveItem } from "./liveRuns";
@@ -50,6 +50,7 @@ function shortToolName(tool: string): string {
 
 /** Last path segment of a file path, or a command cut to a short line. */
 function shortDetail(kind: Kind, tool: string, detail: string): string {
+  if (kind === "task") return "";
   const d = detail
     .trim()
     .replace(/\s+/g, " ")
@@ -67,6 +68,7 @@ export function currentActivity(items: LiveItem[]): { icon: IconName; text: stri
   const it = items[items.length - 1];
   if (it?.kind !== "tool") return null;
   const kind = kindOf(it.tool);
+  if (it.summary) return { icon: ICONS[kind], text: it.summary };
   return { icon: ICONS[kind], text: `${PRESENT[kind]} ${shortDetail(kind, it.tool, it.detail)}`.trim() };
 }
 
@@ -87,47 +89,32 @@ const PAST: Record<Kind, string> = {
   other: "Used",
 };
 
-/** A tool step as a short line: "npm test", "Read client.ts" (T-072 context panel, ChatStepsSection).
- * A step that is still running or waiting for an answer isn't said to have happened, and nor is a
- * denied one (T-140). */
-export function stepLine(tool: string, detail: string, state?: "running" | "denied"): { icon: IconName; text: string } {
-  const kind = kindOf(tool);
-  const d = shortDetail(kind, tool, detail) || (kind === "other" ? shortToolName(tool) : "");
-  const verb = kind === "read" || kind === "edit" ? (state === "running" ? PRESENT : PAST)[kind] : "";
-  const text = state === "denied" ? `Denied ${d}` : `${verb} ${d || shortToolName(tool)}`;
-  return { icon: ICONS[kind], text: text.trim() };
+/** A tool step as a short line: "Read client.ts", "Ran npm test", or the agent's own summary of a command.
+ * Used by WorkLine and the panel's ChatStepsSection (T-072). A step that is still running or waiting for
+ * an answer isn't said to have happened, and nor is a denied one (T-140). */
+export function stepLine(
+  s: { tool: string; detail: string; summary?: string },
+  state?: "running" | "denied",
+): { icon: IconName; text: string } {
+  const kind = kindOf(s.tool);
+  const what = s.summary ?? shortDetail(kind, s.tool, s.detail);
+  if (state === "denied") return { icon: ICONS[kind], text: `Denied ${what || shortToolName(s.tool)}`.trim() };
+  if (s.summary) return { icon: ICONS[kind], text: s.summary };
+  if (kind === "command" && !what) return { icon: ICONS[kind], text: "Ran a command" };
+  return { icon: ICONS[kind], text: `${(state === "running" ? PRESENT : PAST)[kind]} ${what}`.trim() };
 }
 
 type Step = Extract<WorkItem, { kind: "step" }>;
 
-/** One step as an opened work line lists it: its icon, a verb and all of what it worked on. */
-export function stepRow(s: Step): { icon: IconName; verb: string; detail: string } {
-  const kind = kindOf(s.tool);
-  const verb = s.denied ? "Denied" : (s.running ? PRESENT : PAST)[kind];
-  return { icon: ICONS[kind], verb, detail: s.detail.trim() || (kind === "other" ? shortToolName(s.tool) : "") };
-}
-
-/** "Read Badge.tsx, store.ts and 1 more, ran npm test": the finished steps of a work line by name, since
- * a bare count says nothing (T-207). Kinds stay in the order they first came; a repeated name counts once. */
-export function workTitle(steps: readonly Step[]): string {
-  const groups = new Map<string, { kind: Kind; names: Set<string> }>();
-  for (const s of steps) {
-    const kind = kindOf(s.tool);
-    const verb = s.denied ? "Denied" : PAST[kind];
-    const group = groups.get(verb) ?? { kind: s.denied ? "other" : kind, names: new Set() };
-    group.names.add(shortDetail(kind, s.tool, s.detail));
-    groups.set(verb, group);
-  }
-  const text = [...groups]
-    .map(([verb, { kind, names }]) => {
-      const all = [...names].filter(Boolean);
-      // One command can fill the line; a file name can't. Task updates have no name worth showing.
-      const shown = kind === "task" ? [] : all.slice(0, kind === "command" ? 1 : 2);
-      const more = kind === "task" ? 0 : all.length - shown.length;
-      const list = more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(" and ");
-      if (list) return `${verb.toLowerCase()} ${list}`;
-      return kind === "command" ? "ran a command" : verb === "Denied" ? "denied a step" : verb.toLowerCase();
-    })
+/** "5 steps, 1 failed": a closed work line. What the steps were shows once it opens. */
+export function workCount(steps: readonly Step[]): string {
+  const denied = steps.filter((s) => s.denied).length;
+  const failed = steps.filter((s) => s.failed && !s.denied).length;
+  return [
+    `${steps.length} ${steps.length === 1 ? "step" : "steps"}`,
+    failed > 0 && `${failed} failed`,
+    denied > 0 && `${denied} denied`,
+  ]
+    .filter(Boolean)
     .join(", ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }

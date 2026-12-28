@@ -64,16 +64,15 @@ export const replyText = (text: string) => fenceBareQuestions(cleanEmbeds(text),
 
 // Memoised (T-185): a streaming reply redraws the chat for every chunk, and a long one has
 // hundreds of finished messages that must not be drawn again.
-/** One message of an agent, rendered as Markdown (T-026) in the serif voice. `earlier`: it came before the
- * answer of a finished reply, so it dims (colour only, so nothing moves, T-207). */
-const Reply = memo(function Reply({ text, live, earlier }: { text: string; live: boolean; earlier: boolean }) {
+/** One message of an agent, rendered as Markdown (T-026) in the serif voice. */
+const Reply = memo(function Reply({ text, live }: { text: string; live: boolean }) {
   const root = useChatFolder();
   return (
     <StreamingReply.Provider value={live}>
       <ReplyWithFiles
         text={replyText(stripNextPrompt(text, live))}
         root={root}
-        className={`hub-leading font-voice text-[16px] ${earlier ? "text-text-tertiary" : "text-text"}`}
+        className="hub-leading font-voice text-[16px] text-text"
       />
     </StreamingReply.Provider>
   );
@@ -203,7 +202,7 @@ export function TranscriptBlocks({
 
 /** One reply, in the order it came: the agent's messages, a WorkLine for the work between them, then its
  * subagents, notes and one last row (T-207). New things are only ever added below, so nothing the owner
- * reads moves; once it is done, the messages before the answer dim and "Show only the answer" hides them. */
+ * reads moves; once it is done, "Show only the answer" hides what came before it. */
 function ReplyView({
   block,
   toolName,
@@ -242,9 +241,9 @@ function ReplyView({
     <ReplyQuestion.Provider value={question}>
       {parts.map((p, i) =>
         hidden && i !== answer ? null : p.kind === "work" ? (
-          <WorkLine key={i} items={p.items} />
+          <WorkLine key={i} items={p.items} attached={parts[i - 1]?.kind === "text"} />
         ) : (
-          <Reply key={i} text={p.text} live={p.live} earlier={answer >= 0 && i !== answer} />
+          <Reply key={i} text={p.text} live={p.live} />
         ),
       )}
       {answered.length > 0 && <AnsweredGroup records={answered} />}

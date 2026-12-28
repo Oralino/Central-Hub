@@ -191,9 +191,9 @@ pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
         }
         // What the step worked on and a failed command's error, as the live reply shows them (T-207).
         if role == Role::Tool {
-            m.detail = args()
-                .map(|a| crate::providers::tool_detail(&a))
-                .filter(|d| !d.is_empty());
+            let args = args().unwrap_or_default();
+            m.detail = Some(crate::providers::tool_detail(&args)).filter(|d| !d.is_empty());
+            m.summary = crate::providers::step_summary(&args);
             m.failed = number_at(payload, COMMAND_EXIT)
                 .filter(|code| *code != 0)
                 .map(|code| {

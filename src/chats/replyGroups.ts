@@ -11,7 +11,16 @@ import { stripNextPrompt } from "./nextPrompt.ts";
 export type WorkItem =
   | { kind: "thought"; text: string; seconds: number | null; live: boolean }
   /** `running` while it is the newest thing in the running reply (T-116); `failed`: its command's error (T-207). */
-  | { kind: "step"; tool: string; detail: string; running: boolean; denied?: boolean; failed?: string };
+  | {
+      kind: "step";
+      tool: string;
+      detail: string;
+      /** What it is for in the agent's own words, when it said so. */
+      summary?: string;
+      running: boolean;
+      denied?: boolean;
+      failed?: string;
+    };
 
 export type ReplyPart =
   { kind: "text"; text: string; modelLabel?: string; live: boolean } | { kind: "work"; items: WorkItem[] };
@@ -139,11 +148,12 @@ export function groupReplies(
   return blocks;
 }
 
-const step = (tool: string, detail: string, from: { denied?: boolean; failed?: string }): Piece => ({
+const step = (tool: string, detail: string, from: { summary?: string; denied?: boolean; failed?: string }): Piece => ({
   kind: "step",
   tool,
   detail,
   running: false,
+  ...(from.summary && { summary: from.summary }),
   ...(from.denied && { denied: true }),
   ...(from.failed && { failed: from.failed }),
 });

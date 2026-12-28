@@ -1,5 +1,5 @@
-// How much of an agent's work the chat shows between its messages (T-207): "messages" (none, only failed
-// commands), "steps" (one line per group of steps) or "all" (every line opened). One choice for every
+// How much of an agent's work the chat shows between its messages (T-207): "messages" (only the
+// step running now), "steps" (one line per group of steps) or "all" (every line opened, with thoughts). One choice for every
 // chat, kept after a restart. Set by the switch in the chat's header, read by WorkLine.
 import { useSyncExternalStore } from "react";
 

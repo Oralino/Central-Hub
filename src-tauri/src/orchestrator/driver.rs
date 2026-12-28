@@ -238,6 +238,7 @@ pub fn run_raw_model_orchestrator(
                         ProviderEvent::ToolUse {
                             tool: call.name.clone(),
                             detail: tool_detail_line(&call.arguments),
+                            summary: None,
                         },
                     );
 

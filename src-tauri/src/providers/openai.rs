@@ -402,6 +402,7 @@ impl ChatCompletionsParser {
             out.push(ProviderEvent::ToolUse {
                 tool: tc.name,
                 detail: tool_detail(&args),
+                summary: None,
             });
         }
         out
@@ -520,6 +521,7 @@ impl ResponsesParser {
                 vec![ProviderEvent::ToolUse {
                     tool: name,
                     detail: tool_detail(&args_val),
+                    summary: None,
                 }]
             }
             "response.completed" => {
@@ -1218,6 +1220,7 @@ impl CodexParser {
                 vec![ProviderEvent::ToolUse {
                     tool: "command".into(),
                     detail,
+                    summary: None,
                 }]
             }
             Some("file_change") => {
@@ -1237,6 +1240,7 @@ impl CodexParser {
                 vec![ProviderEvent::ToolUse {
                     tool: "file_change".into(),
                     detail,
+                    summary: None,
                 }]
             }
             Some("mcp_tool_call") => {
@@ -1251,6 +1255,7 @@ impl CodexParser {
                 vec![ProviderEvent::ToolUse {
                     tool,
                     detail: tool_detail(&item["arguments"]),
+                    summary: None,
                 }]
             }
             Some("web_search") => {
@@ -1261,6 +1266,7 @@ impl CodexParser {
                 vec![ProviderEvent::ToolUse {
                     tool: "web_search".into(),
                     detail: query,
+                    summary: None,
                 }]
             }
             _ => Vec::new(),
@@ -1410,6 +1416,7 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
                 ProviderEvent::ToolUse {
                     tool: "read_file".into(),
                     detail: "Cargo.toml".into(),
+                    summary: None
                 },
                 ProviderEvent::TextDelta {
                     text: "Hello ".into()
@@ -1453,6 +1460,7 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
                 ProviderEvent::ToolUse {
                     tool: "bash".into(),
                     detail: "cargo test".into(),
+                    summary: None
                 },
                 ProviderEvent::TextDelta {
                     text: "Ran ".into()
@@ -1502,6 +1510,7 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
                 ProviderEvent::ToolUse {
                     tool: "command".into(),
                     detail: "cargo test".into(),
+                    summary: None
                 },
                 ProviderEvent::TextDelta {
                     text: "All ".into()
@@ -1542,14 +1551,17 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
                 ProviderEvent::ToolUse {
                     tool: "file_change".into(),
                     detail: "src/main.rs".into(),
+                    summary: None
                 },
                 ProviderEvent::ToolUse {
                     tool: "search".into(),
                     detail: "tauri".into(),
+                    summary: None
                 },
                 ProviderEvent::ToolUse {
                     tool: "web_search".into(),
                     detail: "rust winhttp".into(),
+                    summary: None
                 },
                 ProviderEvent::Failed {
                     error: "codex fatal".into(),
@@ -1615,7 +1627,8 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
                 },
                 ProviderEvent::ToolUse {
                     tool: "command".into(),
-                    detail: "curl x".into()
+                    detail: "curl x".into(),
+                    summary: None
                 },
                 ProviderEvent::Refused {
                     tool: "command".into(),
@@ -1623,7 +1636,8 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
                 },
                 ProviderEvent::ToolUse {
                     tool: "file_change".into(),
-                    detail: "a.rs +1 more".into()
+                    detail: "a.rs +1 more".into(),
+                    summary: None
                 },
             ]
         );

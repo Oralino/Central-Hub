@@ -271,7 +271,7 @@ fn approx_event_bytes(ev: &ProviderEvent) -> usize {
         ProviderEvent::TextDelta { text } | ProviderEvent::ThinkingDelta { text } => {
             text.len() + 32
         }
-        ProviderEvent::ToolUse { tool, detail } | ProviderEvent::Refused { tool, detail } => {
+        ProviderEvent::ToolUse { tool, detail, .. } | ProviderEvent::Refused { tool, detail } => {
             tool.len() + detail.len() + 32
         }
         ProviderEvent::ToolFailed {

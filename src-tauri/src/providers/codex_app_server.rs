@@ -932,6 +932,7 @@ impl Parser {
         vec![ProviderEvent::ToolUse {
             tool: tool.into(),
             detail,
+            summary: None,
         }]
     }
 
@@ -1335,8 +1336,7 @@ mod tests {
             p.line(r#"{"method":"item/started","params":{"threadId":"t-res-1","item":{"type":"commandExecution","id":"c1","command":"ping -n 6 127.0.0.1","status":"inProgress"}}}"#),
             vec![ProviderEvent::ToolUse {
                 tool: "command".into(),
-                detail: "ping -n 6 127.0.0.1".into()
-            }]
+                detail: "ping -n 6 127.0.0.1".into(), summary: None }]
         );
         assert_eq!(
             p.line(r#"{"method":"item/completed","params":{"threadId":"t-res-1","item":{"type":"commandExecution","id":"c1","command":"ping -n 6 127.0.0.1","status":"completed"}}}"#),

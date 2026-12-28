@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { currentActivity, stepLine, stepRow, workTitle } from "../../src/chats/steps.ts";
+import { currentActivity, stepLine, workCount } from "../../src/chats/steps.ts";
 import type { LiveItem } from "../../src/chats/liveRuns.ts";
 import type { WorkItem } from "../../src/chats/replyGroups.ts";
 
@@ -11,155 +11,6 @@ const step = (tool: string, detail: string, extra?: Partial<Step>): Step => ({
   detail,
   running: false,
   ...extra,
-});
-
-test("workTitle names files and commands in first-seen kind order, not only counts", () => {
-  assert.equal(
-    workTitle([step("Read", "src/ui/Badge.tsx"), step("Read", "src/chats/store.ts"), step("Bash", "npm test")]),
-    "Read Badge.tsx and store.ts, ran npm test",
-  );
-  assert.equal(workTitle([step("Edit", "src/a.ts"), step("Read", "src/b.ts")]), "Edited a.ts, read b.ts");
-});
-
-test("workTitle shows 'and N more' after two files", () => {
-  assert.equal(
-    workTitle([step("Read", "src/a.ts"), step("Read", "src/b.ts"), step("Read", "src/c.ts")]),
-    "Read a.ts, b.ts and 1 more",
-  );
-  assert.equal(
-    workTitle([step("Edit", "src/a.ts"), step("Edit", "src/b.ts"), step("Edit", "src/c.ts"), step("Edit", "src/d.ts")]),
-    "Edited a.ts, b.ts and 2 more",
-  );
-});
-
-test("workTitle counts a repeated file once", () => {
-  assert.equal(workTitle([step("Read", "src/a.ts"), step("Read", "src/a.ts")]), "Read a.ts");
-  assert.equal(
-    workTitle([step("Read", "src/a.ts"), step("Read", "C:\\repo\\src\\a.ts"), step("Read", "src/b.ts")]),
-    "Read a.ts and b.ts",
-  );
-});
-
-test("workTitle names only the first command", () => {
-  assert.equal(workTitle([step("Bash", "npm test"), step("Bash", "npm run lint")]), "Ran npm test and 1 more");
-  assert.equal(
-    workTitle([step("Bash", "npm test"), step("Bash", "npm run lint"), step("Bash", "npm run build")]),
-    "Ran npm test and 2 more",
-  );
-});
-
-test("leading cd before a command is dropped", () => {
-  assert.equal(workTitle([step("Bash", 'cd "C:\\my repo" && npm test')]), "Ran npm test");
-  assert.equal(workTitle([step("Bash", "cd 'sub dir'; cargo test")]), "Ran cargo test");
-  assert.equal(workTitle([step("Bash", "cd src-tauri && cargo clippy")]), "Ran cargo clippy");
-  assert.deepEqual(stepLine("Bash", 'cd "my folder" && npm test'), { icon: "terminal", text: "npm test" });
-  assert.deepEqual(currentActivity([{ kind: "tool", tool: "Bash", detail: 'cd "my folder" && npm test' }]), {
-    icon: "terminal",
-    text: "Running npm test",
-  });
-});
-
-test("denied steps say Denied in workTitle, stepRow and stepLine", () => {
-  assert.equal(workTitle([step("Bash", "rm -rf build", { denied: true })]), "Denied rm -rf build");
-  assert.equal(workTitle([step("Read", "a.ts"), step("Edit", ".env", { denied: true })]), "Read a.ts, denied .env");
-  assert.deepEqual(stepRow(step("Bash", "rm -rf build", { denied: true })), {
-    icon: "terminal",
-    verb: "Denied",
-    detail: "rm -rf build",
-  });
-  assert.deepEqual(stepRow(step("Edit", ".env", { running: true, denied: true })), {
-    icon: "file",
-    verb: "Denied",
-    detail: ".env",
-  });
-  assert.deepEqual(stepLine("Bash", "rm -rf build", "denied"), { icon: "terminal", text: "Denied rm -rf build" });
-  assert.deepEqual(stepLine("Read", "src/.env", "denied"), { icon: "file", text: "Denied .env" });
-  assert.deepEqual(stepLine("Bash", "", "denied"), { icon: "terminal", text: "Denied" });
-});
-
-test("no part of workTitle is empty or ends in a space", () => {
-  const cases: Step[][] = [
-    [step("Read", "")],
-    [step("Edit", "   ")],
-    [step("Bash", "")],
-    [step("Grep", "")],
-    [step("WebFetch", "")],
-    [step("TaskUpdate", "3 items")],
-    [step("mcp__team-progress__progress", "")],
-    [step("", "")],
-    [step("Read", ""), step("Edit", "src/a.ts"), step("Bash", ""), step("TaskUpdate", "x")],
-  ];
-  for (const steps of cases) {
-    const title = workTitle(steps);
-    assert.ok(title.length > 0, `empty title for ${JSON.stringify(steps)}`);
-    assert.equal(title, title.trim());
-    for (const part of title.split(", ")) {
-      assert.ok(part.length > 0, `empty part in "${title}"`);
-      assert.equal(part, part.trim(), `trailing or leading space in "${part}"`);
-    }
-  }
-  assert.equal(workTitle([step("Bash", "")]), "Ran a command");
-  assert.equal(workTitle([step("TaskUpdate", "3 items")]), "Updated tasks");
-});
-
-test("MCP tool names are shortened", () => {
-  assert.equal(workTitle([step("mcp__team-progress__progress", "")]), "Used progress");
-  assert.equal(workTitle([step("mcp__team-progress__progress", "step 1")]), "Used progress step 1");
-  assert.deepEqual(stepLine("mcp__team-progress__progress", ""), { icon: "tool", text: "progress" });
-  assert.deepEqual(stepLine("mcp__team-progress__progress", "step 1"), { icon: "tool", text: "progress step 1" });
-  assert.deepEqual(stepRow(step("mcp__team-progress__progress", "")), {
-    icon: "tool",
-    verb: "Used",
-    detail: "progress",
-  });
-  assert.deepEqual(currentActivity([{ kind: "tool", tool: "mcp__team-progress__progress", detail: "" }]), {
-    icon: "tool",
-    text: "Using progress",
-  });
-  assert.deepEqual(currentActivity([{ kind: "tool", tool: "mcp__team-progress__progress", detail: "step 1" }]), {
-    icon: "tool",
-    text: "Using progress step 1",
-  });
-});
-
-test("stepRow uses present verb while running, past after, and keeps full trimmed detail", () => {
-  assert.deepEqual(stepRow(step("Read", "  src/chats/steps.ts  ", { running: true })), {
-    icon: "file",
-    verb: "Reading",
-    detail: "src/chats/steps.ts",
-  });
-  assert.deepEqual(stepRow(step("Edit", "src/chats/steps.ts")), {
-    icon: "file",
-    verb: "Edited",
-    detail: "src/chats/steps.ts",
-  });
-  assert.deepEqual(stepRow(step("Bash", "npm run typecheck", { running: true })), {
-    icon: "terminal",
-    verb: "Running",
-    detail: "npm run typecheck",
-  });
-  assert.deepEqual(stepRow(step("Grep", "answerIndex")), {
-    icon: "search",
-    verb: "Searched",
-    detail: "answerIndex",
-  });
-  assert.deepEqual(stepRow(step("WebFetch", "https://example.com")), {
-    icon: "cloud",
-    verb: "Fetched",
-    detail: "https://example.com",
-  });
-});
-
-test("stepLine formats verbs, running state, truncation and empty details", () => {
-  assert.deepEqual(stepLine("Read", "src/chats/client.ts"), { icon: "file", text: "Read client.ts" });
-  assert.deepEqual(stepLine("Read", "src/chats/client.ts", "running"), { icon: "file", text: "Reading client.ts" });
-  assert.deepEqual(stepLine("Edit", "src/chats/client.ts", "running"), { icon: "file", text: "Editing client.ts" });
-  assert.deepEqual(stepLine("Bash", "npm test"), { icon: "terminal", text: "npm test" });
-  assert.deepEqual(stepLine("Bash", ""), { icon: "terminal", text: "Bash" });
-  const longCmd = "a".repeat(60);
-  const cut = stepLine("Bash", longCmd);
-  assert.equal(cut.text.length, 48);
-  assert.ok(cut.text.endsWith("…"));
 });
 
 test("currentActivity reports only a trailing tool step and trims empty detail", () => {
@@ -183,18 +34,40 @@ test("currentActivity reports only a trailing tool step and trims empty detail",
   });
 });
 
-test("a to-do tool is a task update, and a denied command never reads as run", () => {
-  const step = (tool: string, detail: string, denied = false) =>
-    ({ kind: "step", tool, detail, running: false, denied }) as const;
-  assert.equal(workTitle([step("TodoWrite", "x")]), "Updated tasks");
-  assert.equal(workTitle([step("Bash", "", true)]), "Denied a step");
-  assert.equal(workTitle([step("TodoWrite", "plan", true), step("Bash", "rm a", true)]), "Denied plan and rm a");
+test("workCount says how many steps, and how many failed or were denied", () => {
+  assert.equal(workCount([step("Bash", "a")]), "1 step");
+  assert.equal(workCount([step("Bash", "a"), step("Bash", "b", { failed: "Exit code 1" })]), "2 steps, 1 failed");
+  // A denied command is not a failed one too.
+  assert.equal(workCount([step("Bash", "a", { denied: true, failed: "Exit code 1" })]), "1 step, 1 denied");
 });
 
-test("the step names of Codex and Antigravity read like Claude's", () => {
-  assert.equal(
-    workTitle([step("file_change", "src/a.ts"), step("command", "npm test"), step("update_steps", "")]),
-    "Edited a.ts, ran npm test, updated tasks",
-  );
-  assert.equal(workTitle([step("run_command", "git status"), step("read_file", "b.ts")]), "Ran git status, read b.ts");
+test("stepLine uses the agent's own summary, also while running and when denied", () => {
+  const s = step("Bash", "cat > x <<'E'\nlong script\nE", { summary: "Write the probe" });
+  assert.equal(stepLine(s).text, "Write the probe");
+  assert.equal(stepLine(s, "running").text, "Write the probe");
+  assert.equal(stepLine(s, "denied").text, "Denied Write the probe");
+  assert.deepEqual(currentActivity([{ kind: "tool", tool: "Bash", detail: "x", summary: "Run it" }]), {
+    icon: "terminal",
+    text: "Run it",
+  });
+});
+
+test("stepLine names the file or command of a step without a summary", () => {
+  assert.deepEqual(stepLine(step("Read", "src/chats/client.ts")), { icon: "file", text: "Read client.ts" });
+  assert.equal(stepLine(step("Edit", "C:\\r\\a.ts"), "running").text, "Editing a.ts");
+  assert.equal(stepLine(step("command", 'cd "my folder" && npm test')).text, "Ran npm test");
+  assert.equal(stepLine(step("command", "a".repeat(60))).text, `Ran ${"a".repeat(47)}…`);
+  assert.equal(stepLine(step("file_change", "src/a.ts")).text, "Edited a.ts");
+  assert.equal(stepLine(step("Read", "src/.env"), "denied").text, "Denied .env");
+});
+
+test("stepLine never ends empty or in a space", () => {
+  for (const tool of ["Read", "Edit", "Bash", "Grep", "WebFetch", "TaskUpdate", "update_steps", "mcp__a__progress", ""])
+    for (const state of [undefined, "running", "denied"] as const) {
+      const { text } = stepLine(step(tool, ""), state);
+      assert.ok(text.length > 0 && text === text.trim(), `"${text}" for ${tool}`);
+    }
+  assert.equal(stepLine(step("Bash", "")).text, "Ran a command");
+  assert.equal(stepLine(step("TodoWrite", "3 items")).text, "Updated tasks");
+  assert.equal(stepLine(step("mcp__team-progress__progress", "")).text, "Used progress");
 });

@@ -43,6 +43,7 @@ impl Provider for MockProvider {
                 ProviderEvent::ToolUse {
                     tool: "read_file".into(),
                     detail: "README.md".into(),
+                    summary: None,
                 },
             ];
             script.extend(

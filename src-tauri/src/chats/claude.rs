@@ -821,6 +821,7 @@ fn read_transcript_inner(
                                 .map(crate::providers::tool_detail)
                                 .unwrap_or_default();
                             let mut m = Message::tool(name, detail);
+                            m.summary = part.get("input").and_then(crate::providers::step_summary);
                             m.call_id = part.get("id").and_then(Value::as_str).map(str::to_string);
                             push(&mut out, m);
                         }

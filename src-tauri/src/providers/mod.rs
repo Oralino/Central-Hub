@@ -220,6 +220,9 @@ pub enum ProviderEvent {
     ToolUse {
         tool: String,
         detail: String,
+        /// What the step is for in the agent's own words, when it says so (`step_summary`, T-207).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
     },
     /// A command that ran and failed (T-207): the step with the same tool and detail. `error` is
     /// `exit_failure`'s text. Every tool that sends it says the same in its saved history, so the
@@ -450,6 +453,19 @@ pub fn tool_detail(input: &serde_json::Value) -> String {
         }
     }
     String::new()
+}
+
+/// The agent's own few words for a step: Claude Code's `description` of a command, Antigravity's
+/// `toolSummary`. The chat shows them instead of the command (T-207). Codex sends none. Called by the
+/// live parsers and by `chats::claude` and `chats::agy_history`.
+pub fn step_summary(input: &serde_json::Value) -> Option<String> {
+    // Other tools use `description` for what they work on, which `tool_detail` already takes.
+    let text = input["toolSummary"].as_str().or_else(|| {
+        input["command"].as_str()?;
+        input["description"].as_str()
+    })?;
+    let text = shorten(text, 160);
+    (!text.is_empty()).then_some(text)
 }
 
 /// What a worker is asked to do.
@@ -2227,6 +2243,25 @@ mod tests {
     use super::*;
     use credentials::{MemoryCredentialStore, save_provider_key};
     use std::net::TcpListener;
+
+    #[test]
+    fn a_step_summary_is_the_agents_own_words_for_a_command() {
+        let of = |v: serde_json::Value| step_summary(&v);
+        assert_eq!(
+            of(serde_json::json!({"command": "npm test", "description": "Run the tests"})),
+            Some("Run the tests".into())
+        );
+        assert_eq!(
+            of(serde_json::json!({"CommandLine": "npm test", "toolSummary": "Run tests"})),
+            Some("Run tests".into())
+        );
+        // An Agent call's description is what it works on, not a summary of a command.
+        assert_eq!(
+            of(serde_json::json!({"description": "Find it", "prompt": "x"})),
+            None
+        );
+        assert_eq!(of(serde_json::json!({"command": "ls"})), None);
+    }
 
     #[test]
     fn chat_messages_put_system_then_history_then_prompt() {

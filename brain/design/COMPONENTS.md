@@ -741,35 +741,31 @@ type ThoughtProps = { text: string; seconds?: number | null; live?: boolean }
 
 ### WorkLine
 
-`src/ui/WorkLine.tsx` (T-207, mockup `mockups/chat-messages-redesign.html` approved 2026-12-28). What the agent did between two of its messages, on one line that names the files and commands. UI font, muted, never the serif voice.
+`src/ui/WorkLine.tsx` (T-207, mockup `mockups/chat-messages-quieter.html` approved 2026-12-28, which slims down `mockups/chat-messages-redesign.html`). What the agent did after one of its messages, as a small grey count right under it. UI font, never the serif voice. **No command text shows in the chat until a step is opened.**
 
-**Where it sits.** `ReplyView` in `src/components/chat/ChatTranscript.tsx` shows a reply in the order it came: a message, a WorkLine for the steps and thoughts after it, the next message. Messages keep their place and size. Grouping is `src/chats/replyGroups.ts`. Under them come the answered questions and allowed requests, subagents and task lists, notes (refused, stopped, failed, cost limit) and the DoneRow.
+**Where it sits.** `ReplyView` in `src/components/chat/ChatTranscript.tsx` shows a reply in the order it came: a message, a WorkLine for the steps after it, the next message. Messages keep their place, size and colour. With `attached` (a message right before it) the line sits 4px under that message. Grouping is `src/chats/replyGroups.ts`. Under them come the answered questions and allowed requests, subagents and task lists, notes (refused, stopped, failed, cost limit) and the DoneRow.
 
-The line is a button with `aria-expanded` and `aria-controls`, `min-h-7`, 13px `text-tertiary`, with a `surface-raised` hover and a `chev-r` that turns down when open. It has the same height running, done and closed.
+The line is a 12px `text-muted` button with `aria-expanded` and `aria-controls`, and a `chev-r` that turns down when open. No icon, no background. Its click area is taller than the text. It has the same height running, done and closed.
 
-- **Closed:** a check icon (a sparkle when there are no steps) and names, such as "Read Badge.tsx, store.ts and 1 more, ran npm test" (`workTitle` in `src/chats/steps.ts`). On the right, "9 steps, thought 11s" in 12px `text-muted`. With only thoughts it reads "Thought for 7s" or "Thought", with no count.
-- **Running:** a spinner and what goes on now: "Running npm test" (the command or path in mono), or "Thinking: " and the newest sentence of the thought ("Thinking…" before there is text). The sentence is `aria-hidden`, so a screen reader does not read every new word.
-- **Open:** every step and thought, in order, behind a `line-strong` left rule.
-  - A step: icon or spinner, a verb ("Read", "Running", "Denied") and up to two lines of what it worked on in 11px mono `text-secondary`. "Show all" / "Show less" appears for a command with several lines, over 160 characters, or with failed output. A failed step has an alert icon and "Failed: exit code 1" in `danger`, and Show all adds the end of its output in a sunk box.
-  - A thought: its label ("Thought for 7s") and the whole text in italic 13px `text-muted`.
-- **Failed command:** while the line is closed or hidden, a `danger` row with an alert icon stays under it: "npm test failed: exit code 1". Denied steps do not count. Claude Code (also with local models), Codex and Antigravity report failures, live and in saved chats.
+- **Closed:** "5 steps", "5 steps, 1 failed" or "1 step, 1 denied" (`workCount` in `src/chats/steps.ts`). A failure stays grey here: the agent usually fixes it itself.
+- **Running:** a spinner and the step in words, or "Thinking…" between steps.
+- **Open:** one line per step, behind a `line-strong` left rule. The words are the agent's own summary of a command (Claude Code's `description`, Antigravity's `toolSummary`), else `stepLine`: "Read client.ts", "Ran npm test". A failed step ends with "Failed: exit code 1" in `danger`. A step opens to its whole command and the end of a failed one's output, in a sunk box, when its words leave something out.
+- **Thoughts** show only in the Everything view: "Thought for 7s" and the text in italic. Work that was only thinking has no line in the other views.
 
 **Three views.** The header of an open chat has `WorkViewSwitch` (`src/components/chat/ChatViewControls.tsx`), a small [Segmented](#segmented) labelled "How much of the agent's work to show". The choice holds for every chat and after a restart (`src/chats/workView.ts`, localStorage `hub.chat.workView`).
 
-- **Messages:** finished lines are hidden. A running line and failed commands still show.
+- **Messages:** finished lines are hidden. A running line still shows.
 - **Steps** (default): the lines, closed.
-- **Everything:** every line open.
+- **Everything:** every line open, with the thoughts.
 
 A line can be opened or closed by hand. Picking another view resets it. When the chat is narrow (under 672px), the header hides the tool's chip and the "Start build job" label so the title and the switch fit.
 
 **DoneRow** (in `ChatTranscript.tsx`). Ends a finished reply that did some work, has a known time or was written after a model switch: a check and "Done in 2m 2s, 9 steps, peak 410 MB RAM, Sonnet 5.5" with only the parts that are known. The model's name shows here, not above the reply, where it would push the text down when it arrives. A stopped or failed reply has no DoneRow, its note says how it ended. "Show only the answer" (ghost, `chev-u`) hides the earlier messages and the work lines, and becomes "Show the work"; it shows only when something comes before the answer. "Copy answer" copies the answer and reads "Copied" for a moment. The answer is the last message of a reply that ended on text; without one, both buttons are left out.
 
-**Earlier messages** dim to `text-tertiary` once the reply has its answer. Only the colour changes, so nothing moves.
-
 **Jump to latest** (`JumpToLatest`, same file as the switch). A small button (`chev-d`, `shadow-overlay`) that floats over the end of the transcript, above the changed-files bar, while the owner is 120px or more from the end. It takes no room. Clicking it goes to the end and follows the reply again (`src/components/chat/useFollowEnd.ts`).
 
 ```ts
-type WorkLineProps = { items: WorkItem[] }  // WorkItem: a step or a thought
+type WorkLineProps = { items: WorkItem[]; attached?: boolean }  // WorkItem: a step or a thought
 type WorkView = "messages" | "steps" | "all"
 type JumpToLatestProps = { bottom: number /* px the changed-files bar covers */; onClick: () => void }
 ```

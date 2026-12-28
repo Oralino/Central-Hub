@@ -1071,7 +1071,7 @@ fn thought_step(thought: &str, text: &str) -> (i64, Vec<u8>) {
 }
 /// A finished `run_command` step, laid out as in real files.
 fn command_step(command: &str, code: u64, output: &str) -> (i64, Vec<u8>) {
-    let args = serde_json::json!({ "CommandLine": command }).to_string();
+    let args = serde_json::json!({ "CommandLine": command, "toolSummary": "Run it" }).to_string();
     let call = [pb_bytes(2, b"run_command"), pb_bytes(3, args.as_bytes())].concat();
     let mut result = pb_varint(3, code);
     result.extend(pb_bytes(4, output.as_bytes()));
@@ -1117,6 +1117,7 @@ fn agy_history_keeps_thoughts_step_details_and_failed_commands() {
         ]
     );
     assert_eq!(msgs[1].thought_seconds, Some(5));
+    assert_eq!(msgs[2].summary.as_deref(), Some("Run it"));
     let error = msgs[2].failed.as_deref().unwrap();
     assert!(error.starts_with("Exit code 1\n…x") && error.ends_with("1 of 43 failed"));
     assert_eq!(msgs[3].failed, None);

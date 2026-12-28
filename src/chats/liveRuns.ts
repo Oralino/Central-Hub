@@ -33,7 +33,7 @@ export type LiveItem =
   | { kind: "user"; text: string; atMs?: number; steer?: { ref: number; id: string | null } }
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string; startedAt: number; endedAt: number | null }
-  | { kind: "tool"; tool: string; detail: string; at?: number; denied?: boolean; failed?: string }
+  | { kind: "tool"; tool: string; detail: string; summary?: string; at?: number; denied?: boolean; failed?: string }
   | { kind: "refused"; tool: string; detail: string }
   | { kind: "worked"; seconds: number; peakMb?: number; at?: number }
   /** `spared`: the background tasks kept running (only the answer was interrupted, T-127). */
@@ -66,7 +66,7 @@ export interface LiveChat {
   pastTasks?: PastTasks[];
   /** Every tool step the chat's runs reported since the app opened it, oldest first (T-083).
    * Kept apart from `items`, which is cleared once a reply is saved to history. */
-  steps?: { tool: string; detail: string; at: number }[];
+  steps?: { tool: string; detail: string; summary?: string; at: number }[];
   /** Background tasks (commands, subagents) the chat's last run left going (T-055). Empty or
    * undefined when none. */
   backgroundTasks?: BackgroundTask[];
@@ -282,7 +282,7 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
         return { ...c, items };
       }
       case "tool_use": {
-        const step = { tool: ev.tool, detail: ev.detail, at: Date.now() };
+        const step = { tool: ev.tool, detail: ev.detail, summary: ev.summary, at: Date.now() };
         return {
           ...c,
           items: [...items, { kind: "tool", ...step }],

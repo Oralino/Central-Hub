@@ -148,6 +148,9 @@ pub struct Message {
     /// listed in the reply's work line (T-207).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// What a `Tool` step is for in the agent's own words (`providers::step_summary`, T-207).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     /// When a `User` message was sent, ms since the Unix epoch, when the history keeps it: the
     /// chat view places each subagent card in the reply it was started in (T-149).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -179,6 +182,7 @@ impl Message {
             handoff_tokens: None,
             thought_seconds: None,
             detail: None,
+            summary: None,
             at_ms: None,
             denied: false,
             failed: None,

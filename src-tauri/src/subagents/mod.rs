@@ -2105,7 +2105,7 @@ impl Subagents {
                         );
                     }
                 }
-                ProviderEvent::ToolUse { tool, detail } => {
+                ProviderEvent::ToolUse { tool, detail, .. } => {
                     let step: String = format!("{tool} {detail}")
                         .trim()
                         .chars()

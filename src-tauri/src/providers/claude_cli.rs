@@ -716,6 +716,7 @@ impl Parser {
                     out.push(ProviderEvent::ToolUse {
                         tool: tool.to_string(),
                         detail,
+                        summary: super::step_summary(&b["input"]),
                     });
                 }
                 if tasks_changed {
@@ -1346,7 +1347,8 @@ not json at all
                 ProviderEvent::ThinkingDelta { text: "hmm".into() },
                 ProviderEvent::ToolUse {
                     tool: "Glob".into(),
-                    detail: "**/*".into()
+                    detail: "**/*".into(),
+                    summary: None
                 },
                 ProviderEvent::Usage(Usage {
                     output_tokens: 300,

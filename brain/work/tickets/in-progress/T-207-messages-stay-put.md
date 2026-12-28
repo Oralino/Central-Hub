@@ -23,6 +23,9 @@ Mockup `brain/design/mockups/chat-messages-redesign.html`, approved by the owner
 - Replaces the reply fold (T-097, T-116, T-119, T-167), "Jump to steps" and the thought under the Working row.
 - Phone: it shows the same chat view, so it gets the new layout and the switch.
 
+- **Slimmed down the same day** (mockup `brain/design/mockups/chat-messages-quieter.html`, approved by the owner). With real replies the lines were cluttered: the first mockup had only short sample commands, real ones are long scripts. The line is now a small grey "5 steps, 1 failed" under its message; the raw command, the check icon, the thinking time, the red row and the dimmed messages are gone. Opened steps read in the agent's own words, which Claude Code and Antigravity send with each command and Central dropped until now (`summary` on `ProviderEvent::ToolUse` and `Message`). Codex sends none, so its commands are shortened. This replaces the points above about naming files and commands, dimming and the failed row.
+- Lesson: check a mockup of a list or a log with real data before asking for approval.
+
 ## Changes
 Branch `feat/T-207-messages-stay-put`.
 - New: `src/ui/WorkLine.tsx`, `src/chats/steps.ts` (the words for steps, from `ActivityTrail.tsx`), `src/chats/workView.ts`, `src/components/WorkingIndicator.tsx`, `src/components/chat/ChatViewControls.tsx`.
@@ -38,3 +41,4 @@ Branch `feat/T-207-messages-stay-put`.
 - Codex (GPT-6-Luna), Antigravity (Gemini Neon) and a local model on Strata, through Claude Code and as a plain chat: live replies in a scratch folder, watched in the phone app (setup in [T-208](T-208-phone-chat-position.md)). Every message was sampled every 30 ms from sending until after the reply was saved: none moved. All three marked the failed command, live and saved.
 - 30 saved Codex and Antigravity chats: Antigravity's now show 2,056 step details, 708 thoughts and 141 failed commands.
 - Not tested: Ollama itself (it did not start on this PC), answering a live approval or question card.
+- After slimming down: 240 frontend and 1224 Rust tests and all checks. The owner's own long chat looked at on the desktop and in the phone app, with a line and a step opened, and all three views. Live replies of Claude Code, Codex and Antigravity watched in the phone app to their end, sampled every 25 ms: no message moved.

@@ -912,6 +912,7 @@ impl Parser {
                 ProviderEvent::ToolUse {
                     tool: name.to_string(),
                     detail: tool_detail(args),
+                    summary: super::step_summary(args),
                 },
             );
         }
