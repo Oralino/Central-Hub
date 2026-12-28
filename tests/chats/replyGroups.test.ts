@@ -352,3 +352,20 @@ test("answerIndex is -1 while running or when ending on work, else the last part
   )[0];
   assert.equal(answerIndex(endedOnText), 3);
 });
+
+test("two texts in a row are one message, live as in the saved history", () => {
+  const live = groupReplies(
+    [],
+    [
+      { kind: "user", text: "go" },
+      { kind: "text", text: "Waiting for it." },
+      { kind: "thinking", text: "", startedAt: 0, endedAt: 1 },
+      { kind: "text", text: "\n\nIt has finished." },
+    ],
+    false,
+  );
+  const saved = groupReplies([user("go"), asst("Waiting for it.\n\nIt has finished.")], [], false);
+  const shown = (b: Block[]) => replies(b)[0].parts.map((p) => (p.kind === "text" ? p.text : p.kind));
+  assert.deepEqual(shown(live), ["Waiting for it.\n\nIt has finished."]);
+  assert.deepEqual(shown(live), shown(saved));
+});

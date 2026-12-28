@@ -155,7 +155,13 @@ function replyBlock(key: string, t: Turn, running: boolean): Block {
   t.pieces.forEach((p, i) => {
     const newest = running && i === t.pieces.length - 1;
     if (p.kind === "text") {
-      if (stripNextPrompt(p.text, p.live && running).trim()) parts.push({ ...p, live: p.live && newest });
+      if (!stripNextPrompt(p.text, p.live && running).trim()) return;
+      const text = { ...p, live: p.live && newest };
+      const before = parts[parts.length - 1];
+      // Two texts in a row are one message, as the saved history has them (T-208).
+      if (before?.kind === "text") {
+        parts[parts.length - 1] = { ...before, ...text, text: `${before.text.trimEnd()}\n\n${p.text.trimStart()}` };
+      } else parts.push(text);
       return;
     }
     if (p.kind === "thought" && !p.live && !p.text.trim()) return;

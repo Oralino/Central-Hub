@@ -13,7 +13,7 @@ import { Spinner } from "./Spinner";
 type Step = Extract<WorkItem, { kind: "step" }>;
 type Thought = Extract<WorkItem, { kind: "thought" }>;
 
-export function WorkLine({ items, onToggle }: { items: WorkItem[]; onToggle?: () => void }) {
+export function WorkLine({ items }: { items: WorkItem[] }) {
   const view = useWorkView();
   // What the owner did to this line, until they pick another view.
   const [manual, setManual] = useState<boolean | null>(null);
@@ -34,10 +34,7 @@ export function WorkLine({ items, onToggle }: { items: WorkItem[]; onToggle?: ()
       {line && (
         <button
           type="button"
-          onClick={() => {
-            setManual(!open);
-            onToggle?.();
-          }}
+          onClick={() => setManual(!open)}
           aria-expanded={open}
           aria-controls={bodyId}
           className="-mx-2 flex min-h-7 min-w-0 items-center gap-2 rounded-sm px-2 text-left text-[13px] text-text-tertiary transition-colors duration-[120ms] hover:bg-surface-raised hover:text-text-secondary"
@@ -61,9 +58,7 @@ export function WorkLine({ items, onToggle }: { items: WorkItem[]; onToggle?: ()
         className="my-1 ml-[5px] flex flex-col gap-1.5 border-l border-line-strong pl-3.5"
       >
         {open &&
-          items.map((i, n) =>
-            i.kind === "step" ? <StepRow key={n} step={i} onToggle={onToggle} /> : <ThoughtRow key={n} thought={i} />,
-          )}
+          items.map((i, n) => (i.kind === "step" ? <StepRow key={n} step={i} /> : <ThoughtRow key={n} thought={i} />))}
       </div>
     </div>
   );
@@ -116,7 +111,7 @@ function Failure({ step }: { step: Step }) {
 
 /** One step: icon or spinner, verb, and up to two lines of what it worked on; a longer command, or a
  * failed one's output, opens in place. */
-function StepRow({ step, onToggle }: { step: Step; onToggle?: () => void }) {
+function StepRow({ step }: { step: Step }) {
   const [open, setOpen] = useState(false);
   const codeId = useId();
   const row = stepRow(step);
@@ -138,10 +133,7 @@ function StepRow({ step, onToggle }: { step: Step; onToggle?: () => void }) {
       {more && (
         <button
           type="button"
-          onClick={() => {
-            setOpen(!open);
-            onToggle?.();
-          }}
+          onClick={() => setOpen(!open)}
           aria-expanded={open}
           aria-controls={codeId}
           className="shrink-0 rounded-xs text-[11px] leading-5 text-text-muted transition-colors duration-[120ms] hover:text-text-secondary"

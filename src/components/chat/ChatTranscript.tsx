@@ -146,7 +146,6 @@ export function TranscriptBlocks({
   chatId,
   runStartedAt,
   onViewHandoff,
-  onToggleWork,
   onAnswerQuestion,
 }: {
   blocks: Block[];
@@ -156,8 +155,6 @@ export function TranscriptBlocks({
   chatId: string | null;
   runStartedAt: number | null;
   onViewHandoff: (h: { text: string; tokens?: number }) => void;
-  /** A work line was opened or closed, which can move the end of the chat out of view. */
-  onToggleWork: () => void;
   /** Sends a question card's answer (T-121); absent when the chat can't take a message. */
   onAnswerQuestion?: (text: string) => Promise<void>;
 }) {
@@ -174,8 +171,8 @@ export function TranscriptBlocks({
           <UserBubble key={b.key} text={b.text} steering={b.steering} />
         ) : b.kind === "switch" ? (
           <div key={b.key} className="my-1 flex items-center gap-2.5 text-[11px] text-text-muted">
-            <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
-            <span className="shrink-0">{b.message.text}</span>
+            <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-line-strong" />
+            <span className="min-w-0 text-center">{b.message.text}</span>
             {b.message.handoffText && (
               <Button
                 variant="ghost"
@@ -185,7 +182,7 @@ export function TranscriptBlocks({
                 View handoff
               </Button>
             )}
-            <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
+            <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-line-strong" />
           </div>
         ) : (
           <ReplyView
@@ -195,7 +192,6 @@ export function TranscriptBlocks({
             chatId={chatId}
             runStartedAt={runStartedAt}
             work={workFor?.(b.key)}
-            onToggleWork={onToggleWork}
             questionAnswer={answerAfter(i)}
             onAnswerQuestion={b.key === newestKey ? onAnswerQuestion : undefined}
           />
@@ -214,7 +210,6 @@ function ReplyView({
   chatId,
   runStartedAt,
   work,
-  onToggleWork,
   questionAnswer,
   onAnswerQuestion,
 }: {
@@ -224,7 +219,6 @@ function ReplyView({
   runStartedAt: number | null;
   /** Its subagents and finished task list (T-149). */
   work: ReactNode;
-  onToggleWork: () => void;
   /** The owner's message after this reply, which answers a question card in it (T-121). */
   questionAnswer: string | null;
   onAnswerQuestion?: (text: string) => Promise<void>;
@@ -248,7 +242,7 @@ function ReplyView({
     <ReplyQuestion.Provider value={question}>
       {parts.map((p, i) =>
         hidden && i !== answer ? null : p.kind === "work" ? (
-          <WorkLine key={i} items={p.items} onToggle={onToggleWork} />
+          <WorkLine key={i} items={p.items} />
         ) : (
           <Reply key={i} text={p.text} live={p.live} earlier={answer >= 0 && i !== answer} />
         ),
@@ -265,14 +259,7 @@ function ReplyView({
           modelLabel={modelLabel}
           answer={answer >= 0 ? (parts[answer] as { text: string }).text : null}
           answerOnly={hidden}
-          onAnswerOnly={
-            answer > 0
-              ? (only) => {
-                  setAnswerOnly(only);
-                  onToggleWork();
-                }
-              : undefined
-          }
+          onAnswerOnly={answer > 0 ? setAnswerOnly : undefined}
         />
       )}
     </ReplyQuestion.Provider>

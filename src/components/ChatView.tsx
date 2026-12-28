@@ -674,13 +674,12 @@ export default function ChatView({
     [onOpenChat],
   );
 
-  const { end, stopFollowing, onFeedScroll, onToggleWork, away, jumpToLatest } = useFollowEnd({
+  const { end, stopFollowing, feedEvents, away, jumpToLatest } = useFollowEnd({
     openChat: currentChatKey,
     transcript,
     items: live.items,
     jobCount: chatJobs.length,
     askedCount,
-    trayRoom,
   });
 
   const handleCancelJob = async (jobId: string) => {
@@ -1537,6 +1536,8 @@ ${d}`
   const shownTasks = taskSource && taskSource.length > 0 ? taskSource : null;
   // A finished list leaves its pinned spot for the reply that did the work (T-149).
   const tasksFinished = !!chat && !running && !!shownTasks && shownTasks.every((t) => t.status === "completed");
+  /** The task list shows above the message box until it is finished, then in its reply. */
+  const tasksPinned = !!shownTasks && !tasksFinished;
   const onTasksRef = useRef(onTasksChange);
   onTasksRef.current = onTasksChange;
   useEffect(() => {
@@ -1653,7 +1654,7 @@ ${d}`
   });
 
   return (
-    <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg" onScrollCapture={onFeedScroll}>
+    <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg" {...feedEvents}>
       {find.open && (
         <FindBar
           className="absolute top-16 right-5 z-20"
@@ -1697,7 +1698,7 @@ ${d}`
 
       {chat ? (
         <div
-          className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-6"
+          className="hub-chat-text min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 pt-6 pb-6"
           // Room for the changed-files bar, so it never covers the end of the transcript.
           style={trayRoom ? { paddingBottom: trayRoom + 24 } : undefined}
         >
@@ -1739,7 +1740,6 @@ ${d}`
               chatId={chat.id}
               runStartedAt={live.run?.startedAt ?? null}
               onViewHandoff={setViewHandoff}
-              onToggleWork={onToggleWork}
               onAnswerQuestion={canAnswer ? stableAnswer : undefined}
             />
             <TeamBudgetCard
@@ -1776,7 +1776,7 @@ ${d}`
           </FolderColumn>
         </div>
       ) : pendingKey || queuedHere ? (
-        <div className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 py-6">
+        <div className="hub-chat-text min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-6">
           <div className="hub-chat-column mx-auto flex flex-col gap-4" aria-live="polite">
             <TranscriptBlocks
               blocks={blocks}
@@ -1784,7 +1784,6 @@ ${d}`
               chatId={null}
               runStartedAt={live.run?.startedAt ?? null}
               onViewHandoff={setViewHandoff}
-              onToggleWork={onToggleWork}
             />
             <QuestionCards chatId={null} />
             <ApprovalCards chatId={null} />
@@ -1831,7 +1830,9 @@ ${d}`
       )}
 
       <div className="mx-auto w-full max-w-[840px] px-6 pb-5">
-        {shownTasks && !tasksFinished && <ChatTasks tasks={shownTasks} running={running} />}
+        {tasksPinned && shownTasks && (
+          <ChatTasks key={currentChatKey} tasks={shownTasks} running={running} chatKey={currentChatKey} />
+        )}
         {calloutVisible && chat && (
           <Callout tone="warning" className="mb-2">
             <div className="space-y-2">
@@ -1939,6 +1940,7 @@ ${d}`
           running={running}
           onDraft={(t) => setDraft((d) => (d ? `${d}\n\n${t}` : t))}
           onRoomChange={setTrayRoom}
+          below={tasksPinned || (calloutVisible && !!chat) || !!note}
         >
           {!running && transcript && !transcript.canContinue && transcript.tool === "antigravity" ? (
             <div

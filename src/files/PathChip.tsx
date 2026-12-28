@@ -42,7 +42,7 @@ export function PathChip({ root, text }: { root: string; text: string }) {
           .catch(() => setProbe(null));
       }}
       trigger={(trigger: MenuTriggerProps) => (
-        <button type="button" {...trigger} className={CHIP} title={path}>
+        <button type="button" {...trigger} data-phone="small" className={CHIP} title={path}>
           {text}
         </button>
       )}
