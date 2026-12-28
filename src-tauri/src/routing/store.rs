@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::compress::Level;
 use super::health::ModelInfo;
+use super::quota::OwnLimit;
 use crate::providers::credentials::TARGET_PREFIX;
 use crate::store::io::JsonFile;
 
@@ -40,6 +41,8 @@ pub struct Entry {
     pub keys: Vec<Key>,
     /// Only what the owner switched; `models_on` decides the rest.
     pub models: BTreeMap<String, bool>,
+    /// Daily limits the owner set; only Auto heeds them (`quota`).
+    pub limits: Vec<OwnLimit>,
 }
 
 /// One step of the Auto order.

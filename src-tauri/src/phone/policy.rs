@@ -188,7 +188,7 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         "delete_roster" => Confirm,
 
         // API providers (T-193): the phone sees them; settings and keys stay on the PC.
-        "api_providers" | "api_provider_models" | "api_compression" => Yes,
+        "api_providers" | "api_provider_models" | "api_compression" | "api_quota" => Yes,
         "connect_api_provider"
         | "set_api_provider_enabled"
         | "remove_api_provider"
@@ -199,7 +199,8 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "check_api_provider"
         | "set_api_models"
         | "set_api_auto"
-        | "set_api_compression" => Desktop("API providers and their keys are set on the PC."),
+        | "set_api_compression"
+        | "set_api_limits" => Desktop("API providers and their keys are set on the PC."),
 
         // Settings, keys, tools, extensions and updates change what runs on the PC.
         "get_settings"

@@ -145,7 +145,8 @@ impl List {
     }
 }
 
-type SlotMap = HashMap<(String, String), Slot>;
+/// By entry, key and model; an empty model is the key itself. A model's slot only rests.
+type SlotMap = HashMap<(String, String, String), Slot>;
 
 /// Keyless providers have one slot with an empty key id.
 #[derive(Default)]
@@ -164,27 +165,37 @@ impl Health {
     }
 
     pub fn status(&self, entry: &str, key: &str) -> Status {
+        self.slot_status(entry, key, "")
+    }
+
+    fn slot_status(&self, entry: &str, key: &str, model: &str) -> Status {
         let now = now_ms();
         self.slots()
-            .get(&(entry.to_string(), key.to_string()))
+            .get(&(entry.to_string(), key.to_string(), model.to_string()))
             .map_or_else(|| Slot::default().status(now), |s| s.status(now))
     }
 
-    /// Neither refused nor resting.
-    pub fn available(&self, entry: &str, key: &str) -> bool {
-        !matches!(
-            self.status(entry, key).state,
-            State::Failed | State::Limited
-        )
+    /// The key's status, or that of one of its models while that rests.
+    pub fn model_status(&self, entry: &str, key: &str, model: &str) -> Status {
+        let whole = self.status(entry, key);
+        if matches!(whole.state, State::Failed | State::Limited) {
+            return whole;
+        }
+        let one = self.slot_status(entry, key, model);
+        if one.state == State::Limited {
+            one
+        } else {
+            whole
+        }
     }
 
     /// Changes one slot; true when what the UI shows of it changed (a new check time alone
     /// doesn't count).
-    fn change(&self, entry: &str, key: &str, f: impl FnOnce(&mut Slot, u64)) -> bool {
+    fn change(&self, entry: &str, key: &str, model: &str, f: impl FnOnce(&mut Slot, u64)) -> bool {
         let now = now_ms();
         let mut slots = self.slots();
         let slot = slots
-            .entry((entry.to_string(), key.to_string()))
+            .entry((entry.to_string(), key.to_string(), model.to_string()))
             .or_default();
         let before = slot.status(now);
         f(slot, now);
@@ -193,9 +204,9 @@ impl Health {
             != (after.state, after.detail, after.retry_at)
     }
 
-    /// The key answered. Called by `relay` at an answer's first byte and by the checks.
+    /// The key answered. Called by the checks.
     pub fn worked(&self, entry: &str, key: &str) -> bool {
-        self.change(entry, key, |s, now| {
+        self.change(entry, key, "", |s, now| {
             s.worked = true;
             s.refused = None;
             s.note = None;
@@ -205,31 +216,50 @@ impl Health {
         })
     }
 
-    /// Takes note of a failed request: a 429 rests the key (`Retry-After`, else 60 s doubling to
-    /// 1 h), a 401 or 403 refuses it, an unreachable provider rests it 30 s. A rejected request
-    /// says nothing about the key. Called by `relay` and the checks.
-    pub fn record(&self, entry: &str, key: &str, failure: &Failure) -> bool {
+    /// A model answered, so its key works too. Called by `relay` at an answer's first byte.
+    pub fn model_worked(&self, entry: &str, key: &str, model: &str) -> bool {
+        let rested = self
+            .slots()
+            .remove(&(entry.to_string(), key.to_string(), model.to_string()))
+            .is_some_and(|s| s.rest_until > now_ms());
+        self.worked(entry, key) || rested
+    }
+
+    /// Takes note of a failed request to `model` (empty: to the provider itself): a 429 rests it
+    /// (`Retry-After`, else 60 s doubling to 1 h), an unreachable or failing provider 30 s. The
+    /// key's other models go on: limits and overload are mostly per model. A 401 or 403 refuses
+    /// the whole key; a rejected request says nothing. Called by `relay` and the checks.
+    pub fn record(&self, entry: &str, key: &str, model: &str, failure: &Failure) -> bool {
         match failure {
-            Failure::Limited(told) => self.change(entry, key, |s, now| {
-                let wait = match told {
-                    Some(t) => (*t).clamp(Duration::from_secs(1), LONGEST_TOLD),
-                    None => {
-                        let wait = FIRST_REST * 2u32.pow(s.strikes.min(6));
-                        s.strikes += 1;
-                        wait.min(LONGEST_REST)
-                    }
-                };
-                s.worked = true;
-                s.refused = None;
-                s.checked_at = Some(now);
-                s.rest(now, wait, "Out of quota.");
-            }),
-            Failure::Refused(why) => self.change(entry, key, |s, now| {
+            Failure::Limited(told) => {
+                // Out of quota also says that the key is a good one.
+                let known = !model.is_empty()
+                    && self.change(entry, key, "", |s, now| {
+                        s.worked = true;
+                        s.refused = None;
+                        s.checked_at = Some(now);
+                    });
+                self.change(entry, key, model, |s, now| {
+                    let wait = match told {
+                        Some(t) => (*t).clamp(Duration::from_secs(1), LONGEST_TOLD),
+                        None => {
+                            let wait = FIRST_REST * 2u32.pow(s.strikes.min(6));
+                            s.strikes += 1;
+                            wait.min(LONGEST_REST)
+                        }
+                    };
+                    s.worked = true;
+                    s.refused = None;
+                    s.checked_at = Some(now);
+                    s.rest(now, wait, "Out of quota.");
+                }) || known
+            }
+            Failure::Refused(why) => self.change(entry, key, "", |s, now| {
                 s.refused = Some(format!("The key was refused: {why}"));
                 s.worked = false;
                 s.checked_at = Some(now);
             }),
-            Failure::Unavailable(why) => self.change(entry, key, |s, now| {
+            Failure::Unavailable(why) => self.change(entry, key, model, |s, now| {
                 s.rest(now, ERROR_REST, &format!("The provider failed: {why}"));
             }),
             Failure::Rejected(..) => false,
@@ -238,7 +268,7 @@ impl Health {
 
     /// A check that neither passed nor failed: the key stays unchecked, with the reason.
     pub fn unsure(&self, entry: &str, key: &str, why: &str) -> bool {
-        self.change(entry, key, |s, now| {
+        self.change(entry, key, "", |s, now| {
             s.refused = None;
             s.worked = false;
             s.rest_until = 0;
@@ -249,12 +279,12 @@ impl Health {
 
     /// Back to unchecked: the key was edited or is being checked.
     pub fn reset(&self, entry: &str, key: &str) {
-        self.slots().remove(&(entry.to_string(), key.to_string()));
+        self.slots().retain(|(e, k, _), _| e != entry || k != key);
     }
 
     /// Drops everything about a removed provider.
     pub fn forget(&self, entry: &str) {
-        self.slots().retain(|(e, _), _| e != entry);
+        self.slots().retain(|(e, _, _), _| e != entry);
         self.invalidate(entry);
         if let Some(list) = self.lists().get_mut(entry) {
             list.models = None;
@@ -433,14 +463,22 @@ mod tests {
     #[test]
     fn a_limited_key_rests_as_told_or_doubling_to_an_hour() {
         let h = Health::default();
-        assert!(h.record("e", "k", &Failure::Limited(Some(Duration::from_secs(42)))));
+        assert!(h.record(
+            "e",
+            "k",
+            "",
+            &Failure::Limited(Some(Duration::from_secs(42)))
+        ));
         assert!((40_000..=42_000).contains(&rest_of(&h)));
-        assert!(!h.available("e", "k"));
+        assert!(matches!(
+            h.status("e", "k").state,
+            State::Limited | State::Failed
+        ));
         assert_eq!(h.status("e", "k").state, State::Limited);
         h.worked("e", "k");
-        assert!(h.available("e", "k"));
+        assert!(h.status("e", "k").state != State::Limited);
         for wait in [60, 120, 240, 480, 960, 1920, 3600, 3600, 3600] {
-            h.record("e", "k", &Failure::Limited(None));
+            h.record("e", "k", "", &Failure::Limited(None));
             let got = rest_of(&h);
             assert!(
                 got <= wait * 1000 && got > (wait - 2) * 1000,
@@ -448,21 +486,24 @@ mod tests {
             );
         }
         h.worked("e", "k");
-        h.record("e", "k", &Failure::Limited(None));
+        h.record("e", "k", "", &Failure::Limited(None));
         assert!(rest_of(&h) <= 60_000);
     }
 
     #[test]
     fn a_refused_key_stays_failed_until_reset_and_an_error_rests_30_seconds() {
         let h = Health::default();
-        h.record("e", "k", &Failure::Refused("bad".into()));
+        h.record("e", "k", "", &Failure::Refused("bad".into()));
         assert_eq!(h.status("e", "k").state, State::Failed);
-        assert!(!h.available("e", "k"));
+        assert!(matches!(
+            h.status("e", "k").state,
+            State::Limited | State::Failed
+        ));
         h.reset("e", "k");
         assert_eq!(h.status("e", "k").state, State::Unchecked);
-        h.record("e", "k", &Failure::Unavailable("HTTP 500".into()));
+        h.record("e", "k", "", &Failure::Unavailable("HTTP 500".into()));
         assert!((28_000..=30_000).contains(&rest_of(&h)));
-        assert!(!h.record("e", "k", &Failure::Rejected(400, "no".into())));
+        assert!(!h.record("e", "k", "", &Failure::Rejected(400, "no".into())));
     }
 
     #[test]

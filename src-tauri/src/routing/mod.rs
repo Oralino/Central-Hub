@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod commands;
 pub mod compress;
 pub mod health;
+pub mod quota;
 pub mod relay;
 pub mod route;
 pub mod signatures;
@@ -36,6 +37,7 @@ type Changed = Arc<dyn Fn() + Send + Sync>;
 pub struct Router {
     pub(crate) store: store::Store,
     pub(crate) health: health::Health,
+    pub(crate) quota: Arc<quota::Quota>,
     pub(crate) signatures: signatures::Signatures,
     pub(crate) secrets: Arc<dyn CredentialStore>,
     catalog: Vec<catalog::Provider>,
@@ -64,6 +66,7 @@ impl Router {
         Arc::new(Router {
             store: store::Store::load(data_dir),
             health: health::Health::default(),
+            quota: quota::Quota::load(data_dir),
             signatures: signatures::Signatures::default(),
             secrets,
             catalog,
@@ -159,12 +162,93 @@ impl Router {
                     failure,
                     route::Failure::Refused(_) | route::Failure::Limited(_)
                 ) && let Some(key_id) = key_id
-                    && self.health.record(id, &key_id, &failure)
+                    && self.health.record(id, &key_id, "", &failure)
                 {
                     self.changed();
                 }
                 Err(failure)
             }
+        }
+    }
+
+    /// What a non-2xx answer to a model's request means. A 429 also teaches `quota` the limit it
+    /// names, which can make the rest longer than the provider asked. Called by `relay`.
+    pub(crate) fn failed(
+        &self,
+        c: &route::Candidate,
+        status: u16,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> route::Failure {
+        match route::classify(status, headers, body, c.key.as_ref()) {
+            route::Failure::Limited(told) => route::Failure::Limited(self.quota.refused(
+                (&c.entry_id, &c.key_id, &c.model),
+                headers,
+                body,
+                told,
+                crate::providers::now_ms(),
+            )),
+            other => other,
+        }
+    }
+
+    /// Counts an answered request and what its headers say is left; the UI hears of it when that
+    /// makes Auto skip the model. Called by `relay` when an answer ended.
+    pub(crate) fn answered(&self, c: &route::Candidate, tokens: u64, headers: &[(String, String)]) {
+        let who = (c.entry_id.as_str(), c.key_id.as_str(), c.model.as_str());
+        if self
+            .quota
+            .answered(who, tokens, headers, crate::providers::now_ms())
+        {
+            self.changed();
+        }
+    }
+
+    /// Asks OpenRouter how many free requests are left today, for each of its keys, at most once
+    /// a minute and on a thread of its own. The only provider asked: the others tell it in their
+    /// answers. Called when the Quota tab or the page loads.
+    pub(crate) fn refresh_quota(self: &Arc<Self>) {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+        let id = "openrouter";
+        let data = self.store.read();
+        let found = data.entry(id).filter(|e| e.enabled).zip(self.provider(id));
+        let Some((entry, provider)) = found else {
+            return;
+        };
+        let Ok(base) = provider.base(&entry.fields) else {
+            return;
+        };
+        for (key_id, _) in route::key_slots(entry, provider) {
+            if !self
+                .quota
+                .may_ask(id, &key_id, EVERY, crate::providers::now_ms())
+            {
+                continue;
+            }
+            let Ok(Some(key)) = self.secrets.load(&store::key_target(id, &key_id)) else {
+                continue;
+            };
+            let (router, url) = (Arc::clone(self), format!("{base}/key"));
+            std::thread::spawn(move || {
+                let sent = route::send(
+                    "GET",
+                    &url,
+                    Some(&key),
+                    None,
+                    route::CHECK_TIMEOUT,
+                    &route::Cancel::default(),
+                );
+                if let Ok(sent) = sent
+                    && (200..=299).contains(&sent.status)
+                {
+                    router.quota.learn_free_models(
+                        id,
+                        &key_id,
+                        &sent.body,
+                        crate::providers::now_ms(),
+                    );
+                }
+            });
         }
     }
 

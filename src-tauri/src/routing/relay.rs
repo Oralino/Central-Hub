@@ -230,7 +230,7 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             continue;
         }
         // An earlier row may have just put this key to rest.
-        let before = router.health.status(&c.entry_id, &c.key_id);
+        let before = router.health.model_status(&c.entry_id, &c.key_id, &c.model);
         if matches!(before.state, State::Failed | State::Limited) {
             only_rejected = false;
             skipped.push(Skip {
@@ -245,7 +245,10 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             Attempt::Invalid(why) => return reply_error(client, dialect, 400, &why, None),
             Attempt::Failed(f) => f,
         };
-        if router.health.record(&c.entry_id, &c.key_id, &failure) {
+        if router
+            .health
+            .record(&c.entry_id, &c.key_id, &c.model, &failure)
+        {
             router.changed();
         }
         let why = match &failure {
@@ -268,7 +271,10 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
         skipped.push(Skip {
             label: c.label.clone(),
             why,
-            retry_at: router.health.status(&c.entry_id, &c.key_id).retry_at,
+            retry_at: router
+                .health
+                .model_status(&c.entry_id, &c.key_id, &c.model)
+                .retry_at,
         });
     }
     if cancel.is_cancelled() {
@@ -412,12 +418,7 @@ fn whole(
         Err(f) => return Attempt::Failed(f),
     };
     if !(200..=299).contains(&sent.status) {
-        return Attempt::Failed(route::classify(
-            sent.status,
-            &sent.headers,
-            &sent.body,
-            c.key.as_ref(),
-        ));
+        return Attempt::Failed(router.failed(c, sent.status, &sent.headers, &sent.body));
     }
     let Ok(answer) = serde_json::from_slice::<Value>(&sent.body) else {
         return Attempt::Failed(Failure::Unavailable(
@@ -427,9 +428,10 @@ fn whole(
     if !answer["error"].is_null() && !answer["choices"].is_array() {
         return Attempt::Failed(route::classify_inline(&answer, c.key.as_ref()));
     }
-    if router.health.worked(&c.entry_id, &c.key_id) {
+    if router.health.model_worked(&c.entry_id, &c.key_id, &c.model) {
         router.changed();
     }
+    router.answered(c, used_tokens(&answer, chat), &sent.headers);
     router.signatures.keep(&c.entry_id, &answer);
     let out = match ask.dialect {
         Dialect::Chat => answer,
@@ -439,6 +441,16 @@ fn whole(
     .to_string();
     reply_json(client, 200, &out, None);
     Attempt::Answered
+}
+
+/// The tokens an answer says it used, else about four characters a token of what was sent.
+fn used_tokens(answer: &Value, sent: &str) -> u64 {
+    let usage = &answer["usage"];
+    let sum = || Some(usage["prompt_tokens"].as_u64()? + usage["completion_tokens"].as_u64()?);
+    usage["total_tokens"]
+        .as_u64()
+        .or_else(sum)
+        .unwrap_or(sent.len() as u64 / 4)
 }
 
 /// Turns a provider's stream chunks into the client's frames.
@@ -508,6 +520,8 @@ struct Streaming<'a> {
     ended: bool,
     client_gone: bool,
     failure: Option<Failure>,
+    /// The last token counts it sent.
+    usage: Value,
 }
 
 impl Streaming<'_> {
@@ -569,13 +583,20 @@ impl Streaming<'_> {
         }
         if !self.started {
             self.started = true;
-            if self.router.health.worked(&self.c.entry_id, &self.c.key_id) {
+            if self
+                .router
+                .health
+                .model_worked(&self.c.entry_id, &self.c.key_id, &self.c.model)
+            {
                 self.router.changed();
             }
             let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
             if !self.write(vec![head.to_string()]) {
                 return false;
             }
+        }
+        if value["usage"].is_object() {
+            self.usage = json!({ "usage": value["usage"] });
         }
         self.router.signatures.keep(&self.c.entry_id, &value);
         let frames = self.translator.feed(data, &value);
@@ -615,6 +636,7 @@ fn streamed(
         ended: false,
         client_gone: false,
         failure: None,
+        usage: Value::Null,
     };
     let answer = http::exchange(
         "POST",
@@ -626,6 +648,11 @@ fn streamed(
         STREAM_IDLE,
         &mut |chunk| state.chunk(chunk),
     );
+    // Counted as soon as it answered, also when the client left before the end.
+    if state.started {
+        let headers = answer.as_ref().map_or(&[][..], |x| &x.headers);
+        router.answered(c, used_tokens(&state.usage, chat), headers);
+    }
     if state.client_gone || cancel.is_cancelled() {
         return Attempt::Cancelled;
     }
@@ -640,12 +667,7 @@ fn streamed(
             state.failure = Some(failure);
         }
         Ok(x) if x.status != 0 && !(200..=299).contains(&x.status) => {
-            return Attempt::Failed(route::classify(
-                x.status,
-                &x.headers,
-                &x.error_body,
-                c.key.as_ref(),
-            ));
+            return Attempt::Failed(router.failed(c, x.status, &x.headers, &x.error_body));
         }
         Ok(x) if x.outcome == http::StreamOutcome::Cancelled => return Attempt::Cancelled,
         Ok(_) => {
@@ -668,7 +690,10 @@ fn streamed(
     match state.failure.take() {
         // Too late for another provider; the key still rests.
         Some(failure) => {
-            if router.health.record(&c.entry_id, &c.key_id, &failure) {
+            if router
+                .health
+                .record(&c.entry_id, &c.key_id, &c.model, &failure)
+            {
                 router.changed();
             }
         }

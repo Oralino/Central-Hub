@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::Router;
 use super::catalog::Provider;
-use super::health::{ModelInfo, State, parse_models};
+use super::health::{ModelInfo, State, Status, parse_models};
 use super::store::{Data, Entry, key_target};
 use crate::providers::credentials::SecretString;
 use crate::providers::http::{self, CancelSlot, StreamOutcome};
@@ -20,6 +20,8 @@ use crate::providers::{now_ms, shorten};
 const MAX_BODY: usize = 16 * 1024 * 1024;
 /// The longest provider error text shown.
 const MAX_ERROR: usize = 200;
+/// How long a model rests whose provider says the credit is used up, unless it names a time.
+const NO_CREDIT_REST: Duration = Duration::from_secs(60 * 60);
 /// For a model list or a test message.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -215,7 +217,11 @@ pub fn classify(
                     .any(|w| lower.contains(w)));
     match status {
         401 | 403 if not_the_key => Failure::Rejected(status, said),
-        429 | 402 => Failure::Limited(retry_after(headers, now_ms())),
+        429 => Failure::Limited(retry_after(headers, now_ms())),
+        // Out of credit: waiting a minute won't help.
+        402 => Failure::Limited(Some(
+            retry_after(headers, now_ms()).unwrap_or(NO_CREDIT_REST),
+        )),
         401 | 403 => Failure::Refused(said),
         400 if bad_key => Failure::Refused(said),
         408 => Failure::Unavailable(said),
@@ -325,7 +331,7 @@ pub fn retry_after(headers: &[(String, String)], now: u64) -> Option<Duration> {
 }
 
 /// A reset header: seconds to wait, an epoch time in s or ms, or a span such as `2m59.5s`.
-fn reset_value(v: &str, now: u64) -> Option<Duration> {
+pub(super) fn reset_value(v: &str, now: u64) -> Option<Duration> {
     if let Ok(n) = v.parse::<f64>() {
         let ms = if n > 1e12 {
             n - now as f64
@@ -365,12 +371,7 @@ fn http_date(text: &str) -> Option<u64> {
     let year: i64 = year.parse().ok().filter(|y| (1970..=9999).contains(y))?;
     let mut clock = time.split(':').map(|n| n.parse::<i64>().ok());
     let (h, m, s) = (clock.next()??, clock.next()??, clock.next()??);
-    // Days since 1970-01-01, counting years from March so the leap day is last.
-    let y = if month <= 2 { year - 1 } else { year };
-    let yoe = y % 400;
-    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = y / 400 * 146_097 + doe - 719_468;
+    let days = super::quota::days(year, month, day);
     u64::try_from(days * 86_400 + h * 3600 + m * 60 + s).ok()
 }
 
@@ -497,7 +498,7 @@ pub fn plan(router: &Router, requested: &str, has_tools: bool) -> Result<Plan, (
             } else {
                 name.clone()
             };
-            let status = router.health.status(&entry.id, &key_id);
+            let status = router.health.model_status(&entry.id, &key_id, model);
             let why = match status.state {
                 State::Failed => Some("its key was refused"),
                 State::Limited => Some(if status.detail.as_deref() == Some("Out of quota.") {
@@ -512,6 +513,20 @@ pub fn plan(router: &Router, requested: &str, has_tools: bool) -> Result<Plan, (
                     label,
                     why: why.into(),
                     retry_at: status.retry_at,
+                });
+                continue;
+            }
+            // Only Auto moves on for a limit that was counted; a model picked by name is asked.
+            if auto
+                && let Some((why, until)) =
+                    router
+                        .quota
+                        .blocked((&entry.id, &key_id, model), &entry.limits, now_ms())
+            {
+                plan.skipped.push(Skip {
+                    label,
+                    why: why.into(),
+                    retry_at: Some(until),
                 });
                 continue;
             }
@@ -544,8 +559,29 @@ pub fn plan(router: &Router, requested: &str, has_tools: bool) -> Result<Plan, (
     Ok(plan)
 }
 
-/// The Auto row that would answer now: the first switched-on one with a key that isn't resting or
-/// refused.
+/// The state of an Auto row's model on one key: the key's own, the model's rest, or a limit that
+/// is reached.
+pub fn row_status(router: &Router, entry: &Entry, key: &str, model: &str) -> Status {
+    let status = router.health.model_status(&entry.id, key, model);
+    if matches!(status.state, State::Failed | State::Limited) {
+        return status;
+    }
+    match router
+        .quota
+        .blocked((&entry.id, key, model), &entry.limits, now_ms())
+    {
+        Some((why, until)) => Status {
+            state: State::Limited,
+            detail: Some(format!("{}{}.", why[..1].to_uppercase(), &why[1..])),
+            checked_at: status.checked_at,
+            retry_at: Some(until),
+        },
+        None => status,
+    }
+}
+
+/// The Auto row that would answer now: the first switched-on one with a key and model that aren't
+/// resting, refused or at a limit.
 pub fn next_auto_row(router: &Router, data: &Data) -> Option<usize> {
     data.auto.iter().position(|row| {
         row.enabled
@@ -554,9 +590,12 @@ pub fn next_auto_row(router: &Router, data: &Data) -> Option<usize> {
                 .filter(|e| e.enabled)
                 .zip(router.provider(&row.entry_id))
                 .is_some_and(|(entry, provider)| {
-                    key_slots(entry, provider)
-                        .iter()
-                        .any(|(key, _)| router.health.available(&entry.id, key))
+                    key_slots(entry, provider).iter().any(|(key, _)| {
+                        !matches!(
+                            row_status(router, entry, key, &row.model).state,
+                            State::Failed | State::Limited
+                        )
+                    })
                 })
     })
 }
@@ -634,7 +673,7 @@ mod tests {
         let key = SecretString::new("sk-test-ABCDEF0123456789");
         let c = |status, body: &str| classify(status, &[], body.as_bytes(), Some(&key));
         assert_eq!(c(429, "{}"), Failure::Limited(None));
-        assert_eq!(c(402, "{}"), Failure::Limited(None));
+        assert_eq!(c(402, "{}"), Failure::Limited(Some(NO_CREDIT_REST)));
         assert!(matches!(c(401, ""), Failure::Refused(_)));
         assert!(matches!(c(403, ""), Failure::Refused(_)));
         assert!(matches!(

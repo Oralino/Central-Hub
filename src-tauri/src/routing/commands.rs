@@ -11,6 +11,7 @@ use super::Router;
 use super::catalog::Provider;
 use super::compress::Level;
 use super::health::{ModelInfo, State, Status};
+use super::quota::{self, Limit, ModelUse, OwnLimit};
 use super::route::{self, Failure};
 use super::store::{self, AutoRow, Compression, Data, Entry, Key, key_target};
 use crate::providers::credentials::{SecretString, mask_key};
@@ -80,9 +81,44 @@ pub struct ModelView {
     pub enabled: bool,
 }
 
+/// One key of the Quota tab.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaKey {
+    pub id: String,
+    pub label: String,
+    pub masked: Option<String>,
+    pub request_limit: Option<Limit>,
+    pub token_limit: Option<Limit>,
+    pub models: Vec<ModelUse>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaEntry {
+    pub id: String,
+    pub name: String,
+    pub requests: u64,
+    pub tokens: u64,
+    pub request_limit: Option<Limit>,
+    pub token_limit: Option<Limit>,
+    /// Limits exist, but only per model.
+    pub per_model: bool,
+    pub resets_at: Option<u64>,
+    pub keys: Vec<QuotaKey>,
+    pub own_limits: Vec<OwnLimit>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaView {
+    pub entries: Vec<QuotaEntry>,
+}
+
 /// What a check found out about a key that wasn't refused.
 enum Checked {
-    Working,
+    /// With the model that answered the test message.
+    Working(String),
     Limited(Failure),
     /// Not refused, but no test message went through.
     Unsure(String),
@@ -155,16 +191,21 @@ fn test_message(
 ) -> Result<Checked, String> {
     let mut refused = None;
     let mut unsure = None;
+    let mut limited = None;
     for model in probe_order(switched, models).into_iter().take(PROBES) {
         match route::probe(base, key, &model.id) {
-            Ok(()) => return Ok(Checked::Working),
-            Err(f @ Failure::Limited(_)) => return Ok(Checked::Limited(f)),
+            Ok(()) => return Ok(Checked::Working(model.id.clone())),
+            // Limits are mostly per model: another one may answer.
+            Err(f @ Failure::Limited(_)) => limited = Some(f),
             // 401 is the key; a 403 can be about one model, so the next is asked too.
             Err(Failure::Refused(why)) if why.starts_with("HTTP 401") => return Err(why),
             Err(Failure::Refused(why)) => refused = Some(why),
             Err(Failure::Rejected(_, why)) => unsure = Some(why),
             Err(Failure::Unavailable(why)) => return Ok(Checked::Unsure(why)),
         }
+    }
+    if let Some(f) = limited {
+        return Ok(Checked::Limited(f));
     }
     match (unsure, refused) {
         (None, Some(why)) => Err(why),
@@ -247,6 +288,16 @@ impl Router {
 
     /// An entry's state from its switched-on keys: the best of them.
     fn entry_status(&self, entry: &Entry, provider: &Provider) -> Status {
+        self.best_status(entry, provider, |key| self.health.status(&entry.id, key))
+    }
+
+    /// The best state of an entry's switched-on keys, each as `of` sees it.
+    fn best_status(
+        &self,
+        entry: &Entry,
+        provider: &Provider,
+        of: impl Fn(&str) -> Status,
+    ) -> Status {
         let off = |why: Option<&str>| Status {
             state: State::Off,
             detail: why.map(str::to_string),
@@ -258,7 +309,7 @@ impl Router {
         }
         let all: Vec<Status> = route::key_slots(entry, provider)
             .iter()
-            .map(|(key, _)| self.health.status(&entry.id, key))
+            .map(|(key, _)| of(key))
             .collect();
         let checked_at = all.iter().filter_map(|s| s.checked_at).max();
         [
@@ -315,6 +366,7 @@ impl Router {
     /// background.
     pub fn overview(self: &Arc<Self>) -> Overview {
         self.refresh_stale();
+        self.refresh_quota();
         let data = self.store.read();
         let next = route::next_auto_row(self, &data);
         let entries = data
@@ -328,9 +380,9 @@ impl Router {
             .enumerate()
             .map(|(i, row)| {
                 let found = data.entry(&row.entry_id).zip(self.provider(&row.entry_id));
-                let status = found
-                    .filter(|_| row.enabled)
-                    .map(|(e, p)| self.entry_status(e, p));
+                let status = found.filter(|_| row.enabled).map(|(e, p)| {
+                    self.best_status(e, p, |key| route::row_status(self, e, key, &row.model))
+                });
                 let (state, detail, retry_at) = status.map_or((State::Off, None, None), |s| {
                     (s.state, s.detail, s.retry_at)
                 });
@@ -352,11 +404,121 @@ impl Router {
         }
     }
 
+    /// The Quota tab: what each added provider used since `since`, and its limits.
+    pub fn quota_view(self: &Arc<Self>, since: u64) -> QuotaView {
+        self.refresh_quota();
+        let now = crate::providers::now_ms();
+        let data = self.store.read();
+        let entries = data
+            .entries
+            .iter()
+            .filter_map(|e| Some(self.quota_entry(e, self.provider(&e.id)?, since, now)))
+            .collect();
+        QuotaView { entries }
+    }
+
+    fn quota_entry(&self, entry: &Entry, provider: &Provider, since: u64, now: u64) -> QuotaEntry {
+        let mut slots: Vec<(String, String)> = entry
+            .keys
+            .iter()
+            .map(|k| (k.id.clone(), k.label.clone()))
+            .collect();
+        if slots.is_empty() {
+            slots.push(Default::default());
+        }
+        let keys: Vec<QuotaKey> = slots
+            .into_iter()
+            .map(|(id, label)| {
+                let used = self.quota.view(&entry.id, &id, &entry.limits, since, now);
+                let stored = self.secrets.load(&key_target(&entry.id, &id));
+                QuotaKey {
+                    masked: stored.ok().flatten().and_then(|k| mask_key(k.expose())),
+                    id,
+                    label,
+                    request_limit: used.request_limit,
+                    token_limit: used.token_limit,
+                    models: used.models,
+                }
+            })
+            .collect();
+        let models = || keys.iter().flat_map(|k| &k.models);
+        // A limit of the whole key stands for the provider, added up over its keys. So does the
+        // only model's; limits of several models can't be added to one that means something.
+        let whole = |of_key: fn(&QuotaKey) -> &Option<Limit>,
+                     of_model: fn(&ModelUse) -> &Option<Limit>| {
+            let limits: Vec<&Limit> = keys.iter().filter_map(|k| of_key(k).as_ref()).collect();
+            let limits = match (limits.is_empty(), models().count()) {
+                (true, 1) => models().filter_map(|m| of_model(m).as_ref()).collect(),
+                _ => limits,
+            };
+            let first = (*limits.first()?).clone();
+            Some(Limit {
+                used: limits.iter().map(|l| l.used).sum(),
+                limit: limits.iter().map(|l| l.limit).sum(),
+                resets_at: limits.iter().filter_map(|l| l.resets_at).min(),
+                ..first
+            })
+        };
+        let request_limit = whole(|k| &k.request_limit, |m| &m.request_limit);
+        let token_limit = whole(|k| &k.token_limit, |m| &m.token_limit);
+        let per_model = request_limit.is_none()
+            && token_limit.is_none()
+            && models().any(|m| m.request_limit.is_some() || m.token_limit.is_some());
+        QuotaEntry {
+            id: entry.id.clone(),
+            name: provider.name.clone(),
+            requests: models().map(|m| m.requests).sum(),
+            tokens: models().map(|m| m.tokens).sum(),
+            resets_at: quota::resets(&request_limit, &token_limit),
+            request_limit,
+            token_limit,
+            per_model,
+            own_limits: entry.limits.clone(),
+            keys,
+        }
+    }
+
+    /// Sets the owner's daily limits of one provider: one per model (or for the whole key), each
+    /// with at least one number.
+    pub fn set_limits(&self, id: &str, limits: Vec<OwnLimit>) -> Result<(), String> {
+        let mut seen = std::collections::HashSet::new();
+        for l in &limits {
+            if l.requests.is_none() && l.tokens.is_none() {
+                return Err("Enter a number of requests or tokens.".into());
+            }
+            if l.requests == Some(0) || l.tokens == Some(0) {
+                return Err("A limit has to be above 0.".into());
+            }
+            if l.model
+                .as_deref()
+                .is_some_and(|m| !crate::chats::runs::valid_model(m))
+            {
+                return Err("That model name isn't valid.".into());
+            }
+            if !seen.insert(&l.model) {
+                return Err("There is already a limit for that model.".into());
+            }
+        }
+        self.store.update(|data| {
+            data.entry_mut(id)
+                .ok_or("This provider isn't added.")?
+                .limits = limits.clone();
+            Ok(())
+        })?;
+        self.changed();
+        Ok(())
+    }
+
     /// Notes what a check found about one key.
     fn note(&self, entry: &str, key: &str, checked: &Checked) {
         match checked {
-            Checked::Working => self.health.worked(entry, key),
-            Checked::Limited(f) => self.health.record(entry, key, f),
+            Checked::Working(model) => {
+                // The test message counts towards the day too.
+                self.quota
+                    .answered((entry, key, model), 2, &[], crate::providers::now_ms());
+                self.health.worked(entry, key)
+            }
+            Checked::Limited(f) => self.health.record(entry, key, "", f),
             Checked::Unsure(why) => self.health.unsure(entry, key, why),
         };
     }
@@ -419,6 +581,7 @@ impl Router {
                     })
                     .collect(),
                 models: BTreeMap::new(),
+                limits: Vec::new(),
             });
             data.auto.retain(|r| r.entry_id != id);
             data.auto.extend(first.map(|model| AutoRow {
@@ -464,6 +627,7 @@ impl Router {
             Ok(())
         })?;
         self.health.forget(id);
+        self.quota.forget(id, None);
         self.changed();
         Ok(())
     }
@@ -540,6 +704,7 @@ impl Router {
             }
             Ok(())
         })?;
+        self.quota.forget(id, Some(key_id));
         self.health.reset(id, key_id);
         self.health.invalidate(id);
         self.changed();
@@ -567,6 +732,8 @@ impl Router {
         let provider = self.catalog_entry(id)?.clone();
         let entry = self.added(&self.store.read(), id)?;
         let slots = route::key_slots(&entry, &provider);
+        // A check starts over: the plan may have changed.
+        self.quota.forget_limits(id);
         for (key_id, _) in &slots {
             self.health.reset(id, key_id);
         }
@@ -593,7 +760,7 @@ impl Router {
                         read = true;
                     }
                     Err(f @ (Failure::Refused(_) | Failure::Limited(_))) => {
-                        self.health.record(id, key_id, &f);
+                        self.health.record(id, key_id, "", &f);
                         continue;
                     }
                     Err(f) => {
@@ -606,7 +773,7 @@ impl Router {
             match test_message(&base, key.as_ref(), models, &entry.models) {
                 Ok(checked) => self.note(id, key_id, &checked),
                 Err(why) => {
-                    self.health.record(id, key_id, &Failure::Refused(why));
+                    self.health.record(id, key_id, "", &Failure::Refused(why));
                 }
             }
         }
@@ -772,6 +939,17 @@ pub async fn set_api_models(
     enabled: bool,
 ) -> Result<EntryView, String> {
     crate::guard::answered(on_router(move |r| r.set_models(&id, &models, enabled))).await
+}
+
+/// What each provider used since `since_ms`, and what is left.
+#[tauri::command]
+pub async fn api_quota(since_ms: u64) -> Result<QuotaView, String> {
+    crate::guard::answered(on_router(move |r| Ok(r.quota_view(since_ms)))).await
+}
+
+#[tauri::command]
+pub async fn set_api_limits(id: String, limits: Vec<OwnLimit>) -> Result<(), String> {
+    crate::guard::answered(on_router(move |r| r.set_limits(&id, limits))).await
 }
 
 /// The compression level and what it saved so far.

@@ -340,7 +340,12 @@ fn keys_and_auto_rows_are_tried_in_order_and_resting_ones_are_skipped() {
             format!("beta {GOOD}")
         ]
     );
-    assert_eq!(s.router.health.status("alpha", "k0").state, State::Limited);
+    // Only the model rests; the key itself works.
+    let status = |model| s.router.health.model_status("alpha", "k0", model).state;
+    assert_eq!(
+        (status("m1"), status("plain")),
+        (State::Limited, State::Working)
+    );
 
     let reply = chat(&relay, &token, hi("auto"));
     assert_eq!(status_of(&reply), "200", "{reply}");
@@ -364,7 +369,12 @@ fn when_every_candidate_is_used_up_the_answer_is_429_and_never_names_a_key() {
     assert!(reply.contains("ALPHA m1 (out of quota)"), "{reply}");
     assert!(reply.contains("the first is back in"), "{reply}");
     assert!(!reply.contains(SPENT) && !reply.contains(BROKEN), "{reply}");
-    let detail = s.router.health.status("beta", "k0").detail.unwrap();
+    let detail = s
+        .router
+        .health
+        .model_status("beta", "k0", "m1")
+        .detail
+        .unwrap();
     assert!(!detail.contains(BROKEN), "{detail}");
 }
 
@@ -394,7 +404,7 @@ fn a_rejected_request_goes_back_for_a_named_model_and_moves_on_in_auto() {
     assert_eq!(status_of(&reply), "200", "{reply}");
     // The row's second key isn't asked the same thing.
     assert_eq!(fake.chats().len(), 3);
-    assert!(s.router.health.available("alpha", "k0"));
+    assert_ne!(s.router.health.status("alpha", "k0").state, State::Failed);
 }
 
 #[test]
@@ -685,4 +695,69 @@ fn a_plain_chat_that_only_thinks_says_so() {
         matches!(&last, Some(ProviderEvent::Failed { error }) if error.contains("without an answer")),
         "{last:?}"
     );
+}
+
+/// A daily limit is learned from one refusal; Auto then moves on by itself, and a model picked by
+/// name is still asked once its rest is over.
+#[test]
+fn auto_learns_a_daily_limit_and_the_quota_tab_shows_it() {
+    let fake = Fake::new(|request, stream| {
+        if request.starts_with("GET ") {
+            return answer(stream, 200, "", MODELS);
+        }
+        if body_of(request)["model"] == "m1" {
+            let message = "Rate limit reached for m1 on requests per day (RPD): Limit 2, Used 2.";
+            let body = json!({"error": {"message": message}}).to_string();
+            return answer(stream, 429, "Retry-After: 600\r\n", &body);
+        }
+        let mut reply: Value = serde_json::from_str(&chat_answer("plain")).unwrap();
+        reply["usage"] = json!({"prompt_tokens": 30, "completion_tokens": 5, "total_tokens": 35});
+        answer(stream, 200, "", &reply.to_string());
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    s.auto(&[("alpha", "m1"), ("alpha", "plain")]);
+    let (relay, token) = s.relay();
+    for asked in [2, 3] {
+        let reply = chat(&relay, &token, hi("auto"));
+        assert_eq!(status_of(&reply), "200", "{reply}");
+        assert_eq!(fake.chats().len(), asked, "m1 is asked only the first time");
+    }
+    let now = crate::providers::now_ms();
+    let entry = &s.router.quota_view(now).entries[0];
+    assert_eq!(
+        (entry.requests, entry.tokens, entry.per_model),
+        (2, 70, true)
+    );
+    let m1 = entry.keys[0]
+        .models
+        .iter()
+        .find(|m| m.model == "m1")
+        .unwrap();
+    assert_eq!(
+        m1.request_limit.as_ref().map(|l| (l.used, l.limit)),
+        Some((2, 2))
+    );
+    assert!(m1.blocked_until > Some(now));
+    assert!(!format!("{:?}", entry).contains(GOOD));
+    let overview = s.router.overview();
+    assert_eq!(overview.auto[0].state, State::Limited);
+    assert!(overview.auto[1].next);
+
+    // An own limit is heeded by Auto only.
+    let own = |requests| super::quota::OwnLimit {
+        model: Some("plain".into()),
+        requests,
+        tokens: None,
+    };
+    s.router.set_limits("alpha", vec![own(Some(2))]).unwrap();
+    assert_eq!(status_of(&chat(&relay, &token, hi("auto"))), "429");
+    assert_eq!(status_of(&chat(&relay, &token, hi("alpha/plain"))), "200");
+    for bad in [
+        vec![own(None)],
+        vec![own(Some(0))],
+        vec![own(Some(1)), own(Some(2))],
+    ] {
+        assert!(s.router.set_limits("alpha", bad).is_err());
+    }
 }
