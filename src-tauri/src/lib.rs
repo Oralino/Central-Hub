@@ -24,6 +24,7 @@ pub mod orchestrator;
 pub mod phone;
 pub mod providers;
 pub mod ram;
+pub mod routing;
 pub mod rules;
 mod run_dir;
 pub mod store;
