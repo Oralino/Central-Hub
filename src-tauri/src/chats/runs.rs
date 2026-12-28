@@ -2307,27 +2307,17 @@ fn plain_system_prompt(suggest: bool) -> String {
 
 /// The provider that answers a Plain chat on `source` (T-035). The sources are the picker's;
 /// keys are read by the providers from `store` at send time. Strata's address comes from
-/// `strata connect`, falling back to its default. The owner's rules and those of the chat's
-/// `folder` go first in the system message (T-133). Called by `start_chat` and `reply_hub`.
+/// `strata connect`, falling back to its default. The rule files (`rules`) are left out: they are
+/// for an agent that works, and come with the Claude Code or Codex engine. Here they made "hello"
+/// 6,000 tokens (T-194). Called by `start_chat` and `reply_hub`.
 pub(crate) fn plain_provider(
     source: &str,
-    model: &str,
-    folder: Option<&Path>,
     store: Arc<dyn CredentialStore>,
 ) -> Result<Box<dyn Provider>, String> {
     // A Plain chat's system message: charts, file paths, question cards (T-121), and (when on)
     // the next-message suggestion instruction (T-101).
-    build_plain_provider(
-        source,
-        store,
-        None,
-        Some(crate::rules::deliver::plain_system(
-            plain_system_prompt(next_prompt::enabled()),
-            folder,
-            source,
-            model,
-        )?),
-    )
+    let system = plain_system_prompt(next_prompt::enabled());
+    build_plain_provider(source, store, None, Some(system))
 }
 
 /// A plain provider with no system message, for the hub's own calls (the handoff writer).
@@ -2499,12 +2489,7 @@ fn reply_hub(
     if !valid_model(&stored.model) {
         return Err("This chat's model settings can't be read. Start a new chat.".into());
     }
-    let provider = plain_provider(
-        &stored.source,
-        &stored.model,
-        stored.folder.as_deref().map(Path::new),
-        Arc::new(WindowsCredentialStore),
-    )?;
+    let provider = plain_provider(&stored.source, Arc::new(WindowsCredentialStore))?;
     // Chats run at the model's own context; `ollama_context_tokens` is for tool-loop workers.
     let ollama_ctx: Option<u32> = None;
     let window = super::handoff::context_window_tokens(
@@ -3461,12 +3446,7 @@ fn start_plain_chat(
         model,
         folder,
     )?;
-    let provider = plain_provider(
-        source,
-        model,
-        folder.as_deref().map(Path::new),
-        Arc::new(WindowsCredentialStore),
-    )?;
+    let provider = plain_provider(source, Arc::new(WindowsCredentialStore))?;
     let chat = chats.hub.create(folder, source, model, &prompt)?;
     // A Plain chat has no tools to use a team with, but one may join when it switches model.
     app.state::<crate::subagents::Subagents>()
@@ -4250,7 +4230,6 @@ impl SwitchRequest<'_> {
             thread,
             validated,
             prompt,
-            folder,
             now,
             current_raw_len,
             active_via,
@@ -4261,12 +4240,7 @@ impl SwitchRequest<'_> {
             .as_deref()
             .ok_or("Pick a model from the list.")?;
         // Verify provider resolves before changing stored model or thread state.
-        let _ = plain_provider(
-            src,
-            &validated.model,
-            folder.as_deref().map(Path::new),
-            Arc::new(WindowsCredentialStore),
-        )?;
+        let _ = plain_provider(src, Arc::new(WindowsCredentialStore))?;
         let collected = chats.collect_thread_messages(tool, &id)?;
         let raw_tokens: u64 = collected
             .messages
@@ -4477,12 +4451,7 @@ impl SwitchRequest<'_> {
             &validated.model,
             folder.as_deref(),
         )?;
-        let provider = plain_provider(
-            src,
-            &validated.model,
-            hub_folder.as_deref().map(Path::new),
-            Arc::new(WindowsCredentialStore),
-        )?;
+        let provider = plain_provider(src, Arc::new(WindowsCredentialStore))?;
         let hub_chat = chats
             .hub
             .create(hub_folder, src, &validated.model, &wrapped)?;
@@ -6073,16 +6042,16 @@ mod tests {
             ("anthropic", "anthropic"),
             ("openai", "openai"),
         ] {
-            let p = plain_provider(source, "m", None, store()).unwrap();
+            let p = plain_provider(source, store()).unwrap();
             assert!(
                 p.name().to_ascii_lowercase().contains(name),
                 "{source} -> {}",
                 p.name()
             );
         }
-        assert!(plain_provider("nope", "m", None, store()).is_err());
+        assert!(plain_provider("nope", store()).is_err());
         assert_eq!(
-            plain_provider("freellm", "m", None, store()).is_ok(),
+            plain_provider("freellm", store()).is_ok(),
             crate::providers::freellm::ENABLED
         );
     }
