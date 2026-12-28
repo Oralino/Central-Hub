@@ -878,7 +878,11 @@ fn validate_text(raw: &str, field: &str, max_len: usize) -> Result<String, Strin
 pub fn validate_agent(agent: &AgentSpec) -> Result<AgentSpec, String> {
     validate_id(&agent.id, "Agent")?;
     let role = validate_text(&agent.role, "Agent role", MAX_LABEL_LEN)?;
-    let model = validate_text(&agent.model, "Agent model", MAX_MODEL_LEN)?;
+    let mut model = validate_text(&agent.model, "Agent model", MAX_MODEL_LEN)?;
+    // The connected router chooses; names from before it did are not on its list (T-205).
+    if agent.provider == ProviderKind::FreeLlmApi {
+        model = crate::providers::central_api::AUTO.into();
+    }
     if !(MIN_AGENT_COUNT..=MAX_AGENT_COUNT).contains(&agent.count) {
         return Err(format!(
             "Agent count must be between {MIN_AGENT_COUNT} and {MAX_AGENT_COUNT}."

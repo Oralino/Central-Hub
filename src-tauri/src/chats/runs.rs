@@ -2751,7 +2751,7 @@ fn central_api(status: Option<&crate::providers::ProviderStatus>) -> LocalSource
     use crate::providers::{central_api, freellm};
     let up = status.is_some_and(|s| s.available);
     let detail = status.and_then(|s| s.detail.as_deref());
-    let router = central_api::current().map_or("The router", |c| c.router.name());
+    let router = central_api::current().map_or("FreeLLMAPI", |c| c.router.name());
     let note = if up {
         None
     } else if detail == Some(freellm::NEEDS_TOKEN) {
@@ -5505,7 +5505,7 @@ mod tests {
                 .note
                 .as_deref()
                 .unwrap()
-                .contains("Connect your router")
+                .contains("Connect FreeLLMAPI")
         );
     }
 

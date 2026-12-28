@@ -38,7 +38,7 @@ const JOB_HINT: Record<RoleKind, string> = { writer: "edits files", reviewer: "r
 const PROVIDER_GROUPS: { label: string; kinds: ProviderKind[] }[] = [
   { label: "Plans", kinds: ["claudeCode", "antigravity", "codex"] },
   { label: "On this PC", kinds: ["ollama", "strata"] },
-  { label: "Your router", kinds: ["freeLlmApi"] },
+  { label: "Central API", kinds: ["freeLlmApi"] },
   { label: "Billed per use", kinds: ["anthropicApi", "openAi"] },
 ];
 /** The core can't run a build job's lead on these. */

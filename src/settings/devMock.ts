@@ -9,7 +9,6 @@ import {
   type CentralApiView,
   type KeyStatus,
   type ProviderStatus,
-  type RouterKind,
   type RoutingAgentRef,
   type RoutingConfig,
   type RoutingPreview,
@@ -455,9 +454,9 @@ export async function providerStatuses(): Promise<ProviderStatus[]> {
 
 let centralApi: CentralApiView = { connection: null, maskedKey: null, modelCount: 0, problem: null };
 export const centralApiStatus = (): Promise<CentralApiView> => Promise.resolve(centralApi);
-export async function connectCentralApi(router: RouterKind, address: string, key: string | null) {
+export async function connectCentralApi(address: string, key: string | null) {
   centralApi = {
-    connection: { router, address },
+    connection: { router: "freellmapi", address },
     maskedKey: key ? `••••${key.slice(-4)}` : centralApi.maskedKey,
     modelCount: 87,
     problem: null,

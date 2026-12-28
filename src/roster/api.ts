@@ -115,7 +115,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],
     fallbackModels: ["auto"],
-    note: "The router you connected picks the model. Free models may keep what you send, so leave private code out.",
+    note: "FreeLLMAPI picks the model. Free models may keep what you send, so leave private code out.",
   },
   ollama: {
     kind: "ollama",

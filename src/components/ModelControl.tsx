@@ -611,7 +611,7 @@ function ProviderAction({
   onRecheck?: () => void;
 }) {
   const paid = PAID.includes(source.id);
-  const connect = source.id === "freellm" && !!source.note?.startsWith("Not connected");
+  const inSettings = source.id === "freellm" && /^Not connected|refused the key/.test(source.note ?? "");
   return (
     <button
       type="button"
@@ -619,12 +619,12 @@ function ProviderAction({
       tabIndex={-1}
       onClick={() => {
         close?.();
-        if (paid || connect) openSettings("providers");
+        if (paid || inSettings) openSettings("providers");
         else onRecheck?.();
       }}
       className="shrink-0 rounded-sm px-1 text-[12px] text-text-secondary underline underline-offset-2 outline-none hover:text-text focus-visible:shadow-focus"
     >
-      {paid ? "Add key" : connect ? "Connect" : "Check again"}
+      {paid ? "Add key" : inSettings ? "Open settings" : "Check again"}
     </button>
   );
 }

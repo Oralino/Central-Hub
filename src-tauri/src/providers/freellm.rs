@@ -1,5 +1,4 @@
-//! The adapter for the router connected as Central API (`central_api`), FreeLLMAPI or OmniRoute,
-//! which offer the same two APIs (T-205):
+//! The adapter for the FreeLLMAPI connected as Central API (`central_api`, T-205):
 //! - Status & model discovery via `GET /v1/models`
 //! - Optional gateway bearer token from `CredentialStore` (`CentralHub:freellm`)
 //! - Harness A worker-only env builder (`ANTHROPIC_BASE_URL=http://127.0.0.1:31415`)
@@ -26,7 +25,7 @@ pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:31415";
 
 /// Why the router is unusable when it answers 401 or 403; shown in Settings and the picker.
 pub const NEEDS_TOKEN: &str =
-    "The router is running but refused the key. Enter it again in Settings > Providers.";
+    "FreeLLMAPI is running but refused the key. Enter it again in Settings > Providers.";
 
 /// Health and model list result from `GET /v1/models`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -164,9 +163,10 @@ pub fn harness_a_env_from_store(
         return Err(super::central_api::NOT_CONNECTED.into());
     }
     let token = load_provider_key(store, "freellm")?;
+    // Always a token: without one Claude Code would use the owner's own sign-in on the router.
     Ok(harness_a_env(
         base_url,
-        token.as_ref().map(SecretString::expose),
+        Some(token.as_ref().map_or("no-key", SecretString::expose)),
     ))
 }
 

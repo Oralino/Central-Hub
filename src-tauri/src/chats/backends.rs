@@ -48,9 +48,8 @@ impl Backends {
         let (file, mut map) =
             JsonFile::open::<HashMap<String, ChatBackend>>(data_dir.join("chat-backends.json"));
         // Chats on the removed own router go on over the connected one, which has other models.
-        for b in map.values_mut().filter(|b| b.source == "router") {
-            b.source = crate::providers::central_api::source_now(std::mem::take(&mut b.source));
-            b.model = crate::providers::central_api::AUTO.into();
+        for b in map.values_mut() {
+            crate::providers::central_api::move_over(&mut b.source, &mut b.model);
         }
         Self {
             file,

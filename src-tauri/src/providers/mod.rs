@@ -706,7 +706,12 @@ pub fn provider_statuses_with(
                     .filter(|e| e == freellm::NEEDS_TOKEN)
                     .unwrap_or_else(|| freellm::normalize_base_url(Some(freellm_url))),
             ),
-            models: freellm_status.models,
+            // The router chooses, whatever it lists (T-205).
+            models: if freellm_status.running {
+                vec![central_api::AUTO.into()]
+            } else {
+                Vec::new()
+            },
         },
         ProviderStatus {
             id: "antigravity".into(),
@@ -2303,6 +2308,6 @@ mod tests {
         assert!(freellm.configured);
         assert_eq!(freellm.masked_key.as_deref(), Some("••••5678"));
         assert_eq!(freellm.detail.as_deref(), Some(freellm_url.as_str()));
-        assert_eq!(freellm.models, vec!["gemini-2.5-flash"]);
+        assert_eq!(freellm.models, vec!["auto"]);
     }
 }

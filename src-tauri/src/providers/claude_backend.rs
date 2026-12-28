@@ -118,7 +118,7 @@ pub fn apply(
     }
     if backend == Backend::FreeLlm {
         // Auto mode asks the server to review tool calls, which a router can't: Claude Code then
-        // checks them itself (FreeLLMAPI's and OmniRoute's own setup do the same).
+        // checks them itself (FreeLLMAPI's own setup does the same).
         env.push(("CLAUDE_CODE_AUTO_MODE_SERVER".into(), "0".into()));
     }
     ask_with_block_when_simple(cmd, &env);

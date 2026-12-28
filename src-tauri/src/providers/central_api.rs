@@ -1,4 +1,4 @@
-//! Central API: the router the owner runs (FreeLLMAPI or OmniRoute) and connected in Settings,
+//! Central API: the FreeLLMAPI the owner runs and connected in Settings (OmniRoute may follow),
 //! used by chats, jobs and rosters as one provider (T-205). The router picks the model; Central
 //! only passes requests on, with the model name `auto`.
 //!
@@ -21,9 +21,9 @@ use crate::store::io::JsonFile;
 
 /// The name the app shows for it everywhere.
 pub const LABEL: &str = "Central API";
-/// The model both routers take to choose one themselves.
+/// The model name that lets the router choose.
 pub const AUTO: &str = "auto";
-pub const NOT_CONNECTED: &str = "Not connected. Connect your router in Settings > Providers.";
+pub const NOT_CONNECTED: &str = "Not connected. Connect FreeLLMAPI in Settings > Providers.";
 /// The provider id, also the key's name; from when only FreeLLMAPI could be connected.
 const KEY: &str = "freellm";
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -32,14 +32,12 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 #[serde(rename_all = "lowercase")]
 pub enum RouterKind {
     FreeLlmApi,
-    OmniRoute,
 }
 
 impl RouterKind {
     pub fn name(self) -> &'static str {
         match self {
             RouterKind::FreeLlmApi => "FreeLLMAPI",
-            RouterKind::OmniRoute => "OmniRoute",
         }
     }
 }
@@ -88,16 +86,43 @@ pub fn base_url() -> String {
     current().map(|c| c.address).unwrap_or_default()
 }
 
-/// Saves the connection, then uses it: a failed save changes nothing.
-fn set(connection: Option<Connection>) -> Result<(), String> {
+/// Changes the key (`Some(None)` deletes it) and the connection together. The lock is held for
+/// both, so nobody reads the new key with the old address; when one can't be saved, the other
+/// stays as it was.
+fn change(
+    store: &dyn CredentialStore,
+    key: Option<Option<&str>>,
+    connection: Option<Connection>,
+) -> Result<(), String> {
     let mut state = STATE.write().unwrap_or_else(|e| e.into_inner());
-    if let Some(file) = &state.file {
-        file.save(&Saved {
+    let put = |key: Option<&str>| match key {
+        Some(k) => save_provider_key(store, KEY, k).map(|_| ()),
+        None => delete_provider_key_with(store, KEY).map(|_| ()),
+    };
+    let before = load_provider_key(store, KEY)?;
+    if let Some(key) = key {
+        put(key)?;
+    }
+    let saved = state.file.as_ref().map_or(Ok(()), |f| {
+        f.save(&Saved {
             connection: connection.clone(),
-        })?;
+        })
+    });
+    if let Err(e) = saved {
+        if key.is_some() {
+            let _ = put(before.as_ref().map(SecretString::expose));
+        }
+        return Err(e);
     }
     state.connection = connection;
     Ok(())
+}
+
+/// The connected router with its key, read together.
+fn access(store: &dyn CredentialStore) -> Option<(Connection, Option<SecretString>)> {
+    let state = state();
+    let connection = state.connection.clone()?;
+    Some((connection, load_provider_key(store, KEY).ok().flatten()))
 }
 
 /// Why a router can't be used, with its name and what to do.
@@ -128,7 +153,7 @@ fn check(
     key: Option<&str>,
 ) -> Result<(Connection, bool), String> {
     if address.trim().is_empty() {
-        return Err("Enter the router's address.".into());
+        return Err("Enter FreeLLMAPI's address.".into());
     }
     let address = freellm::normalize_base_url(Some(address));
     super::http::check_address(&address)?;
@@ -153,16 +178,12 @@ fn connect_with(
     key: Option<&str>,
 ) -> Result<(), String> {
     let (connection, same) = check(store, current().as_ref(), router, address, key)?;
-    match key.map(str::trim).filter(|k| !k.is_empty()) {
-        Some(k) => {
-            save_provider_key(store, KEY, k)?;
-        }
-        None if !same => {
-            delete_provider_key_with(store, KEY)?;
-        }
-        None => {}
-    }
-    set(Some(connection))
+    let key = match key.map(str::trim).filter(|k| !k.is_empty()) {
+        Some(k) => Some(Some(k)),
+        None if same => None,
+        None => Some(None),
+    };
+    change(store, key, Some(connection))
 }
 
 /// The Settings section: the connection and whether it works right now.
@@ -178,20 +199,20 @@ pub struct CentralApiView {
 }
 
 fn view(store: &dyn CredentialStore) -> CentralApiView {
-    let connection = current();
-    let status = connection.as_ref().map(|c| {
-        let token = load_provider_key(store, KEY).ok().flatten();
-        let status = freellm::probe(&c.address, token.as_ref(), TIMEOUT);
-        (problem(c.router, &status), status.models.len())
-    });
-    let (problem, model_count) = status.unwrap_or_default();
+    let Some((connection, key)) = access(store) else {
+        return CentralApiView {
+            connection: None,
+            masked_key: None,
+            model_count: 0,
+            problem: None,
+        };
+    };
+    let status = freellm::probe(&connection.address, key.as_ref(), TIMEOUT);
     CentralApiView {
-        masked_key: connection
-            .as_ref()
-            .and_then(|_| provider_key_status(store, KEY).ok()?.masked),
-        connection,
-        model_count,
-        problem,
+        masked_key: provider_key_status(store, KEY).ok().and_then(|k| k.masked),
+        model_count: status.models.len(),
+        problem: problem(connection.router, &status),
+        connection: Some(connection),
     }
 }
 
@@ -213,11 +234,11 @@ pub async fn central_api_status() -> Result<CentralApiView, String> {
 /// Tauri command: checks the router and saves it. Nothing changes when the check fails.
 #[tauri::command]
 pub async fn connect_central_api(
-    router: RouterKind,
     address: String,
     key: Option<String>,
 ) -> Result<CentralApiView, String> {
     crate::guard::answered(blocking(move || {
+        let router = RouterKind::FreeLlmApi;
         connect_with(&WindowsCredentialStore, router, &address, key.as_deref())?;
         Ok(view(&WindowsCredentialStore))
     }))
@@ -228,31 +249,19 @@ pub async fn connect_central_api(
 #[tauri::command]
 pub async fn disconnect_central_api() -> Result<CentralApiView, String> {
     crate::guard::answered(blocking(|| {
-        delete_provider_key_with(&WindowsCredentialStore, KEY)?;
-        set(None)?;
+        change(&WindowsCredentialStore, Some(None), None)?;
         Ok(view(&WindowsCredentialStore))
     }))
     .await
 }
 
 /// Chats started on Central's own router, which was never released (T-193, removed in T-205),
-/// go on over the connected one. Called where a chat's source is read.
-pub fn source_now(source: String) -> String {
+/// go on over the connected one, which has other models. Called where a saved chat is read.
+pub fn move_over(source: &mut String, model: &mut String) {
     if source == "router" {
-        KEY.into()
-    } else {
-        source
+        *source = KEY.into();
+        *model = AUTO.into();
     }
-}
-
-/// `source_now` for a saved field.
-pub fn read_source<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    String::deserialize(d).map(source_now)
-}
-
-/// `source_now` for a saved field that may be empty.
-pub fn read_source_opt<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    Ok(Option::<String>::deserialize(d)?.map(source_now))
 }
 
 #[cfg(test)]
@@ -290,11 +299,11 @@ mod tests {
     fn a_router_is_checked_before_anything_is_saved() {
         let store = MemoryCredentialStore::new();
         let address = router(2);
-        let ask = |key| check(&store, None, RouterKind::OmniRoute, &address, key);
+        let ask = |key| check(&store, None, RouterKind::FreeLlmApi, &address, key);
         assert!(
             ask(Some("bad"))
                 .unwrap_err()
-                .contains("OmniRoute refused the key")
+                .contains("FreeLLMAPI refused the key")
         );
         let (c, same) = ask(Some(" good-key ")).unwrap();
         assert_eq!((c.address.as_str(), same), (address.as_str(), false));
@@ -333,10 +342,15 @@ mod tests {
 
     #[test]
     fn the_file_and_old_chats_keep_their_shape() {
-        let saved = r#"{"connection":{"router":"omniroute","address":"http://127.0.0.1:20128"}}"#;
+        let saved = r#"{"connection":{"router":"freellmapi","address":"http://127.0.0.1:31415"}}"#;
         let read: Saved = serde_json::from_str(saved).unwrap();
         assert_eq!(serde_json::to_string(&read).unwrap(), saved);
-        assert_eq!(source_now("router".into()), "freellm");
-        assert_eq!(source_now("ollama".into()), "ollama");
+        let moved = |source: &str| {
+            let (mut s, mut m) = (source.to_string(), "groq/llama".to_string());
+            move_over(&mut s, &mut m);
+            format!("{s} {m}")
+        };
+        assert_eq!(moved("router"), "freellm auto");
+        assert_eq!(moved("ollama"), "ollama groq/llama");
     }
 }
