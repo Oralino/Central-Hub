@@ -945,11 +945,11 @@ async fn on_router<T: Send + 'static>(
     f: impl FnOnce(Arc<Router>) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<T, String> {
-        let router = super::shared().ok_or("API providers aren't ready yet.")?;
+        let router = super::shared().ok_or("Central API isn't ready yet.")?;
         f(router)
     })
     .await
-    .map_err(|e| format!("The API providers command failed: {e}"))?
+    .map_err(|e| format!("The Central API command failed: {e}"))?
 }
 
 #[tauri::command]

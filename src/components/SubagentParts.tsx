@@ -26,7 +26,7 @@ export const PROVIDER_LABEL: Record<SubagentProvider, string> = {
   ollama: "Ollama",
   strata: "Strata",
   freellm: "FreeLLM",
-  router: "API providers",
+  router: "Central API",
 };
 
 /** The provider's colour as a small dot. Decorative: the provider's name always sits next to it. */

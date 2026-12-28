@@ -7,7 +7,7 @@ import { chatKey } from "../chats/api";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
 import { parseRouterModel } from "../providers/display";
-import { Icon, ListRow, ProviderMark, StatusDot, toProvider } from "../ui";
+import { Icon, ListRow, ProviderMark, StatusDot, providerName, toProvider } from "../ui";
 import type { Status } from "../ui/StatusDot";
 import { isLive, needsOwner, openSubagentTab } from "./SubagentParts";
 import { formatTokens } from "../lib/format";
@@ -135,14 +135,18 @@ function MemberRow({
   return (
     <ListRow
       pointer
-      title={latest.hub ? latest.hub.model : group.name}
+      title={latest.hub ? (routerEntry ? routerEntry.modelName : latest.hub.model) : group.name}
       aria-expanded={expanded}
       onClick={onClick}
       lead={
         <span className="flex items-center gap-2">
           <StatusDot status={DOT[latest.status]} />
           {routerEntry ? (
-            <ProviderMark provider={routerEntry.entryId ?? "auto"} name={routerEntry.entryId ?? "Auto"} size="sm" />
+            <ProviderMark
+              provider={routerEntry.entryId ?? "router"}
+              name={routerEntry.entryId ? providerName(routerEntry.entryId) : "Central API"}
+              size="sm"
+            />
           ) : provider ? (
             <ProviderMark provider={provider} size="sm" />
           ) : (

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   autoStatusText,
+  canRankingRowAnswer,
   compressionSummary,
   entryStatusText,
   failedEntryCount,
@@ -10,6 +11,8 @@ import {
   formatOwnLimitSummary,
   formatQuotaCount,
   formatQuotaTokens,
+  formatRankingMetric,
+  formatRankingScore,
   formatResetTime,
   keyStatusText,
   latestCheckedAt,
@@ -19,12 +22,23 @@ import {
   quotaMetricDisplay,
   quotaSinceMs,
   quotaSummary,
+  rankingHeadline,
+  rankingRowState,
+  rankingWeightsNote,
 } from "../../src/providers/display.ts";
-import type { AutoItemView, EntryView, KeyView, QuotaEntryView, QuotaLimit } from "../../src/providers/api.ts";
+import type {
+  AutoItemView,
+  EntryView,
+  KeyView,
+  QuotaEntryView,
+  QuotaLimit,
+  RankingRow,
+} from "../../src/providers/api.ts";
 
 describe("providers display helpers", () => {
   it("parses router model ids into provider id and model name", () => {
-    assert.deepEqual(parseRouterModel("auto"), { entryId: null, modelName: "Auto" });
+    assert.deepEqual(parseRouterModel("auto"), { entryId: null, modelName: "Central API" });
+    assert.deepEqual(parseRouterModel(""), { entryId: null, modelName: "Central API" });
     assert.deepEqual(parseRouterModel("google/gemini-3.5-flash"), {
       entryId: "google",
       modelName: "gemini-3.5-flash",
@@ -249,5 +263,100 @@ describe("providers display helpers", () => {
 
     const list3 = mergeOwnLimit(list2, { model: null, requests: null, tokens: null });
     assert.deepEqual(list3, [{ model: "gemini-3.5-flash", requests: 20, tokens: null }]);
+  });
+
+  it("formats Central API ranking metrics, scores, states, headlines and weight notes", () => {
+    const baseRow: RankingRow = {
+      entryId: "google",
+      entryName: "Google AI Studio",
+      model: "gemini-3.5-flash",
+      quality: 0.9,
+      reliability: 0.8,
+      speed: 0.5,
+      quotaLeft: 0.72,
+      score: 0.79,
+      state: "working",
+      detail: null,
+      retryAt: null,
+      next: false,
+    };
+
+    assert.equal(canRankingRowAnswer(baseRow), true);
+    assert.equal(canRankingRowAnswer({ ...baseRow, state: "unchecked" }), true);
+    assert.equal(canRankingRowAnswer({ ...baseRow, state: "limited" }), false);
+    assert.equal(canRankingRowAnswer({ ...baseRow, state: "failed" }), false);
+    assert.equal(canRankingRowAnswer({ ...baseRow, state: "off" }), false);
+
+    assert.deepEqual(formatRankingMetric(0.9, "quality"), { text: "90", value: 90 });
+    assert.deepEqual(formatRankingMetric(null, "quality"), { text: "None", value: 0 });
+    assert.deepEqual(formatRankingMetric(null, "reliability"), { text: "New", value: 0 });
+    assert.deepEqual(formatRankingMetric(null, "speed"), { text: "New", value: 0 });
+    assert.deepEqual(formatRankingMetric(1.2, "speed"), { text: "100", value: 100 });
+    assert.equal(formatRankingScore(0.79), "79");
+    assert.equal(formatRankingScore(0.554), "55");
+
+    // State priority order: Next -> limited -> failed -> off -> quotaLeft < 0.2 -> quality null -> unmeasured -> Ready.
+    assert.deepEqual(rankingRowState({ ...baseRow, next: true, quality: null }), { status: "done", text: "Next" });
+
+    const retryAt = new Date(2026, 11, 27, 21, 36, 0).getTime();
+    const limited = rankingRowState({ ...baseRow, state: "limited", retryAt });
+    assert.equal(limited.status, "review");
+    assert.ok(limited.text.startsWith("Back at "), `expected "Back at ...", got "${limited.text}"`);
+    assert.deepEqual(rankingRowState({ ...baseRow, state: "limited", retryAt: null, detail: "Rate limit" }), {
+      status: "review",
+      text: "Rate limit",
+    });
+
+    assert.deepEqual(rankingRowState({ ...baseRow, state: "failed", detail: "Key refused" }), {
+      status: "failed",
+      text: "Key refused",
+    });
+    assert.deepEqual(rankingRowState({ ...baseRow, state: "failed", detail: null }), {
+      status: "failed",
+      text: "Key refused",
+    });
+    assert.deepEqual(rankingRowState({ ...baseRow, state: "off" }), { status: "queued", text: "Off" });
+
+    assert.deepEqual(rankingRowState({ ...baseRow, quotaLeft: 0.12, quality: null }), {
+      status: "review",
+      text: "12% of its quota left",
+    });
+    assert.deepEqual(rankingRowState({ ...baseRow, quotaLeft: 0.2 }), { status: "done", text: "Ready" });
+    assert.deepEqual(rankingRowState({ ...baseRow, quality: null, reliability: null }), {
+      status: "queued",
+      text: "No public quality score",
+    });
+    assert.deepEqual(rankingRowState({ ...baseRow, reliability: null }), {
+      status: "queued",
+      text: "Not measured yet",
+    });
+    assert.deepEqual(rankingRowState({ ...baseRow, speed: null }), {
+      status: "queued",
+      text: "Not measured yet",
+    });
+    assert.deepEqual(rankingRowState(baseRow), { status: "done", text: "Ready" });
+
+    assert.ok(rankingWeightsNote("best").includes("50%") && rankingWeightsNote("best").includes("30%"));
+    assert.ok(rankingWeightsNote("fastest").includes("15%") && rankingWeightsNote("fastest").includes("60%"));
+    assert.ok(!rankingWeightsNote("best").includes("\u00b7"));
+    assert.ok(!rankingWeightsNote("fastest").includes("\u00b7"));
+
+    const bestHead = rankingHeadline("best", [{ ...baseRow, next: true }], []);
+    assert.equal(bestHead.title, "Next: gemini-3.5-flash");
+    assert.ok(bestHead.subtitle.includes("Central API"));
+    assert.equal(rankingHeadline("fastest", [baseRow], []).title, "No model ready right now");
+
+    const autoItem: AutoItemView = {
+      entryId: "google",
+      model: "gemini-3.5-flash",
+      enabled: true,
+      state: "working",
+      detail: null,
+      next: true,
+      retryAt: null,
+    };
+    const orderHead = rankingHeadline("order", [], [autoItem]);
+    assert.equal(orderHead.title, "Next: gemini-3.5-flash");
+    assert.ok(orderHead.subtitle.includes("Central API") && orderHead.subtitle.includes("quota left"));
   });
 });

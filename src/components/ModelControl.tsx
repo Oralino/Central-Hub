@@ -66,7 +66,7 @@ const SOURCE_MARK: Record<LocalSourceId, Provider> = {
   anthropic: "anthropicApi",
   openai: "openAi",
   strata: "strata",
-  router: "hub",
+  router: "router",
 };
 
 export const OPEN_SETTINGS_EVENT = "hub:open-settings";
@@ -140,22 +140,32 @@ function groupOf(pick: ModelPick | null): GroupId | null {
   return pick?.tool === "antigravity" || pick?.tool === "codex" ? pick.tool : "claudeCode";
 }
 
+/** Whether a model pick is one specific provider model inside Central API (not the combined "auto"). */
+function isSpecificRouterPick(pick: ModelPick | null): boolean {
+  return pick?.source === "router" && parseRouterModel(pick.model).entryId !== null;
+}
+
 export function ModelControl(props: ModelControlProps) {
   const { catalog, catalogError, value, triggerLabel, effort, footer, triggerRef } = props;
   const family = familyOf(catalog, value);
   const source = value?.source ? (catalog?.local.find((s) => s.id === value.source) ?? null) : null;
   const isRouter = value?.source === "router";
   const routerParts = isRouter && value ? parseRouterModel(value.model) : null;
-  const routerMarkId = isRouter ? (family?.group?.id ?? routerParts?.entryId ?? "auto") : null;
+  const routerMarkId = isRouter ? (family?.group?.id ?? routerParts?.entryId ?? "router") : null;
   const routerMarkName = isRouter
-    ? (family?.group?.name ?? (routerParts?.entryId ? providerName(routerParts.entryId) : "Auto"))
+    ? (family?.group?.name ?? (routerParts?.entryId ? providerName(routerParts.entryId) : "Central API"))
     : null;
   const [tab, setTab] = useState<Tab>(tabOf(value));
   const [open, setOpen] = useState<GroupId | null>(groupOf(value));
+  const [centralOpen, setCentralOpen] = useState<boolean>(() => isSpecificRouterPick(value));
   const [query, setQuery] = useState("");
 
   const baseLabel = isRouter
-    ? (family?.label ?? routerParts?.modelName ?? "Auto")
+    ? family
+      ? family.id === "auto"
+        ? "Central API"
+        : family.label
+      : (routerParts?.modelName ?? "Central API")
     : (triggerLabel ?? (family ? family.label : catalog ? "Pick a model" : "Models…"));
   // The label is the model, then what qualifies it (a local source, or the effort). The chat box's
   // bottom row (composer/fitRow.ts) drops the second part first, then shows only an icon.
@@ -180,6 +190,15 @@ export function ModelControl(props: ModelControlProps) {
   /** Opens a group (closing the one that was open), or closes it when it is the open one. */
   const toggle = (id: GroupId) => setOpen((cur) => (cur === id ? null : id));
 
+  /** Picks a local/API model and expands Central API automatically when one of its provider models is picked. */
+  const pickLocal = (sourceId: LocalSourceId, picked: ModelFamily) => {
+    if (sourceId === "router" && picked.group) {
+      setCentralOpen(true);
+      setOpen(`router:${picked.group.id}`);
+    }
+    props.onPickLocal(sourceId, picked);
+  };
+
   return (
     <Menu
       label="Model"
@@ -189,6 +208,7 @@ export function ModelControl(props: ModelControlProps) {
       onOpen={() => {
         setTab(tabOf(value));
         setOpen(groupOf(value));
+        setCentralOpen(isSpecificRouterPick(value));
         setQuery("");
         props.onOpen?.();
       }}
@@ -245,11 +265,14 @@ export function ModelControl(props: ModelControlProps) {
       ) : (
         <LocalTab
           {...props}
+          onPickLocal={pickLocal}
           order={tab === "api" ? API_ORDER : LOCAL_ORDER}
           catalog={catalog}
           source={source}
           open={open}
           toggle={toggle}
+          centralOpen={centralOpen}
+          toggleCentral={() => setCentralOpen((cur) => !cur)}
           query={query}
           setQuery={setQuery}
         />
@@ -533,7 +556,91 @@ function MoreNote({ hidden }: { hidden: number }) {
   return hidden > 0 ? <MenuNote>{hidden} more. Search to find them.</MenuNote> : null;
 }
 
-/** Groups `router` models into the Auto entry (no group) and ordered per-provider groups. */
+/**
+ * Split Central API row for the API tab (T-195): clicking the main row picks Central API while a
+ * separate sibling arrow button expands the indented provider groups underneath without nested buttons.
+ */
+function CentralApiGroup({
+  hint,
+  selected,
+  open,
+  hasProviders,
+  onSelect,
+  onToggle,
+  children,
+}: {
+  hint?: ReactNode;
+  selected: boolean;
+  open: boolean;
+  hasProviders: boolean;
+  onSelect: () => void;
+  onToggle: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="Central API"
+      onKeyDown={(e) => {
+        if (!hasProviders) return;
+        const pickBtn = e.currentTarget.querySelector<HTMLElement>("[data-central-pick]");
+        const toggleBtn = e.currentTarget.querySelector<HTMLElement>("[data-central-toggle]");
+        const onHeader = e.target === pickBtn || e.target === toggleBtn;
+        if (e.key === "ArrowRight" && onHeader) {
+          e.preventDefault();
+          if (!open) onToggle();
+          else e.currentTarget.querySelector<HTMLElement>("[data-central-body] [data-group-head]")?.focus();
+        } else if (e.key === "ArrowLeft" && open) {
+          e.preventDefault();
+          e.stopPropagation();
+          onToggle();
+          toggleBtn?.focus();
+        }
+      }}
+    >
+      <div
+        className={`flex items-center gap-0.5 rounded-md ${selected ? "bg-surface-raised" : "hover:bg-surface-raised"}`}
+      >
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={selected}
+          data-central-pick
+          tabIndex={-1}
+          onClick={onSelect}
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1.5 pr-1 pl-2 text-left text-text outline-none focus-visible:shadow-focus"
+        >
+          <ProviderMark provider="router" name="Central API" />
+          <span className="min-w-0 flex-1 truncate font-medium text-text">Central API</span>
+          {hint && <span className="max-w-44 shrink-0 truncate text-xs text-text-muted">{hint}</span>}
+          {selected && <Icon name="check" size={14} className="shrink-0 text-text-secondary" />}
+        </button>
+        {hasProviders && (
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon={open ? "chev-d" : "chev-r"}
+            role="menuitem"
+            tabIndex={-1}
+            data-central-toggle
+            aria-expanded={open}
+            aria-label={open ? "Hide Central API providers" : "Show Central API providers"}
+            onClick={onToggle}
+            className="text-text-muted"
+          />
+        )}
+      </div>
+      {open && hasProviders && (
+        <div data-central-body className="mt-0.5 mb-1 ml-5.5 border-l border-line pl-2.5">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Groups `router` models into the Central API entry (no group) and ordered per-provider groups. */
 function groupRouterModels(router: LocalSource | undefined) {
   if (!router)
     return { auto: null as ModelFamily | null, groups: [] as { id: string; name: string; models: ModelFamily[] }[] };
@@ -556,7 +663,7 @@ function groupRouterModels(router: LocalSource | undefined) {
   return { auto, groups };
 }
 
-/** The Local and API tabs: optional search box, router Auto & provider groups (on API), one group per provider in `order`, then options. */
+/** The Local and API tabs: optional search box, Central API & nested provider groups (on API), paid/local sources, then options. */
 function LocalTab({
   order,
   catalog,
@@ -569,6 +676,8 @@ function LocalTab({
   onRecheck,
   open,
   toggle,
+  centralOpen,
+  toggleCentral,
   query,
   setQuery,
 }: ModelControlProps & {
@@ -577,6 +686,8 @@ function LocalTab({
   source: LocalSource | null;
   open: GroupId | null;
   toggle: (id: GroupId) => void;
+  centralOpen: boolean;
+  toggleCentral: () => void;
   query: string;
   setQuery: (q: string) => void;
 }) {
@@ -592,7 +703,7 @@ function LocalTab({
   );
   const { auto: autoModel, groups: routerGroups } = useMemo(() => groupRouterModels(routerSource), [routerSource]);
   const apiModelCount = (routerSource?.models.length ?? 0) + sources.reduce((sum, s) => sum + s.models.length, 0);
-  const showSearch = !isApiTab || apiModelCount > 12;
+  const showSearch = !isApiTab || apiModelCount > 0;
   const q = query.trim().toLowerCase();
   const allSearchSources = useMemo(
     () => (routerSource ? [routerSource, ...sources] : sources),
@@ -601,12 +712,15 @@ function LocalTab({
   const hits = q
     ? allSearchSources.flatMap((s) =>
         s.models
-          .filter(
-            (m) =>
+          .filter((m) => {
+            const displayLabel = s.id === "router" && m.id === "auto" ? "Central API" : m.label;
+            return (
+              displayLabel.toLowerCase().includes(q) ||
               m.label.toLowerCase().includes(q) ||
               m.id.toLowerCase().includes(q) ||
-              (m.group?.name.toLowerCase().includes(q) ?? false),
-          )
+              (m.group?.name.toLowerCase().includes(q) ?? false)
+            );
+          })
           .map((m) => ({ s, m })),
       )
     : [];
@@ -616,6 +730,9 @@ function LocalTab({
   const isCurrent = (s: LocalSource, m: ModelFamily) =>
     currentTarget?.source === s.id && matchModel(s.models, currentTarget.model)?.id === m.id;
   const routerConnected = (routerSource?.models.length ?? 0) > 0;
+  const centralModel: ModelFamily | null = routerConnected
+    ? (autoModel ?? { id: "auto", label: "Central API", efforts: [] })
+    : null;
 
   return (
     <>
@@ -637,71 +754,78 @@ function LocalTab({
           <MenuNote>No model matches &quot;{query.trim()}&quot;.</MenuNote>
         ) : (
           <>
-            {shownHits.map(({ s, m }) => (
-              <ModelRow
-                key={`${s.id}:${m.id}`}
-                title={m.label}
-                mono={s.id === "router" && Boolean(m.group)}
-                description={s.id === "router" ? (m.group?.name ?? "Auto order") : s.label}
-                hint={s.id === "router" ? s.modelDetails?.[m.id] : undefined}
-                lead={
-                  s.id === "router" ? (
-                    <ProviderMark provider={m.group?.id ?? "auto"} name={m.group?.name ?? "Auto"} size="sm" />
-                  ) : undefined
-                }
-                checked={isSelected(s, m)}
-                onSelect={() => onPickLocal(s.id, m)}
-              />
-            ))}
+            {shownHits.map(({ s, m }) => {
+              const isCentralAuto = s.id === "router" && m.id === "auto";
+              return (
+                <ModelRow
+                  key={`${s.id}:${m.id}`}
+                  title={isCentralAuto ? "Central API" : m.label}
+                  mono={s.id === "router" && Boolean(m.group)}
+                  description={s.id === "router" ? (m.group?.name ?? "Central API") : s.label}
+                  hint={s.id === "router" ? s.modelDetails?.[m.id] : undefined}
+                  lead={
+                    s.id === "router" ? (
+                      <ProviderMark
+                        provider={m.group?.id ?? "router"}
+                        name={m.group?.name ?? "Central API"}
+                        size="sm"
+                      />
+                    ) : undefined
+                  }
+                  checked={isSelected(s, m)}
+                  onSelect={() => onPickLocal(s.id, m)}
+                />
+              );
+            })}
             <MoreNote hidden={hits.length - shownHits.length} />
           </>
         )
       ) : (
         <>
           {isApiTab &&
-            (routerConnected && routerSource ? (
+            (routerConnected && routerSource && centralModel ? (
               <>
-                {autoModel && (
-                  <ModelRow
-                    title={autoModel.label}
-                    lead={<ProviderMark provider="auto" name="Auto" />}
-                    hint={routerSource.modelDetails?.[autoModel.id]}
-                    checked={isSelected(routerSource, autoModel)}
-                    onSelect={() => onPickLocal("router", autoModel)}
-                  />
-                )}
-                {routerGroups.map((g) => {
-                  const groupId: GroupId = `router:${g.id}`;
-                  const shown = capped(g.models, (m) => isSelected(routerSource, m));
-                  return (
-                    <ProviderGroup
-                      key={groupId}
-                      provider={g.id}
-                      providerName={g.name}
-                      title={g.name}
-                      hint={String(g.models.length)}
-                      open={open === groupId}
-                      onToggle={() => toggle(groupId)}
-                    >
-                      {shown.map((m) => (
-                        <ModelRow
-                          key={m.id}
-                          title={m.label}
-                          mono
-                          hintMono={!(isCurrent(routerSource, m) && !isSelected(routerSource, m))}
-                          hint={
-                            isCurrent(routerSource, m) && !isSelected(routerSource, m)
-                              ? "current"
-                              : routerSource.modelDetails?.[m.id]
-                          }
-                          checked={isSelected(routerSource, m)}
-                          onSelect={() => onPickLocal("router", m)}
-                        />
-                      ))}
-                      <MoreNote hidden={g.models.length - shown.length} />
-                    </ProviderGroup>
-                  );
-                })}
+                <CentralApiGroup
+                  hint={routerSource.modelDetails?.[centralModel.id]}
+                  selected={isSelected(routerSource, centralModel)}
+                  open={centralOpen}
+                  hasProviders={routerGroups.length > 0}
+                  onSelect={() => onPickLocal("router", centralModel)}
+                  onToggle={toggleCentral}
+                >
+                  {routerGroups.map((g) => {
+                    const groupId: GroupId = `router:${g.id}`;
+                    const shown = capped(g.models, (m) => isSelected(routerSource, m));
+                    return (
+                      <ProviderGroup
+                        key={groupId}
+                        provider={g.id}
+                        providerName={g.name}
+                        title={g.name}
+                        hint={String(g.models.length)}
+                        open={open === groupId}
+                        onToggle={() => toggle(groupId)}
+                      >
+                        {shown.map((m) => (
+                          <ModelRow
+                            key={m.id}
+                            title={m.label}
+                            mono
+                            hintMono={!(isCurrent(routerSource, m) && !isSelected(routerSource, m))}
+                            hint={
+                              isCurrent(routerSource, m) && !isSelected(routerSource, m)
+                                ? "current"
+                                : routerSource.modelDetails?.[m.id]
+                            }
+                            checked={isSelected(routerSource, m)}
+                            onSelect={() => onPickLocal("router", m)}
+                          />
+                        ))}
+                        <MoreNote hidden={g.models.length - shown.length} />
+                      </ProviderGroup>
+                    );
+                  })}
+                </CentralApiGroup>
                 {sources.length > 0 && <MenuSeparator />}
               </>
             ) : (

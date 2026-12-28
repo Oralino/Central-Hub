@@ -6,7 +6,7 @@
 import type { CSSProperties } from "react";
 import { parseRouterModel } from "../providers/display";
 import { Icon } from "./icons";
-import { ProviderMark, toProvider } from "./ProviderMark";
+import { ProviderMark, providerName, toProvider } from "./ProviderMark";
 import type { Status } from "./StatusDot";
 
 export type Creature =
@@ -115,9 +115,9 @@ export function MascotAvatar({
         className="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-raised ring-1 ring-line ring-inset"
       >
         {mark ? (
-          <ProviderMark provider={mark} name={routerEntry ?? undefined} />
+          <ProviderMark provider={mark} name={routerEntry ? providerName(routerEntry) : undefined} />
         ) : provider === "router" ? (
-          <ProviderMark provider="auto" name="Auto" />
+          <ProviderMark provider="router" name="Central API" />
         ) : (
           <Icon name="robot" size={16} className="text-text-muted" />
         )}

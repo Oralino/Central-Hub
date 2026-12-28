@@ -24,7 +24,7 @@ const START_RELIABILITY: f64 = 0.7;
 const START_SPEED: f64 = 0.5;
 const START_WEIGHT: f64 = 3.0;
 /// The quality of a model without a public score: below the middle, so a tested one goes first.
-const UNKNOWN_QUALITY: f64 = 0.35;
+const UNKNOWN_QUALITY: f64 = 0.2;
 /// Fewer requests than this and a model counts as unmeasured.
 const MEASURED: f64 = 3.0;
 /// Below this share of quota left the score falls, down to half.
@@ -454,31 +454,95 @@ fn names(model: &str) -> Vec<String> {
     }
 }
 
-/// The Artificial Analysis indexes in OpenRouter's model list, as shares of the best. When the
-/// list has a name twice, the higher result counts.
+/// The public results in OpenRouter's model list, as shares of the best: the Artificial Analysis
+/// indexes, and for a model without them its Design Arena rating (votes on what it built), put on
+/// the same scale by the models that have both. When a name is listed twice the higher counts.
 fn parse_quality(body: &[u8]) -> BTreeMap<String, Quality> {
+    struct Row<'a> {
+        id: &'a str,
+        general: Option<f64>,
+        coding: Option<f64>,
+        arena: Option<f64>,
+    }
     let root: Value = serde_json::from_slice(body).unwrap_or_default();
-    let rows: Vec<(&str, Option<f64>, Option<f64>)> = root["data"]
+    let rows: Vec<Row> = root["data"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|m| {
             let tests = &m["benchmarks"]["artificial_analysis"];
             let number = |k: &str| tests[k].as_f64().filter(|n| n.is_finite() && *n > 0.0);
-            let (general, coding) = (number("intelligence_index"), number("coding_index"));
-            (general.is_some() || coding.is_some()).then_some((m["id"].as_str()?, general, coding))
+            Some(Row {
+                id: m["id"].as_str()?,
+                general: number("intelligence_index"),
+                coding: number("coding_agent_index").or_else(|| number("coding_index")),
+                arena: arena_rating(&m["benchmarks"]["design_arena"]),
+            })
         })
         .collect();
-    let best_general = rows.iter().filter_map(|r| r.1).fold(0.0, f64::max);
-    let best_coding = rows.iter().filter_map(|r| r.2).fold(0.0, f64::max);
+    let best = |of: fn(&Row) -> Option<f64>| rows.iter().filter_map(of).fold(0.0, f64::max);
+    let (best_general, best_coding) = (best(|r| r.general), best(|r| r.coding));
+    let both: Vec<(f64, f64)> = rows
+        .iter()
+        .filter_map(|r| Some((r.arena?, r.general? / best_general)))
+        .collect();
+    let line = fit(&both);
+    let higher = |a: Option<f64>, b: Option<f64>| a.into_iter().chain(b).reduce(f64::max);
     let mut out: BTreeMap<String, Quality> = BTreeMap::new();
-    for (id, general, coding) in rows {
-        let q = out.entry(names(id).swap_remove(0)).or_default();
-        let higher = |a: Option<f64>, b: Option<f64>| a.into_iter().chain(b).reduce(f64::max);
-        q.general = higher(q.general, general.map(|n| n / best_general));
-        q.coding = higher(q.coding, coding.map(|n| n / best_coding));
+    for r in rows {
+        let (mut general, coding) = (
+            r.general.map(|n| n / best_general),
+            r.coding.map(|n| n / best_coding),
+        );
+        if general.is_none()
+            && coding.is_none()
+            && let (Some(arena), Some((slope, start))) = (r.arena, line)
+        {
+            // Never the top of the scale: it is an estimate.
+            general = Some((slope * arena + start).clamp(0.1, 0.9));
+        }
+        if general.is_some() || coding.is_some() {
+            let q = out.entry(names(r.id).swap_remove(0)).or_default();
+            q.general = higher(q.general, general);
+            q.coding = higher(q.coding, coding);
+        }
     }
     out
+}
+
+/// A model's average Design Arena rating over what it built; pictures don't count.
+fn arena_rating(list: &Value) -> Option<f64> {
+    const PICTURES: [&str; 5] = ["image", "logo", "graphic", "video", "svg"];
+    let ratings: Vec<f64> = list
+        .as_array()?
+        .iter()
+        .filter(|r| {
+            let category = r["category"].as_str().unwrap_or("image");
+            !PICTURES.iter().any(|p| category.contains(p))
+        })
+        .filter_map(|r| r["elo"].as_f64())
+        .collect();
+    (!ratings.is_empty()).then(|| ratings.iter().sum::<f64>() / ratings.len() as f64)
+}
+
+/// The straight line through points (least squares) as slope and start; None with too few of
+/// them, or when a higher rating wouldn't mean a better result.
+fn fit(points: &[(f64, f64)]) -> Option<(f64, f64)> {
+    const ENOUGH: usize = 5;
+    if points.len() < ENOUGH {
+        return None;
+    }
+    let n = points.len() as f64;
+    let (mx, my) = points
+        .iter()
+        .fold((0.0, 0.0), |(x, y), p| (x + p.0 / n, y + p.1 / n));
+    let (mut top, mut bottom) = (0.0, 0.0);
+    for (x, y) in points {
+        top += (x - mx) * (y - my);
+        bottom += (x - mx).powi(2);
+    }
+    let slope = top / bottom;
+    (slope.is_finite() && slope > 0.0).then_some((slope, my - slope * mx))
 }
 
 /// What tells one conversation from another: a hash of its opening messages up to the first of
@@ -560,6 +624,25 @@ mod tests {
         assert!(!s.may_read_quality(NOW + 1000));
         assert!(s.may_read_quality(NOW + DAY_MS));
         assert!(!s.may_read_quality(NOW + DAY_MS + 1000), "asked just now");
+    }
+
+    #[test]
+    fn votes_stand_in_for_missing_tests_on_the_same_scale() {
+        let m = |id: &str, tested: Value, elo: u32| {
+            json!({"id": id, "benchmarks": {"artificial_analysis": {"intelligence_index": tested},
+                "design_arena": [{"category": "webapps", "elo": elo}, {"category": "logo", "elo": 9000}]}})
+        };
+        let mut data: Vec<Value> = (0..6)
+            .map(|i| m(&format!("t{i}"), json!(20 + 10 * i), 1000 + 50 * i))
+            .collect();
+        data.push(m("voted", json!(null), 1100));
+        data.push(m("poor", json!(null), 100));
+        let read = |data: &[Value]| parse_quality(json!({"data": data}).to_string().as_bytes());
+        let q = read(&data);
+        assert!((q["voted"].general.unwrap() - 40.0 / 70.0).abs() < 1e-9);
+        assert_eq!(q["poor"].general, Some(0.1));
+        // Too few models with both to compare them.
+        assert!(!read(&data[4..]).contains_key("voted"));
     }
 
     #[test]

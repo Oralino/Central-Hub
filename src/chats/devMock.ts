@@ -705,13 +705,14 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
 
 function targetLabel(target: SwitchTarget): string {
   if (target.source) {
+    if (target.source === "router" && target.model.toLowerCase() === "auto") return "Central API";
     const names: Record<LocalSourceId, string> = {
       ollama: "Ollama",
       strata: "Strata",
       freellm: "FreeLLMAPI",
       anthropic: "Anthropic API",
       openai: "OpenAI API",
-      router: "API providers",
+      router: "Central API",
     };
     return `${target.model} · ${names[target.source]}`;
   }
@@ -853,7 +854,7 @@ export const switchChatModel = (
           freellm: "FreeLLMAPI",
           anthropic: "Anthropic API",
           openai: "OpenAI API",
-          router: "API providers",
+          router: "Central API",
         }[target.source]
       }`
     : null;

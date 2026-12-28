@@ -352,7 +352,7 @@ export function providerMeta(provider: string): ProviderMeta {
     case "router":
     case "apiproviders":
       return {
-        label: "API providers",
+        label: "Central API",
         textClass: "text-provider-codex",
         billed: false,
       };

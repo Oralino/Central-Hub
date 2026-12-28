@@ -49,7 +49,7 @@ export interface AutoItemView {
   enabled: boolean;
   state: ProviderState;
   detail: string | null;
-  /** True for the row Auto would pick right now. */
+  /** True for the row Central API would pick right now. */
   next: boolean;
   retryAt: number | null;
 }
@@ -101,6 +101,34 @@ export const setApiModels = (id: string, models: string[], enabled: boolean) =>
   invoke<EntryView>("set_api_models", { id, models, enabled });
 
 export const setApiAuto = (items: AutoItemInput[]) => invoke<void>("set_api_auto", { items });
+
+/** How Central API chooses a model: ranked by Best or Fastest score, or the owner's manual order. */
+export type ApiRoutingMode = "best" | "fastest" | "order";
+
+/** One model row returned by `api_ranking` (T-195). Shares are 0 to 1, or null when unknown/unmeasured. */
+export interface RankingRow {
+  entryId: string;
+  entryName: string;
+  model: string;
+  quality: number | null;
+  reliability: number | null;
+  speed: number | null;
+  quotaLeft: number | null;
+  score: number;
+  state: ProviderState;
+  detail: string | null;
+  retryAt: number | null;
+  next: boolean;
+}
+
+export interface ApiRankingSnapshot {
+  mode: ApiRoutingMode;
+  rows: RankingRow[];
+  qualityAt: number | null;
+}
+
+export const apiRanking = () => invoke<ApiRankingSnapshot>("api_ranking");
+export const setApiRouting = (mode: ApiRoutingMode) => invoke<void>("set_api_routing", { mode });
 
 /** How much command output the router takes out before a request is sent. */
 export type CompressionLevel = "off" | "standard" | "strong";
@@ -168,7 +196,7 @@ export interface ApiQuotaSnapshot {
 export const apiQuota = (sinceMs: number) => invoke<ApiQuotaSnapshot>("api_quota", { sinceMs });
 export const setApiLimits = (id: string, limits: OwnLimit[]) => invoke<void>("set_api_limits", { id, limits });
 
-/** Subscribes to live provider, key and Auto-order updates from the Rust core. */
+/** Subscribes to live provider, key and Central API updates from the Rust core. */
 export const onApiProvidersChanged = (handler: () => void): Promise<UnlistenFn> =>
   listen("api-providers-changed", () => handler());
 

@@ -6,6 +6,7 @@ import { useChatTeam } from "../chats/chatTeam";
 import type { Job } from "../jobs/api";
 import { agentStatusDot, isOrchestratorAgent } from "../jobs/display";
 import { formatTokens } from "../lib/format";
+import { parseRouterModel } from "../providers/display";
 import type { RosterPreset } from "../roster/api";
 import { NO_TEAM } from "../roster/team";
 import { Button, Icon, ListRow, Meter, PanelBlock, PanelBox, StatusDot } from "../ui";
@@ -140,7 +141,7 @@ function JobTeam({
                 onClick={() => onOpenAgent(job, agent)}
               >
                 <span className="sr-only">{dot.label}: </span>
-                {agent.model}
+                {agent.provider === "router" ? parseRouterModel(agent.model).modelName : agent.model}
               </ListRow>
             </li>
           );

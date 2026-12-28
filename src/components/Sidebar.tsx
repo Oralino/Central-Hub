@@ -131,7 +131,7 @@ export default function Sidebar({
         />
         <NavItem
           icon="plug"
-          label="API providers"
+          label="Central API"
           current={view === "providers"}
           onClick={() => onView("providers")}
           title={

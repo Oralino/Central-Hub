@@ -119,7 +119,7 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   },
   router: {
     kind: "router",
-    label: "API providers",
+    label: "Central API",
     billed: false,
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],

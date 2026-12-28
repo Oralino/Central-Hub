@@ -2,6 +2,7 @@
 // (T-193). Keeps state words, clock times, context-window labels and router model parsing consistent.
 import type { Status } from "../ui";
 import type {
+  ApiRoutingMode,
   AutoItemView,
   Compression,
   EntryView,
@@ -10,6 +11,7 @@ import type {
   ProviderState,
   QuotaEntryView,
   QuotaLimit,
+  RankingRow,
 } from "./api";
 
 export const OPEN_VIEW_EVENT = "hub:open-view";
@@ -93,7 +95,7 @@ export function keyStatusText(key: KeyView): string {
   return "Working";
 }
 
-/** One-line status text for one row on the Auto order screen. */
+/** One-line status text for one row on the Central API manual order list. */
 export function autoStatusText(item: AutoItemView): string {
   if (!item.enabled || item.state === "off") return "Off";
   if (item.state === "failed") return item.detail || "Key refused";
@@ -109,10 +111,86 @@ export function autoStatusText(item: AutoItemView): string {
 /** Splits a router model id ("google/gemini-3.5-flash" or "auto") into provider id and model name. */
 export function parseRouterModel(model: string): { entryId: string | null; modelName: string } {
   const trimmed = model.trim();
-  if (!trimmed || trimmed.toLowerCase() === "auto") return { entryId: null, modelName: "Auto" };
+  if (!trimmed || trimmed.toLowerCase() === "auto") return { entryId: null, modelName: "Central API" };
   const slash = trimmed.indexOf("/");
   if (slash <= 0) return { entryId: null, modelName: trimmed };
   return { entryId: trimmed.slice(0, slash), modelName: trimmed.slice(slash + 1) };
+}
+
+/** Whether a ranking row can answer requests right now (limited, failed and off rows sit dimmed at the end). */
+export function canRankingRowAnswer(row: Pick<RankingRow, "state">): boolean {
+  return row.state === "working" || row.state === "unchecked";
+}
+
+/** Converts a 0 to 1 ranking share into a whole 0 to 100 number and bar value, or "None"/"New" when absent. */
+export function formatRankingMetric(
+  share: number | null,
+  kind: "quality" | "reliability" | "speed",
+): { text: string; value: number } {
+  if (share === null || !Number.isFinite(share)) {
+    return { text: kind === "quality" ? "None" : "New", value: 0 };
+  }
+  const value = Math.round(Math.min(1, Math.max(0, share)) * 100);
+  return { text: String(value), value };
+}
+
+/** Converts a 0 to 1 overall score share into a whole 0 to 100 display string. */
+export function formatRankingScore(share: number): string {
+  if (!Number.isFinite(share)) return "0";
+  return String(Math.round(Math.min(1, Math.max(0, share)) * 100));
+}
+
+/**
+ * Picks the StatusDot status and words for a Central API ranking row in T-195 priority order:
+ * Next, limited ("Back at ..."), failed detail, low quota (<20%), unknown quality, unmeasured, Ready.
+ */
+export function rankingRowState(
+  row: Pick<RankingRow, "next" | "state" | "detail" | "retryAt" | "quotaLeft" | "quality" | "reliability" | "speed">,
+): { status: Status; text: string } {
+  if (row.next) return { status: "done", text: "Next" };
+  if (row.state === "limited") {
+    const back = formatClockTime(row.retryAt);
+    return { status: "review", text: back ? `Back at ${back}` : row.detail || "Limit reached" };
+  }
+  if (row.state === "failed") return { status: "failed", text: row.detail || "Key refused" };
+  if (row.state === "off") return { status: "queued", text: "Off" };
+  if (row.quotaLeft !== null && Number.isFinite(row.quotaLeft) && row.quotaLeft < 0.2) {
+    const pct = Math.round(Math.min(1, Math.max(0, row.quotaLeft)) * 100);
+    return { status: "review", text: `${pct}% of its quota left` };
+  }
+  if (row.quality === null) return { status: "queued", text: "No public quality score" };
+  if (row.reliability === null || row.speed === null) return { status: "queued", text: "Not measured yet" };
+  return { status: "done", text: "Ready" };
+}
+
+/** Explanation line under the ranking table naming the active mode's score weights. */
+export function rankingWeightsNote(mode: "best" | "fastest"): string {
+  if (mode === "fastest") {
+    return "Score combines public quality (15%), your reliability (25%) and speed (60%) over the last 7 days, reduced below 20% quota left.";
+  }
+  return "Score combines public quality (50%), your reliability (30%) and speed (20%) over the last 7 days, reduced below 20% quota left.";
+}
+
+/** Headline ("Next: <model>") and mode description shown at the top of the Central API tab. */
+export function rankingHeadline(
+  mode: ApiRoutingMode,
+  rows: readonly RankingRow[],
+  auto: readonly AutoItemView[],
+): { title: string; subtitle: string } {
+  if (mode === "order") {
+    const next = auto.find((a) => a.next)?.model ?? null;
+    return {
+      title: next ? `Next: ${next}` : "No model ready right now",
+      subtitle:
+        "Choose Central API as the model and it uses the first one here with quota left. Drag or use the arrow keys to change the order.",
+    };
+  }
+  const next = rows.find((r) => r.next)?.model ?? null;
+  return {
+    title: next ? `Next: ${next}` : "No model ready right now",
+    subtitle:
+      "Choose Central API as the model and it uses the one with the highest score that can answer. A chat stays on its model.",
+  };
 }
 
 /** Most recent `checkedAt` timestamp across all entries, or null when none has been checked. */

@@ -301,7 +301,7 @@ fn connecting_saves_the_key_apart_and_puts_a_model_in_auto() {
     assert_eq!(auto[0].model, "m1");
     let ids: Vec<String> = s.router.picker_models().into_iter().map(|m| m.id).collect();
     assert_eq!(ids, ["auto", "alpha/plain", "alpha/m1"]);
-    assert_eq!(s.router.context_window("alpha/m1"), Some(8192));
+    assert_eq!(s.router.context_window("alpha/m1"), Some(131072));
     assert_eq!(s.router.context_window("auto"), Some(8192));
 
     s.router.remove_provider("alpha").unwrap();

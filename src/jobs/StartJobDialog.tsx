@@ -65,7 +65,7 @@ export const DEFAULT_ROSTER_PRESETS: RosterPresetOption[] = [
   },
   {
     id: "api-providers-squad",
-    name: "API providers squad",
+    name: "Central API squad",
     orchestratorProvider: "claudeCode",
     orchestratorModel: "opus",
     workers: [

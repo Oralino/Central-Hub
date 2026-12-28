@@ -93,7 +93,7 @@ export function CompressionView() {
           </div>
         </section>
         <p className="px-2 text-xs text-text-muted">
-          Used only for API providers. Your Claude, Codex and Antigravity plans and local models aren&apos;t changed.
+          Used only for Central API. Your Claude, Codex and Antigravity plans and local models aren&apos;t changed.
         </p>
       </div>
     </div>

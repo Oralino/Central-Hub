@@ -7,6 +7,7 @@ import { useNow } from "../lib/useNow";
 import { api as usageApi } from "../usage/client";
 import { planLimits, resetShort, usedLevel, windowsOf, type PlanLimit } from "../usage/pace";
 import { PROVIDER_META, type RosterPreset } from "../roster/api";
+import { parseRouterModel } from "../providers/display";
 import { NO_TEAM, canDo, chatHelpers } from "../roster/team";
 import { useTeamStatus } from "../roster/useTeamStatus";
 import {
@@ -305,7 +306,7 @@ function TeamSection({ team: t }: { team: NewChatTeam }) {
                         model={a.model}
                         label={PROVIDER_META[a.provider].label}
                         name={a.count > 1 ? `${a.role} ×${a.count}` : a.role}
-                        detail={`${canDo(a)}, ${a.model}`}
+                        detail={`${canDo(a)}, ${a.provider === "router" ? parseRouterModel(a.model).modelName : a.model}`}
                         trail={
                           statuses?.has(a.id) ? (
                             <span className="flex items-center gap-1.5 text-[11px] text-text-muted">

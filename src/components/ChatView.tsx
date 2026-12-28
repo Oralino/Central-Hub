@@ -106,6 +106,7 @@ import {
   ProviderMark,
   Segmented,
   StatusDot,
+  providerName,
   useMenuClose,
   useToast,
 } from "../ui";
@@ -345,16 +346,18 @@ export default function ChatView({
       : undefined;
   const leadProvider: string = chat
     ? activeRouter
-      ? (activeRouter.entryId ?? "auto")
+      ? (activeRouter.entryId ?? "router")
       : (activeSource ?? transcript?.tool ?? chat.tool)
     : pickedRouter
-      ? (pickedRouter.entryId ?? "auto")
+      ? (pickedRouter.entryId ?? "router")
       : (newChat.picks.source ?? newChat.picks.tool);
   const leadLabel = chat
     ? activeRouter
       ? activeRouter.modelName
       : activeModelLabel
-    : (newChat.family?.label ?? pickedRouter?.modelName ?? newChat.picks.model);
+    : pickedRouter
+      ? pickedRouter.modelName
+      : (newChat.family?.label ?? newChat.picks.model);
   useEffect(() => {
     onLeadChange?.(leadLabel ? { provider: leadProvider, label: leadLabel } : null);
   }, [onLeadChange, leadProvider, leadLabel]);
@@ -1705,8 +1708,11 @@ ${d}`
               {activeRouter ? (
                 <>
                   <ProviderMark
-                    provider={activeRouter.entryId ?? "auto"}
-                    name={activeRouterGroup?.name ?? activeRouter.entryId ?? "Auto"}
+                    provider={activeRouter.entryId ?? "router"}
+                    name={
+                      activeRouterGroup?.name ??
+                      (activeRouter.entryId ? providerName(activeRouter.entryId) : "Central API")
+                    }
                     size="sm"
                   />
                   {activeRouter.modelName}

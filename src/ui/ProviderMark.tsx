@@ -32,6 +32,7 @@ export type Provider =
   | "freellm"
   | "freeLlmApi"
   | "hub"
+  | "router"
   | "google"
   | "openrouter"
   | "cloudflare"
@@ -94,6 +95,7 @@ const LOGO: Record<Provider, Logo> = {
   freellm: color("freellm", "FreeLLM"),
   freeLlmApi: color("freellm", "FreeLLM"),
   hub: dual("hub", "Hub"),
+  router: dual("hub", "Central API"),
   google: color("google", "Google AI Studio"),
   openrouter: dual("openrouter", "OpenRouter"),
   cloudflare: color("cloudflare", "Cloudflare"),
@@ -146,6 +148,9 @@ const LOGO: Record<Provider, Logo> = {
 const ALIAS: Record<string, Provider> = {
   claudecode: "claudeCode",
   hub: "hub",
+  router: "router",
+  centralapi: "router",
+  apiproviders: "router",
   claude: "claude",
   anthropicapi: "anthropicApi",
   anthropic: "anthropicApi",

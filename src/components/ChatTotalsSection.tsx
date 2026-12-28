@@ -8,7 +8,7 @@ import { formatMb, formatTokens, formatUsd } from "../lib/format";
 import { formatDuration } from "../lib/time";
 import { chatRam, useRamNow } from "../ram/useRam";
 import { parseRouterModel } from "../providers/display";
-import { LedgerRow, ProviderMark, toProvider } from "../ui";
+import { LedgerRow, ProviderMark, providerName, toProvider } from "../ui";
 import { WholeChat } from "./ChatContextCard";
 
 /** The peak RAM the chat's last finished reply reported, scanning back without copying. */
@@ -179,7 +179,11 @@ const ChatTotalsRow = memo(function ChatTotalsRow({
               return (
                 <li key={`${m.tool}:${m.source}:${m.model}`} className="flex min-w-0 items-center gap-2">
                   {router ? (
-                    <ProviderMark provider={router.entryId ?? "auto"} name={router.entryId ?? "Auto"} size="sm" />
+                    <ProviderMark
+                      provider={router.entryId ?? "router"}
+                      name={router.entryId ? providerName(router.entryId) : "Central API"}
+                      size="sm"
+                    />
                   ) : provider ? (
                     <ProviderMark provider={provider} size="sm" />
                   ) : (

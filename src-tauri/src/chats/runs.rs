@@ -2807,7 +2807,7 @@ fn router_source(models: &[crate::routing::PickerModel], codex: bool) -> LocalSo
         hint: "your keys".into(),
         note: models
             .is_empty()
-            .then(|| "No models yet. Add a key on the API providers page.".into()),
+            .then(|| "No models yet. Add a key on the Central API page.".into()),
         engines,
         tools_note: None,
         model_details: models
@@ -3264,7 +3264,7 @@ pub fn plan_new_local(
     };
     if engine == Engine::Codex {
         if source != crate::routing::SOURCE {
-            return Err("Only API provider models can run on Codex.".into());
+            return Err("Only Central API models can run on Codex.".into());
         }
         let (cmd, parser) = codex_run(
             roots,
@@ -5237,7 +5237,7 @@ fn codex_resume_switch(
     let router = match source {
         None => None,
         Some(crate::routing::SOURCE) => Some(model),
-        Some(_) => return Err("Only API provider models can run on Codex.".into()),
+        Some(_) => return Err("Only Central API models can run on Codex.".into()),
     };
     // The thread's running total so far is taken off what the turn ends with. Without the file
     // there is no total, and Codex couldn't resume it.

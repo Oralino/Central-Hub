@@ -35,7 +35,7 @@ export function memberNote(a: AgentSpec, status: MemberStatus | null): { text: s
   if (PROVIDER_META[a.provider].billed) return { text: "$ per use", warn: false };
   if (status.quotaLeft !== null) return { text: `${Math.round(status.quotaLeft)}% quota left`, warn: false };
   if (a.provider === "ollama" || a.provider === "strata") return { text: "On this PC", warn: false };
-  if (a.provider === "router") return { text: "API providers", warn: false };
+  if (a.provider === "router") return { text: "Central API", warn: false };
   return { text: a.provider === "freeLlmApi" ? "Free gateway" : "Ready", warn: false };
 }
 

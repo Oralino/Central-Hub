@@ -205,7 +205,7 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "set_api_auto"
         | "set_api_compression"
         | "set_api_limits"
-        | "set_api_routing" => Desktop("API providers and their keys are set on the PC."),
+        | "set_api_routing" => Desktop("Central API and its keys are set on the PC."),
 
         // Settings, keys, tools, extensions and updates change what runs on the PC.
         "get_settings"

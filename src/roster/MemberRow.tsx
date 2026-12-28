@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { parseRouterModel } from "../providers/display";
 import { EFFORT_LABELS, isOrchestratorAgent, type AgentSpec, type MemberStatus } from "./api";
 import { canDo, inChats, kindLabel, memberNote } from "./team";
-import { ExpandRow, Icon, ProviderMark, Toggle, toProvider } from "../ui";
+import { ExpandRow, Icon, ProviderMark, Toggle, providerName, toProvider } from "../ui";
 
 export function MemberRow({
   agent,
@@ -53,7 +53,11 @@ export function MemberRow({
     >
       <span className="flex items-center gap-3">
         {router ? (
-          <ProviderMark provider={router.entryId ?? "auto"} name={router.entryId ?? "Auto"} size="sm" />
+          <ProviderMark
+            provider={router.entryId ?? "router"}
+            name={router.entryId ? providerName(router.entryId) : "Central API"}
+            size="sm"
+          />
         ) : (
           provider && <ProviderMark provider={provider} size="sm" />
         )}
@@ -65,7 +69,7 @@ export function MemberRow({
           <span className="truncate text-[12px] text-text-muted">
             {isLead ? "Splits the work" : `${kindLabel(agent)}, ${canDo(agent).toLowerCase()}`}
           </span>
-          <span className="truncate text-[12px] text-text-muted" title={agent.model}>
+          <span className="truncate text-[12px] text-text-muted" title={router ? router.modelName : agent.model}>
             <span className="font-mono text-text-secondary">{router ? router.modelName : agent.model}</span>, {effort}{" "}
             effort
           </span>

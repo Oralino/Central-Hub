@@ -1,10 +1,11 @@
-// API providers page (T-193): manage API provider keys, models and Auto fallback order.
+// API providers page (T-193, T-195): manage API provider keys, models and Central API routing.
 // Mirrors ExtensionsView in layout and keyboard navigation, with a master-detail split that
 // overlays the list at narrow widths (900px) so every control stays usable.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button, Callout, EmptyState, Icon, SectionHeader, Segmented, inputClass, useToast } from "../ui";
-import { errorText, type ApiProvidersSnapshot, type EntryView } from "./api";
-import { AddAutoModelDialog, AutoOrderView } from "./AutoOrderView";
+import { errorText, type ApiProvidersSnapshot, type ApiRoutingMode, type EntryView } from "./api";
+import { AddAutoModelDialog } from "./AutoOrderView";
+import { CentralApiView } from "./CentralApiView";
 import { CompressionView } from "./CompressionView";
 import { api } from "./client";
 import { formatClockTime, latestCheckedAt, type QuotaRange } from "./display";
@@ -38,6 +39,7 @@ function flipped<T>(set: ReadonlySet<T>, key: T): Set<T> {
 /** Main API providers screen mounted by App.tsx for the "providers" sidebar view. */
 export default function ApiProvidersView() {
   const [tab, setTab] = useState<Tab>("providers");
+  const [routingMode, setRoutingMode] = useState<ApiRoutingMode>("best");
   const [quotaRange, setQuotaRange] = useState<QuotaRange>("today");
   const [snapshot, setSnapshot] = useState<ApiProvidersSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -290,15 +292,15 @@ export default function ApiProvidersView() {
   return (
     <main data-area="chat" className="@container relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg">
       <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1.5 border-b border-line px-6 py-2">
-        <h1 className="text-title text-text">API providers</h1>
+        <h1 className="text-title text-text">Central API</h1>
         <Segmented
           size="sm"
-          aria-label="API providers view"
+          aria-label="Central API view"
           value={tab}
           onChange={setTab}
           options={[
             { value: "providers", label: "Providers" },
-            { value: "auto", label: "Auto order" },
+            { value: "auto", label: "Routing" },
             { value: "quota", label: "Quota" },
             { value: "compression", label: "Compression" },
           ]}
@@ -330,7 +332,7 @@ export default function ApiProvidersView() {
                 { value: "30d", label: "30 days" },
               ]}
             />
-          ) : tab === "compression" ? null : (
+          ) : tab === "compression" ? null : routingMode === "order" ? (
             <Button
               size="sm"
               icon="plus"
@@ -340,7 +342,7 @@ export default function ApiProvidersView() {
             >
               Add model
             </Button>
-          )}
+          ) : null}
         </div>
       </header>
 
@@ -358,12 +360,14 @@ export default function ApiProvidersView() {
               </Button>
             </Callout>
           ) : !snapshot ? (
-            <p className="text-text-muted">Loading Auto order</p>
+            <p className="text-text-muted">Loading Central API</p>
           ) : (
-            <AutoOrderView
+            <CentralApiView
               entries={entries}
               auto={auto}
+              initialMode={routingMode}
               onChanged={() => void load(true)}
+              onModeChange={setRoutingMode}
               onOpenAdd={() => setAddModelOpen(true)}
               onShowProviders={() => setTab("providers")}
             />
@@ -452,7 +456,7 @@ export default function ApiProvidersView() {
                         {entries.length === 0 && !filtering ? (
                           <EmptyState icon="plug" title="No API providers connected yet">
                             Pick a provider below to add a key. Its switched-on models show up in chats, rosters and
-                            Auto order.
+                            Central API.
                           </EmptyState>
                         ) : filteredAdded.length > 0 ? (
                           <section>

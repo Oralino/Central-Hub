@@ -152,7 +152,7 @@ const mockStatuses: ProviderStatus[] = [
   },
   {
     id: "router",
-    label: "API providers",
+    label: "Central API",
     kind: "api",
     available: true,
     configured: true,

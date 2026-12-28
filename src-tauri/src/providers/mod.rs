@@ -738,7 +738,7 @@ fn router_status() -> ProviderStatus {
         available,
         configured: available,
         masked_key: None,
-        detail: (!available).then(|| "Add a key on the API providers page.".into()),
+        detail: (!available).then(|| "Add a key on the Central API page.".into()),
         models: Vec::new(),
     }
 }

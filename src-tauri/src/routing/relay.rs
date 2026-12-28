@@ -55,7 +55,7 @@ pub struct Relay {
 impl Relay {
     /// Binds `127.0.0.1:0` and starts the accept thread. The thread lives as long as the app.
     pub fn start(router: Arc<Router>) -> Result<Relay, String> {
-        let failed = |e: std::io::Error| format!("Couldn't start the API provider relay: {e}");
+        let failed = |e: std::io::Error| format!("Couldn't start the Central API relay: {e}");
         let listener = TcpListener::bind("127.0.0.1:0").map_err(failed)?;
         let port = listener.local_addr().map_err(failed)?.port();
         let tokens = Tokens::default();

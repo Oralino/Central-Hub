@@ -1,10 +1,12 @@
-// In-memory stand-in for the T-193 API providers commands in `npm run dev` without Tauri.
-// Exposes realistic catalog entries, keys, stepped model lists and live `api-providers-changed`
-// notifications so the page, Auto order and model menu stay in sync while developing.
+// In-memory stand-in for the T-193 / T-195 API providers commands in `npm run dev` without Tauri.
+// Exposes realistic catalog entries, keys, stepped model lists, Central API ranking and live
+// `api-providers-changed` notifications so the page, Central API tab and model menu stay in sync.
 import type { LocalSource } from "../chats/api";
 import type {
   ApiProvidersSnapshot,
   ApiQuotaSnapshot,
+  ApiRankingSnapshot,
+  ApiRoutingMode,
   AutoItemInput,
   AutoItemView,
   CatalogProvider,
@@ -19,8 +21,9 @@ import type {
   QuotaKeyView,
   QuotaLimit,
   QuotaModelView,
+  RankingRow,
 } from "./api";
-import { formatContextWindow } from "./display";
+import { canRankingRowAnswer, formatContextWindow } from "./display";
 
 const pause = <T>(v: T, ms = 110) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 const pauseReject = (msg: string, ms = 220) => new Promise<never>((_, rej) => setTimeout(() => rej(msg), ms));
@@ -564,6 +567,76 @@ let mockAuto: AutoItemInput[] = [
   { entryId: "openrouter", model: "qwen/qwen3-coder:free", enabled: true },
 ];
 
+let mockRoutingMode: ApiRoutingMode = "best";
+
+/** Sample quality, reliability, speed and quotaLeft shares for devMock ranking rows. */
+const MOCK_METRICS: Record<
+  string,
+  { quality: number | null; reliability: number | null; speed: number | null; quotaLeft: number | null }
+> = {
+  "google/gemini-3.5-flash": { quality: 0.9, reliability: 0.8, speed: 0.5, quotaLeft: 0.72 },
+  "cloudflare/@cf/openai/gpt-oss-120b": { quality: 0.6, reliability: 0.98, speed: 0.95, quotaLeft: 0.8 },
+  "openrouter/qwen/qwen3-coder:free": { quality: 0.74, reliability: null, speed: null, quotaLeft: 0.9 },
+  "google/gemini-3.1-flash-lite": { quality: 0.95, reliability: 0.95, speed: 0.6, quotaLeft: 0.05 },
+  "google/gemma-4-27b-it": { quality: null, reliability: 0.9, speed: 0.7, quotaLeft: null },
+  "nvidia/nemotron-3-super-120b": { quality: 0.82, reliability: 0.91, speed: 0.66, quotaLeft: null },
+  "cerebras/qwen-3.5-480b": { quality: 0.8, reliability: 0.7, speed: 0.88, quotaLeft: null },
+  "openrouter/deepseek/deepseek-r1:free": { quality: 0.81, reliability: 0.84, speed: 0.42, quotaLeft: 0.65 },
+  "openrouter/meta-llama/llama-4-maverick:free": { quality: 0.72, reliability: 0.88, speed: 0.62, quotaLeft: 0.65 },
+  "cloudflare/@cf/meta/llama-4-scout-17b": { quality: 0.54, reliability: 0.96, speed: 0.92, quotaLeft: 0.8 },
+  "pollinations/openai-fast": { quality: 0.52, reliability: 0.85, speed: 0.76, quotaLeft: null },
+};
+
+/** Computes T-195 ranking rows for the active mode (Best or Fastest) from live mock entries/models. */
+function buildMockRankingRows(mode: "best" | "fastest"): RankingRow[] {
+  const [wQ, wR, wS] = mode === "fastest" ? [0.15, 0.25, 0.6] : [0.5, 0.3, 0.2];
+  const rows: RankingRow[] = [];
+  for (const rawEntry of mockEntries) {
+    const entry = recomputeEntry(rawEntry);
+    if (!entry.enabled || entry.state === "off") continue;
+    const enabledModels = (mockModels.get(entry.id) ?? []).filter((m) => m.enabled);
+    for (let i = 0; i < enabledModels.length; i++) {
+      const m = enabledModels[i];
+      const key = `${entry.id}/${m.id}`;
+      const preset = MOCK_METRICS[key] ?? {
+        quality: i % 5 === 0 ? null : Math.max(0.32, 0.68 - i * 0.03),
+        reliability: i % 4 === 0 ? null : Math.max(0.6, 0.9 - (i % 5) * 0.05),
+        speed: i % 4 === 0 ? null : Math.max(0.45, 0.82 - (i % 6) * 0.06),
+        quotaLeft: null,
+      };
+      const q = preset.quality ?? 0.35;
+      const r = preset.reliability ?? 0.5;
+      const s = preset.speed ?? 0.5;
+      const quotaFactor =
+        preset.quotaLeft !== null && preset.quotaLeft < 0.2 ? 0.5 + 0.5 * (Math.max(0, preset.quotaLeft) / 0.2) : 1;
+      const score = (wQ * q + wR * r + wS * s) * quotaFactor;
+      rows.push({
+        entryId: entry.id,
+        entryName: entry.name,
+        model: m.id,
+        quality: preset.quality,
+        reliability: preset.reliability,
+        speed: preset.speed,
+        quotaLeft: preset.quotaLeft,
+        score,
+        state: entry.state,
+        detail: entry.detail,
+        retryAt: entry.retryAt,
+        next: false,
+      });
+    }
+  }
+  rows.sort((a, b) => {
+    const aOk = canRankingRowAnswer(a) ? 0 : 1;
+    const bOk = canRankingRowAnswer(b) ? 0 : 1;
+    if (aOk !== bOk) return aOk - bOk;
+    return b.score - a.score;
+  });
+  const firstAnswerable = rows.find(canRankingRowAnswer);
+  if (firstAnswerable) firstAnswerable.next = true;
+  return rows;
+}
+
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((fn) => fn());
 let keySeq = 10;
@@ -640,14 +713,16 @@ function defaultModelsFor(id: string): ProviderModel[] {
 /** Builds the `router` LocalSource for `src/chats/devMock.ts` from the live mock state. */
 export function mockRouterSource(): LocalSource {
   const activeEntries = mockEntries.filter((e) => e.enabled && e.state !== "off");
-  const autoViews = buildAutoViews();
-  const nextAuto = autoViews.find((a) => a.next);
+  const nextModel =
+    mockRoutingMode === "order"
+      ? (buildAutoViews().find((a) => a.next)?.model ?? null)
+      : (buildMockRankingRows(mockRoutingMode).find((r) => r.next)?.model ?? null);
   const models: LocalSource["models"] = [];
   const modelDetails: Record<string, string> = {};
 
-  if (activeEntries.length > 0 && autoViews.some((a) => a.enabled)) {
-    models.push({ id: "auto", label: "Auto", efforts: [] });
-    if (nextAuto) modelDetails.auto = `now ${nextAuto.model}`;
+  if (activeEntries.length > 0) {
+    models.push({ id: "auto", label: "Central API", efforts: [] });
+    if (nextModel) modelDetails.auto = `now ${nextModel}`;
   }
 
   for (const entry of activeEntries) {
@@ -667,7 +742,7 @@ export function mockRouterSource(): LocalSource {
 
   return {
     id: "router",
-    label: "API providers",
+    label: "Central API",
     hint: "api",
     models,
     note: models.length === 0 ? "No API providers connected." : null,
@@ -842,6 +917,20 @@ export const setApiModels = (id: string, models: string[], enabled: boolean): Pr
 
 export const setApiAuto = (items: AutoItemInput[]): Promise<void> => {
   mockAuto = clone(items);
+  notify();
+  return pause(undefined);
+};
+
+export const apiRanking = (): Promise<ApiRankingSnapshot> => {
+  const qualityAt = now - 3 * HOUR_MS;
+  if (mockRoutingMode === "order") {
+    return pause(clone({ mode: "order" as const, rows: [], qualityAt }));
+  }
+  return pause(clone({ mode: mockRoutingMode, rows: buildMockRankingRows(mockRoutingMode), qualityAt }));
+};
+
+export const setApiRouting = (mode: ApiRoutingMode): Promise<void> => {
+  mockRoutingMode = mode;
   notify();
   return pause(undefined);
 };

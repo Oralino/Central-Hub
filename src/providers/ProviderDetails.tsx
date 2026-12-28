@@ -322,8 +322,8 @@ function AddedProviderPanel({
         onCancel={() => setConfirmRemove(false)}
       >
         {entry.keyless
-          ? `Its settings are deleted and its models are removed from Auto order.`
-          : `Its ${entry.keys.length === 1 ? "key is" : "keys are"} deleted from Windows Credential Manager and its models are removed from Auto order.`}
+          ? `Its settings are deleted and its models are removed from Central API.`
+          : `Its ${entry.keys.length === 1 ? "key is" : "keys are"} deleted from Windows Credential Manager and its models are removed from Central API.`}
       </ConfirmDialog>
     </div>
   );

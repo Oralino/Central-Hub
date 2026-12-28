@@ -162,7 +162,7 @@ function ProviderQuotaDetails({
                           {m.model}
                         </div>
                         {blockedText && (
-                          <div className="mt-0.5 text-xs text-warning">Auto skips it until {blockedText}</div>
+                          <div className="mt-0.5 text-xs text-warning">Central API skips it until {blockedText}</div>
                         )}
                       </div>
                       <div className="min-w-0 @xl:flex-1">
@@ -195,7 +195,7 @@ function ProviderQuotaDetails({
       {showLimits && (
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
           <p className="text-xs text-text-muted">
-            Limits are learned from the provider&apos;s answers. Auto moves on when one is reached.
+            Limits are learned from the provider&apos;s answers. Central API moves on when one is reached.
           </p>
           <Button size="sm" onClick={onOpenLimit}>
             Set a limit

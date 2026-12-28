@@ -25,7 +25,7 @@ use crate::providers::credentials::{CredentialStore, WindowsCredentialStore};
 
 /// The chat source and roster provider of the router.
 pub const SOURCE: &str = "router";
-pub const LABEL: &str = "API providers";
+pub const LABEL: &str = "Central API";
 /// The model that moves on to the next provider when one is out.
 pub const AUTO: &str = "auto";
 /// What the owner sees for `auto` (T-195).
@@ -465,7 +465,7 @@ fn shared_relay() -> Result<Arc<relay::Relay>, String> {
     if let Some(relay) = slot.as_ref() {
         return Ok(Arc::clone(relay));
     }
-    let router = shared().ok_or("API providers aren't ready yet.")?;
+    let router = shared().ok_or("Central API isn't ready yet.")?;
     let relay = Arc::new(relay::Relay::start(router)?);
     *slot = Some(Arc::clone(&relay));
     Ok(relay)

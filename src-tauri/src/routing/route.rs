@@ -544,7 +544,7 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
         if picked.is_empty() {
             return Err((
                 404,
-                "Central API has no switched-on model that fits this request. Check the API providers page."
+                "Central API has no switched-on model that fits this request. Check the Central API page."
                     .into(),
             ));
         }
@@ -568,7 +568,7 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
         if rows.is_empty() {
             return Err((
                 404,
-                "Central API has no model switched on. Set its order on the API providers page."
+                "Central API has no model switched on. Set its order on the Central API page."
                     .into(),
             ));
         }
@@ -583,7 +583,7 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
             .ok_or((404, "The router doesn't know this provider.".to_string()))?;
         let entry = data.entry(id).filter(|e| e.enabled).ok_or((
             404,
-            format!("{} isn't switched on in API providers.", provider.name),
+            format!("{} isn't switched on in Central API.", provider.name),
         ))?;
         if model.is_empty() {
             return Err((404, "Pick a model from the list.".into()));

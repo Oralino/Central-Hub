@@ -1,6 +1,6 @@
-// Auto order tab of the API providers page (T-193): ordered list of fallback models tried when
-// the owner picks Auto, with drag and keyboard reordering, on/off switches, removal, and a
-// searchable "Add model" picker dialog over all switched-on models.
+// Manual order list for the Central API tab ("My order", T-193 / T-195): ordered list of fallback
+// models tried when the owner chooses My order, with drag and keyboard reordering, on/off switches,
+// removal, and a searchable "Add model" picker dialog over all switched-on models.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   Badge,
@@ -22,16 +22,19 @@ import { autoStatusText, formatContextWindow, providerStateStatus } from "./disp
 
 const PICKER_STEP = 40;
 
-/** Ordered Auto fallback list with drag-and-drop, keyboard reordering, switches and removal. */
+/** Ordered manual fallback list with drag-and-drop, keyboard reordering, switches and removal. */
 export function AutoOrderView({
   entries,
   auto,
+  hideHeader = false,
   onChanged,
   onOpenAdd,
   onShowProviders,
 }: {
   entries: EntryView[];
   auto: AutoItemView[];
+  /** True when CentralApiView already renders the shared headline and mode switcher above. */
+  hideHeader?: boolean;
   onChanged: () => void;
   onOpenAdd: () => void;
   onShowProviders: () => void;
@@ -108,11 +111,11 @@ export function AutoOrderView({
 
   if (auto.length === 0) {
     return (
-      <div className="mx-auto flex max-w-400 flex-col gap-4">
+      <div className={hideHeader ? "flex flex-col gap-4" : "mx-auto flex max-w-400 flex-col gap-4"}>
         {error && <Callout tone="danger">{error}</Callout>}
         <EmptyState
           icon="plug"
-          title="No models in Auto order"
+          title="No models in your order"
           action={
             entries.length === 0 ? (
               <Button size="sm" onClick={onShowProviders}>
@@ -127,24 +130,26 @@ export function AutoOrderView({
         >
           {entries.length === 0
             ? "Connect an API provider first. Each connected provider adds one of its models here automatically."
-            : "Add a switched-on model so Auto knows which provider and model to try first."}
+            : "Add a switched-on model so Central API knows which provider and model to try first."}
         </EmptyState>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto flex max-w-400 flex-col gap-4">
+    <div className={hideHeader ? "flex flex-col gap-4" : "mx-auto flex max-w-400 flex-col gap-4"}>
       {error && <Callout tone="danger">{error}</Callout>}
-      <div className="flex flex-col gap-1">
-        <h2 className="text-xl font-normal text-text">
-          {nextItem ? `Next: ${nextItem.model}` : "No model ready right now"}
-        </h2>
-        <p className="text-xs text-text-secondary">
-          Choose Auto as the model and Central uses the first one here with quota left. Drag or use the arrow keys to
-          change the order.
-        </p>
-      </div>
+      {!hideHeader && (
+        <div className="flex flex-col gap-1">
+          <h2 className="text-xl font-normal text-text">
+            {nextItem ? `Next: ${nextItem.model}` : "No model ready right now"}
+          </h2>
+          <p className="text-xs text-text-secondary">
+            Choose Central API as the model and it uses the first one here with quota left. Drag or use the arrow keys
+            to change the order.
+          </p>
+        </div>
+      )}
 
       <span className="sr-only" aria-live="polite">
         {liveMove}
@@ -221,14 +226,14 @@ export function AutoOrderView({
                 <Toggle
                   checked={item.enabled}
                   onChange={(v) => toggleRow(index, v)}
-                  aria-label={`Use ${item.model} (${providerName}) in Auto order`}
+                  aria-label={`Use ${item.model} (${providerName}) in Central API`}
                 />
                 <Button
                   variant="ghost"
                   size="sm"
                   iconOnly
                   icon="x"
-                  aria-label={`Remove ${item.model} from Auto order`}
+                  aria-label={`Remove ${item.model} from your order`}
                   onClick={() => removeRow(index)}
                 />
               </div>
@@ -243,7 +248,7 @@ export function AutoOrderView({
   );
 }
 
-/** Searchable modal picker of all switched-on models across connected providers to append to Auto order. */
+/** Searchable modal picker of all switched-on models across connected providers to append to My order. */
 export function AddAutoModelDialog({
   open,
   entries,
@@ -332,7 +337,7 @@ export function AddAutoModelDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Add model to Auto order"
+      title="Add model to your order"
       description="Pick any switched-on model from your connected providers."
       size="md"
       footer={
@@ -365,7 +370,7 @@ export function AddAutoModelDialog({
           <p className="py-4 text-xs text-text-muted">
             {query.trim()
               ? `No switched-on models match "${query.trim()}".`
-              : "Every switched-on model is already in Auto order, or no models are turned on."}
+              : "Every switched-on model is already in your order, or no models are turned on."}
           </p>
         ) : (
           <div className="flex flex-col divide-y divide-line">

@@ -4,6 +4,7 @@
 import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { openArtifact } from "../artifacts/store";
 import { formatMb } from "../lib/format";
+import { parseRouterModel } from "../providers/display";
 import { agentRam, useRamNow } from "../ram/useRam";
 import type { StepSkip } from "../review/api";
 import type { RouteInfo } from "../settings/api";
@@ -56,7 +57,8 @@ export function TaskPanel({
 
   const agent = job.agents.find((a) => a.id === task.assigneeId);
   const who = task.assigneeRole || agent?.role || "The agent";
-  const provider = toProvider(agent?.provider ?? "");
+  const routerEntry = agent?.provider === "router" ? parseRouterModel(agent.model).entryId : null;
+  const provider = toProvider(routerEntry ?? agent?.provider ?? "");
   const held = task.held === true;
   const active = isJobActive(job) && (task.status === "running" || task.status === "blocked");
   const onIt = active && agent?.status === "running" && agent.currentTaskId === task.id;
@@ -272,7 +274,11 @@ function TaskFacts({ task, agent, ramMb }: { task: Task; agent?: AgentState; ram
   ].filter(Boolean);
   return (
     <span className="min-w-0 wrap-anywhere text-text-muted" title={task.routedBy?.reason}>
-      <span className="font-mono">{[task.id, agent?.model].filter(Boolean).join(", ")}</span>
+      <span className="font-mono">
+        {[task.id, agent && (agent.provider === "router" ? parseRouterModel(agent.model).modelName : agent.model)]
+          .filter(Boolean)
+          .join(", ")}
+      </span>
       {parts.length > 0 && `, ${parts.join(", ")}`}
     </span>
   );
