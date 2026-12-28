@@ -83,8 +83,7 @@ jobs:
       - name: Install npm packages
         run: npm ci
 
-      - name: Rust version from rust-toolchain.toml
-        run: rustup toolchain install
+      - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
         with:

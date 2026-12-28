@@ -34,8 +34,6 @@ pub enum ProviderKind {
     Strata,
     Antigravity,
     FreeLlmApi,
-    /// Central's own API router (T-193); models are `auto` or `<provider>/<model>`.
-    Router,
 }
 
 /// Execution harness used by an agent.

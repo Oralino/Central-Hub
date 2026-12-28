@@ -95,16 +95,6 @@ pub struct ModelFamily {
     pub label: String,
     /// Thinking levels on offer, low to high; empty when the model has none.
     pub efforts: Vec<Effort>,
-    /// The heading the picker puts it under: the API router's provider (T-193).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub group: Option<ModelGroup>,
-}
-
-/// A heading inside one picker source.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct ModelGroup {
-    pub id: String,
-    pub name: String,
 }
 
 impl ModelFamily {
@@ -153,7 +143,6 @@ pub fn parse_models(text: &str) -> Vec<ModelFamily> {
                 id: fid.to_string(),
                 label: flabel.to_string(),
                 efforts: level.into_iter().collect(),
-                group: None,
             }),
         }
     }

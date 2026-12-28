@@ -4,9 +4,8 @@
 // stays the source of truth for the state. Providers without a creature fall back to their
 // ProviderMark on a neutral circle. The sprite strips in src/assets/mascots/ are original artwork.
 import type { CSSProperties } from "react";
-import { parseRouterModel } from "../providers/display";
 import { Icon } from "./icons";
-import { ProviderMark, providerName, toProvider } from "./ProviderMark";
+import { ProviderMark, toProvider } from "./ProviderMark";
 import type { Status } from "./StatusDot";
 
 export type Creature =
@@ -71,15 +70,14 @@ const MOOD: Record<Status, Mood> = {
 
 /** Which creature stands for an agent: Claude Code by model tier, Antigravity the star, Ollama the llama. */
 export function creatureFor(provider: string, model = ""): Creature | null {
-  if (provider === "router") return null;
   const p = toProvider(provider);
   const m = model.toLowerCase();
-  if (p === "antigravity" || (p === null && m.includes("gemini"))) return "gemini";
+  if (p === "antigravity" || m.includes("gemini")) return "gemini";
   if (p === "ollama") return "ollama";
   if (p === "codex" || p === "openAi") return "codex";
   if (p === "strata") return "strata";
   if (p === "freellm" || p === "freeLlmApi") return "freellm";
-  if (p === "claudeCode" || p === "claude" || p === "anthropicApi" || (p === null && m.includes("claude"))) {
+  if (p === "claudeCode" || p === "claude" || p === "anthropicApi" || m.includes("claude")) {
     if (m.includes("opus")) return "claude-opus";
     if (m.includes("sonnet")) return "claude-sonnet";
     if (m.includes("haiku")) return "claude-haiku";
@@ -91,36 +89,26 @@ export function creatureFor(provider: string, model = ""): Creature | null {
 export function MascotAvatar({
   creature,
   provider,
-  model,
   status,
   label,
 }: {
   creature: Creature | null;
   /** Used for the logo fallback when there is no creature. */
   provider?: string;
-  /** Model id used to pick the sub-provider mark when `provider` is `"router"`. */
-  model?: string;
   /** Picks the mood: running works, review and failed wait, done is happy, idle and queued sleep. */
   status: Status;
   /** Accessible name, e.g. "Claude Code, running". */
   label: string;
 }) {
   if (!creature) {
-    const routerEntry = provider === "router" && model ? parseRouterModel(model).entryId : null;
-    const mark = routerEntry ?? (provider ? toProvider(provider) : null);
+    const mark = provider ? toProvider(provider) : null;
     return (
       <span
         role="img"
         aria-label={label}
         className="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-raised ring-1 ring-line ring-inset"
       >
-        {mark ? (
-          <ProviderMark provider={mark} name={routerEntry ? providerName(routerEntry) : undefined} />
-        ) : provider === "router" ? (
-          <ProviderMark provider="router" name="Central API" />
-        ) : (
-          <Icon name="robot" size={16} className="text-text-muted" />
-        )}
+        {mark ? <ProviderMark provider={mark} /> : <Icon name="robot" size={16} className="text-text-muted" />}
       </span>
     );
   }

@@ -71,7 +71,6 @@ See how much of each plan is used, when it resets, and whether you are on pace t
 | **Needs you** | One list of every approval, question and blocked task |
 | **Shared rules** | Your `CLAUDE.md` and `AGENTS.md` reach every agent, whichever tool it runs on |
 | **Extensions** | MCP servers, plugins, skills and agents of your tools in one place, with a preview and a backup before each change |
-| **Central API** | One model that picks the best of your API providers that can answer, and moves on when one runs out or goes silent |
 | **Local models** | Load and unload models, and see the memory they use |
 | **Themes** | Dark, warm dark, charcoal and light, or your own with an image or video background, as in these pictures |
 
@@ -102,14 +101,14 @@ You need Windows 10 or 11 (64-bit) and at least one agent, API key or local mode
 | Type | Providers |
 |---|---|
 | **Agents you log in to** | Claude Code, Codex, Antigravity |
-| **APIs** | Anthropic, OpenAI, and 133 more providers through Central API, with your own keys |
+| **APIs** | Anthropic, OpenAI, FreeLLMAPI |
 | **Local models** | Ollama, Strata |
 
 A build job can be led by Claude Code, Antigravity, or an API or local model. Codex can write and review in one, but not lead it, and the OpenAI API can't be a worker yet. API keys are kept in Windows Credential Manager, never in files or logs.
 
 ## Build from source
 
-Central is built with [Tauri 2](https://tauri.app) (Rust), React, TypeScript and Tailwind CSS. You need Node 22, [rustup](https://rustup.rs) (it installs the right Rust version by itself) and the Visual Studio C++ Build Tools.
+Central is built with [Tauri 2](https://tauri.app) (Rust), React, TypeScript and Tailwind CSS. You need Node 22, stable Rust (MSVC) and the Visual Studio C++ Build Tools.
 
 ```
 npm install

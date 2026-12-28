@@ -3,14 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-- [T-193 Central's own API router](tickets/in-progress/T-193-api-providers.md): many providers with your own keys, on/off switches, and an Auto model
-- [T-194 Plain chats don't get the rule files](tickets/in-progress/T-194-plain-chats-without-rules.md): "say hello" used 6,000 tokens
-- [T-195 Central API: one model that picks the best one](tickets/in-progress/T-195-central-api-scores.md): scores for quality, reliability and speed
-- [T-196 One fixed Rust version](tickets/in-progress/T-196-fixed-rust-version.md): CI took the newest Rust and failed on a rule this PC did not have
-- [T-197 Connecting NVIDIA NIM looked broken](tickets/in-progress/T-197-nvidia-check.md): one silent model decided about the key
-- [T-198 Newly added providers said "limit reached"](tickets/in-progress/T-198-check-limits-and-payment.md): a few test messages rested the whole provider, and "pay first" read as a used-up quota
-- [T-199 Remember what a check found](tickets/in-progress/T-199-remember-checks.md): a restart showed every provider as not checked
-- [T-200 Tokens left: more providers, full month, request limits](tickets/in-progress/T-200-tokens-left-limits.md): Cloudflare and Cohere were not counted, and a requests limit was ignored
+Nothing right now.
 
 ## Open
 - [T-191 The handoff text shows in the chat after a switch in Plan mode](tickets/open/T-191-handoff-text-after-plan-switch.md): the hidden context is part of the owner's message

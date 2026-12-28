@@ -44,9 +44,6 @@ pub struct StoredMessage {
         skip_serializing_if = "Option::is_none"
     )]
     pub thought_seconds: Option<u64>,
-    /// Which model wrote this reply, on Central API (T-195).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answered: Option<crate::routing::answers::AnsweredBy>,
 }
 
 impl StoredMessage {
@@ -56,7 +53,6 @@ impl StoredMessage {
             text: text.into(),
             thinking: None,
             thought_seconds: None,
-            answered: None,
         }
     }
 
@@ -75,9 +71,9 @@ impl StoredMessage {
             StoredRole::User => Role::User,
             StoredRole::Assistant => Role::Assistant,
         };
-        let mut message = Message::new(role, self.text.clone());
-        message.answered = self.answered.clone();
-        thought.into_iter().chain(std::iter::once(message))
+        thought
+            .into_iter()
+            .chain(std::iter::once(Message::new(role, self.text.clone())))
     }
 }
 

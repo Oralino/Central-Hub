@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type ProviderKind =
-  "claudeCode" | "anthropicApi" | "openAi" | "codex" | "ollama" | "strata" | "antigravity" | "freeLlmApi" | "router";
+  "claudeCode" | "anthropicApi" | "openAi" | "codex" | "ollama" | "strata" | "antigravity" | "freeLlmApi";
 
 export type HarnessKind = "native" | "claudeCode" | "hubToolLoop" | "agyCli";
 
@@ -117,14 +117,6 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
     fallbackModels: ["auto", "gemini-2.5-pro", "deepseek-r1"],
     note: "Routes non-private prompts to http://127.0.0.1:31415. Avoid sending private code or secrets.",
   },
-  router: {
-    kind: "router",
-    label: "Central API",
-    billed: false,
-    defaultHarness: "claudeCode",
-    harnesses: ["claudeCode", "hubToolLoop"],
-    fallbackModels: ["auto"],
-  },
   ollama: {
     kind: "ollama",
     label: "Ollama",
@@ -204,8 +196,6 @@ const STATUS_ID_TO_PROVIDER: Record<string, ProviderKind> = {
   freellm: "freeLlmApi",
   freellmapi: "freeLlmApi",
   free_llm_api: "freeLlmApi",
-  router: "router",
-  api_providers: "router",
 };
 
 export function mapStatusToProvider(statusId: string): ProviderKind | null {

@@ -5,7 +5,7 @@
 //!   Windows limits a command line to 32,767 characters.
 //! - Codex: `developerInstructions` on `thread/start` and `thread/resume`.
 //! - Antigravity: `systemPrompt.append` on `session/new` and `session/resume`.
-//! - The hub's tool loop: its system message; build-job CLIs: the prompt.
+//! - Plain chats and the hub's tool loop: their system message; build-job CLIs: the prompt.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -275,8 +275,8 @@ pub fn arm_subagent(
     Ok((parser, set.sources))
 }
 
-/// Rules for an agent with no instruction channel of its own (`Loads::Nothing`: the hub's
-/// tool loop) or one the hub only gives a prompt (build-job CLIs). Empty when none.
+/// Rules for an agent with no instruction channel of its own (`Loads::Nothing`: a plain chat or
+/// the hub's tool loop) or one the hub only gives a prompt (build-job CLIs). Empty when none.
 pub fn text_for(cwd: &Path, loads: Loads, who: Audience) -> String {
     for_run(cwd, loads, who).text
 }
@@ -314,6 +314,27 @@ pub fn arm_job_claude(cmd: &mut CliCommand, who: Audience) -> Result<(), String>
     }
     skip_files(cmd, &sent_claude_files(&set.sources, &["sent", "near"]));
     Ok(())
+}
+
+/// A plain chat's system message with the rules first. `folder` is the chat's, else the home
+/// folder's global rules apply alone.
+pub fn plain_system(
+    base: String,
+    folder: Option<&Path>,
+    source: &str,
+    model: &str,
+) -> Result<String, String> {
+    let Some(place) = PLACE.get() else {
+        return Ok(base);
+    };
+    let cwd = folder.filter(|f| f.is_dir()).unwrap_or(&place.home);
+    let set = for_run(cwd, Loads::Nothing, Audience::Main);
+    check_fit(&set, Some((source, model)))?;
+    Ok(if set.text.is_empty() {
+        base
+    } else {
+        format!("{}\n\n{base}", set.text)
+    })
 }
 
 /// Refuses a run whose rules would fill more than half of a local model's window: the model

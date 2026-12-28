@@ -349,13 +349,6 @@ export function providerMeta(provider: string): ProviderMeta {
         textClass: "text-provider-freellm",
         billed: false,
       };
-    case "router":
-    case "apiproviders":
-      return {
-        label: "Central API",
-        textClass: "text-provider-codex",
-        billed: false,
-      };
     case "openai":
     case "openaiapi":
       return {

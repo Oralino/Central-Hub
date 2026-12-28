@@ -25,8 +25,6 @@ import {
   type SwitchCarry,
   type SwitchTarget,
   type Transcript,
-  engineTool,
-  toolEngine,
 } from "../chats/api";
 import { isQuotaError, pickBestFallback, quotaForTarget } from "../chats/quotaHelper";
 import { TOOL_NAME } from "../chats/ProjectsTree";
@@ -64,7 +62,6 @@ import { ModelControl } from "./ModelControl";
 import { buildModelControlProps } from "./modelControlProps";
 import { UsageDialButton } from "./UsageDialButton";
 import { useApplyKeepAlive } from "../chats/useApplyKeepAlive";
-import { parseRouterModel } from "../providers/display";
 import { ON_THIS_PC, localModelOf, type LocalModel } from "./ThisComputerCard";
 import { ChatContextDialog, type ChatContextPanelState } from "./ChatContextCard";
 import { api as settingsApi } from "../settings/client";
@@ -106,7 +103,6 @@ import {
   ProviderMark,
   Segmented,
   StatusDot,
-  providerName,
   useMenuClose,
   useToast,
 } from "../ui";
@@ -338,26 +334,10 @@ export default function ChatView({
   }, [onPickedLocal, effectiveLocalSource, effectiveLocalModel]);
 
   // The team's lead in a chat is whichever model it runs on, or the one picked for a new chat.
-  const activeRouter = activeSource === "router" ? parseRouterModel(activeModel) : null;
-  const pickedRouter = !chat && newChat.picks.source === "router" ? parseRouterModel(newChat.picks.model) : null;
-  const activeRouterGroup =
-    activeSource === "router"
-      ? newChat.catalog?.local.find((s) => s.id === "router")?.models.find((m) => m.id === activeModel)?.group
-      : undefined;
   const leadProvider: string = chat
-    ? activeRouter
-      ? (activeRouter.entryId ?? "router")
-      : (activeSource ?? transcript?.tool ?? chat.tool)
-    : pickedRouter
-      ? (pickedRouter.entryId ?? "router")
-      : (newChat.picks.source ?? newChat.picks.tool);
-  const leadLabel = chat
-    ? activeRouter
-      ? activeRouter.modelName
-      : activeModelLabel
-    : pickedRouter
-      ? pickedRouter.modelName
-      : (newChat.family?.label ?? newChat.picks.model);
+    ? (activeSource ?? transcript?.tool ?? chat.tool)
+    : (newChat.picks.source ?? newChat.picks.tool);
+  const leadLabel = chat ? activeModelLabel : (newChat.family?.label ?? newChat.picks.model);
   useEffect(() => {
     onLeadChange?.(leadLabel ? { provider: leadProvider, label: leadLabel } : null);
   }, [onLeadChange, leadProvider, leadLabel]);
@@ -512,7 +492,7 @@ export default function ChatView({
               model: chat.pendingModel ?? null,
               modelLabel: chat.via ?? chat.pendingModel ?? TOOL_NAME[chat.tool],
               source: chat.pendingSource ?? null,
-              engine: chat.pendingSource ? toolEngine(chat.tool) : null,
+              engine: chat.pendingSource ? (chat.tool === "hub" ? "plain" : "claudeCode") : null,
               effort: null,
               thread: chat.thread ?? prev.thread,
               tasks: [],
@@ -1230,7 +1210,7 @@ ${d}`
     }
     const activeTool = transcript?.tool ?? chat.tool;
     const src = activeSource;
-    const engine: Engine | null = src ? (transcript?.engine ?? toolEngine(activeTool)) : null;
+    const engine: Engine | null = src ? (transcript?.engine ?? (activeTool === "hub" ? "plain" : "claudeCode")) : null;
     const fallbackModel =
       activeTool === "antigravity"
         ? (newChat.catalog?.antigravity[0]?.id ?? "gemini-4-hydrogen")
@@ -1246,7 +1226,7 @@ ${d}`
       ? fitEffort(agyFam, transcript?.effort ?? "medium")
       : (transcript?.effort ?? null);
     const target: SwitchTarget = {
-      tool: src && engine ? engineTool(engine) : activeTool,
+      tool: src ? (engine === "plain" ? "hub" : "claudeCode") : activeTool,
       model,
       effort,
       source: src,
@@ -1529,14 +1509,14 @@ ${d}`
       setPendingSwitch(null);
       return;
     }
-    const activeEng: Engine = chat ? toolEngine(chat.tool) : "claudeCode";
+    const activeEng: Engine = chat?.tool === "hub" ? "plain" : "claudeCode";
     const defaultEng = sameLocal
       ? activeEng
       : src && src.engines.includes("claudeCode")
         ? "claudeCode"
         : (src?.engines[0] ?? "plain");
     setPendingSwitch({
-      tool: engineTool(defaultEng),
+      tool: defaultEng === "plain" ? "hub" : "claudeCode",
       model: f.id,
       effort: null,
       source: sourceId,
@@ -1705,24 +1685,8 @@ ${d}`
         <div className="ml-auto flex shrink-0 items-center gap-2.5">
           {chat && (
             <span className="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface-card pr-2.5 pl-1 text-[12px] text-text-secondary">
-              {activeRouter ? (
-                <>
-                  <ProviderMark
-                    provider={activeRouter.entryId ?? "router"}
-                    name={
-                      activeRouterGroup?.name ??
-                      (activeRouter.entryId ? providerName(activeRouter.entryId) : "Central API")
-                    }
-                    size="sm"
-                  />
-                  {activeRouter.modelName}
-                </>
-              ) : (
-                <>
-                  <ProviderMark provider={chat.tool} size="sm" />
-                  {toolName}
-                </>
-              )}
+              <ProviderMark provider={chat.tool} size="sm" />
+              {toolName}
             </span>
           )}
           {composer.draftNote}

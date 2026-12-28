@@ -139,7 +139,7 @@ impl ApprovalSession {
     fn watch(self, task: RunningTask) -> RunningTask {
         // What the plain task carries besides its events: the live input channel (T-055) and the
         // job its processes run in, for the RAM tracker.
-        let (control, job, answers) = (task.control(), task.job(), task.answers());
+        let (control, job) = (task.control(), task.job());
         let (events, cancel) = task.into_parts();
         let (tx, rx) = mpsc::channel();
         let broker = self.broker.clone();
@@ -172,7 +172,7 @@ impl ApprovalSession {
         if let Some(job) = job {
             out = out.with_job(job);
         }
-        out.with_answers(answers)
+        out
     }
 }
 

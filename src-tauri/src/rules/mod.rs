@@ -82,7 +82,7 @@ pub enum Loads {
     /// tool's own global file, which it would have followed.
     ClaudeOff,
     CodexOff,
-    /// The hub's tool loop.
+    /// A plain chat or the hub's tool loop.
     Nothing,
 }
 
@@ -809,9 +809,9 @@ pub fn get_chat_rules(
         Tool::ClaudeCode => Loads::Claude,
         Tool::Codex => Loads::Codex,
         Tool::Antigravity => Loads::Antigravity,
-        // A plain chat gets no rules (T-194); a claude.ai chat is only read here, never answered
-        // by the hub.
-        Tool::Hub | Tool::ClaudeAi => return Ok(Vec::new()),
+        Tool::Hub => Loads::Nothing,
+        // A claude.ai chat is only read here, never answered by the hub.
+        Tool::ClaudeAi => return Ok(Vec::new()),
     };
     Ok(for_run(&cwd, loads, Audience::Main).sources)
 }

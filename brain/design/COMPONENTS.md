@@ -9,7 +9,7 @@ The catalogue of Central's base components (v2 "Telemetry", T-021). **Build UI f
 ## Index
 - **Actions:** [Button](#button), [Segmented](#segmented), [Chip](#chip)
 - **Inputs:** [Field](#field), [Toggle](#toggle), [Slider](#slider), [Menu](#menu), [MenuFlyout](#menuflyout), [Suggest](#suggest), [AttachChip](#attachchip), [Composer](#composer)
-- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [Answer](#answer), [ExpandRow](#expandrow), [SelectRow](#selectrow), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe), [QrCode](#qrcode)
+- **Layout:** [SectionHeader](#sectionheader), [StatCard](#statcard), [DataTable](#datatable), [JobCard](#jobcard), [NavItem](#navitem), [Disclosure](#disclosure), [Answer](#answer), [ExpandRow](#expandrow), [LedgerRow](#ledgerrow), [FileCard](#filecard), [TableFrame](#tableframe), [QrCode](#qrcode)
 - **Status:** [Badge](#badge), [StatusDot](#statusdot), [ProviderMark](#providermark), [MascotAvatar](#mascotavatar), [Meter](#meter)
 - **Feedback:** [Dialog](#dialog), [Toast](#toast), [Callout](#callout), [GatePrompt](#gateprompt), [Tooltip](#tooltip), [EmptyState](#emptystate), [Message](#message), [Markdown](#markdown), [Thought](#thought), [ReplyFold](#replyfold), [FindBar](#findbar), [Palette](#palette), [QuestionCard](#questioncard), [SelectionBar](#selectionbar), [ImageViewer](#imageviewer)
 - **Charts:** [Sparkline](#sparkline), [HighlightBars](#highlightbars), [PaceBar](#pacebar), [ShareRow](#sharerow), [Heatmap](#heatmap), [Timeline](#timeline), [QuotaRing](#quotaring), [UsageDial](#usagedial)
@@ -252,15 +252,16 @@ type StatusDotProps = { status: Status; label?: string }  // label shown next to
 
 The provider's official logo on a neutral tile, so the owner sees at a glance which agent or model does the work.
 
-- Logos are the providers' own (Claude Code, Claude, Anthropic, Antigravity, Ollama, OpenAI Codex, plus API providers such as Google AI Studio, OpenRouter, Cloudflare, Cerebras, NVIDIA NIM, Groq, DeepSeek, Mistral and more), from Lobe Icons (`@lobehub/icons-static-svg` 1.107.0, MIT). Files and sources: [brand/providers/](brand/providers/) and its README. They are trademarks of their owners and only identify the integration.
-- Providers without a bundled SVG logo render their first letter on the same neutral tile. Strata and FreeLLM keep their hub monograms until they publish logos.
-- The tile is always neutral (`--surface-raised` with a `--line` ring): colour logos keep their own colours, monochrome logos ship in two inks (`-on-dark` `#EDEDED` and `-on-light` `#0A0A0A`) so they work in both themes. Never recolour or tint a logo.
+- Logos are the providers' own (Claude Code, Claude, Anthropic, Antigravity, Ollama, OpenAI Codex), from Lobe Icons (MIT). Files and sources: [brand/providers/](brand/providers/) and its README. They are trademarks of their owners and only identify the integration.
+- Strata and FreeLLM publish no logo, so they use a hub monogram in their provider colour until they do.
+- The tile is always neutral (`--surface-raised` with a `--line` ring): colour logos keep their own colours, monochrome logos take `--text` through `currentColor` so they work in both themes. Never recolour or tint a logo.
 - Provider colours (`--provider-*`) stay for what has no logo room: chart series, share bars and timeline dots.
 - 24px (`ch-mark`) in rows, menus and chips; 36px (`--lg`) in cards and the roster. Show the provider's name next to it the first time it appears in a view.
 
 #### Props
 ```ts
-type ProviderMarkProps = { provider: Provider | string; name?: string; size?: "sm" | "md" | "lg"; showName?: boolean }
+type Provider = "claudeCode" | "claude" | "anthropicApi" | "antigravity" | "ollama" | "codex" | "strata" | "freellm"
+type ProviderMarkProps = { provider: Provider; size?: "md" | "lg"; showName?: boolean }
 ```
 
 ### MascotAvatar
@@ -462,14 +463,6 @@ A table-like row between hairlines that opens in place to its details (T-157). T
 type ExpandRowProps = { open: boolean; onToggle: () => void; details: ReactNode; trailing?: ReactNode; itemId?: string; children: ReactNode /* cells */ }
 ```
 `trailing` is a control that sits before the chevron, such as a switch. It goes beside the row's button because buttons cannot nest, and the rest of the line still opens the row. `itemId` becomes `data-row-id`, so a list can move focus between rows.
-
-### SelectRow
-A hairline-separated row that opens a detail panel beside the list (T-193, Central API page). Mirrors [ExpandRow](#expandrow) without an inline body: a right chevron always stays at the end, `selected` lifts the row to `--surface-raised` and sets `aria-current="true"`, and `trailing` holds a switch or action button beside the stretched row trigger so buttons never nest.
-
-#### Props
-```ts
-type SelectRowProps = { selected?: boolean; onSelect: () => void; trailing?: ReactNode; itemId?: string; label?: string; children: ReactNode }
-```
 
 ### PanelBox
 

@@ -5,7 +5,6 @@ import { useId, useState, type ReactNode } from "react";
 import { openArtifact } from "../artifacts/store";
 import { formatMb } from "../lib/format";
 import { formatDuration } from "../lib/time";
-import { parseRouterModel } from "../providers/display";
 import { agentRam, useRamNow } from "../ram/useRam";
 import { Answer, Button, Icon } from "../ui";
 import { formatTokens, formatUsd, jobCostUsd, normalizeUsage, providerMeta, type Job, type Task } from "./api";
@@ -252,18 +251,8 @@ export function JobFacts({
             </Fact>
             <Fact name="Team">
               {job.rosterName ? `${job.rosterName}, led by ` : "Led by "}
-              {lead?.provider === "router" && parseRouterModel(lead.model).entryId === null ? (
-                "Central API"
-              ) : (
-                <>
-                  {lead ? `${providerMeta(lead.provider).label} ` : ""}
-                  <span className="font-mono">
-                    {lead?.provider === "router"
-                      ? parseRouterModel(lead.model).modelName
-                      : (lead?.model ?? job.orchestratorModel)}
-                  </span>
-                </>
-              )}
+              {lead ? `${providerMeta(lead.provider).label} ` : ""}
+              <span className="font-mono">{lead?.model ?? job.orchestratorModel}</span>
             </Fact>
             <Fact name="Tokens">
               {formatTokens(usage.inputTokens)} in, {formatTokens(usage.outputTokens)} out

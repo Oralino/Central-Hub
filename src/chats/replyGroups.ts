@@ -3,7 +3,7 @@
 // thoughts and every assistant text but the last fold into one row; the last text is the answer.
 // Pure, so tests can run it without the UI. Two sources feed it: the saved history and the live
 // items of this session (which also carry the "worked" data the history doesn't hold, T-056).
-import type { AnsweredBy, Message } from "./api";
+import type { Message } from "./api";
 import type { LiveItem } from "./liveRuns";
 import { formatElapsed, formatMb } from "../lib/format.ts";
 import { stripNextPrompt } from "./nextPrompt.ts";
@@ -44,8 +44,6 @@ export type Block =
       /** The reply is being written right now. */
       running: boolean;
       notes: ReplyNote[];
-      /** Which model wrote it, on Central API (T-195). */
-      answered: AnsweredBy | null;
     };
 
 type Piece =
@@ -57,12 +55,11 @@ interface Turn {
   pieces: Piece[];
   worked: Worked | null;
   notes: ReplyNote[];
-  answered: AnsweredBy | null;
   /** Whether any live item (not history) belongs to this turn. */
   live: boolean;
 }
 
-const emptyTurn = (): Turn => ({ pieces: [], worked: null, notes: [], answered: null, live: false });
+const emptyTurn = (): Turn => ({ pieces: [], worked: null, notes: [], live: false });
 
 /**
  * `messages` is the saved history, `items` the live items of this session, `running` whether a
@@ -98,9 +95,7 @@ export function groupReplies(
     } else if (m.role === "thinking") {
       cur().pieces.push({ kind: "thought", text: m.text, seconds: m.thoughtSeconds ?? null, live: false });
     } else if (m.role === "assistant") {
-      const t = cur();
-      t.pieces.push({ kind: "text", text: m.text, modelLabel: m.modelLabel, live: false });
-      t.answered = m.answered ?? t.answered;
+      cur().pieces.push({ kind: "text", text: m.text, modelLabel: m.modelLabel, live: false });
     } else if (m.role === "tool") {
       cur().pieces.push({ kind: "tool", tool: m.text, detail: m.detail ?? "", ...(m.denied && { denied: true }) });
     }
@@ -141,9 +136,6 @@ export function groupReplies(
         break;
       case "worked":
         cur().worked = { seconds: it.seconds, summary: it.summary, peakMb: it.peakMb };
-        break;
-      case "answered":
-        cur().answered = it.by;
         break;
       case "refused":
       case "stopped":
@@ -203,7 +195,7 @@ function replyBlock(key: string, t: Turn, running: boolean): Block {
         live: last.live,
       }
     : null;
-  return { kind: "reply", key, steps, answer, worked: t.worked, running, notes: t.notes, answered: t.answered };
+  return { kind: "reply", key, steps, answer, worked: t.worked, running, notes: t.notes };
 }
 
 /** A chart, question or Mermaid fence, a bare question line, or a Markdown picture: content the
