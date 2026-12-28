@@ -68,6 +68,16 @@ OmniRoute's idea, our own rules (its docs were read, its code was not). The rela
 - The same output always shrinks the same way, so providers' prompt caches keep working; only the 3/4 step changes old messages, in one big step.
 - `api_compression() -> { level, savedChars, sentChars }`, `set_api_compression({ level })`; level and running totals are kept in `api-providers.json`. Phone: reading yes, setting desktop only. The control is the page's [Compression tab](../../../design/mockups/api-providers-compression.png).
 
+### Quota tracking (owner, 2026-12-27)
+The page's [Quota tab](../../../design/mockups/api-providers-quota.png) shows what was used and what is left; Auto skips a model that has reached a limit.
+- **Limits are learned, never guessed** (owner: Auto must know by itself): from the rate-limit headers of normal answers, from the text or details of a refusal (Google, Groq and OpenAI name the limit there), and from OpenRouter's `GET /key`. A learned daily limit is saved, so Auto moves on before the provider refuses. It is forgotten after 7 days without being seen again, by Check now, or when an answer proves it wrong. An own limit is optional. No built-in list of limits: OmniRoute's own docs show how such numbers go stale.
+- Usage is counted per key, model and hour in `<app data>/api-usage.json` for 31 days: requests and tokens (from the answer's `usage`, else about 4 characters a token). A provider's day starts at midnight UTC, Google's at midnight Pacific time.
+- A 429, 402 or 5xx rests only that model on that key, not the whole key; a refused key is still the whole key. Google's daily quota rests it until its midnight, although Google says "retry in 34 s".
+- Counted limits only make Auto skip. A model the owner picked by name is still asked.
+- `api_quota({ sinceMs }) -> { entries: [{ id, name, requests, tokens, requestLimit: Limit|null, tokenLimit: Limit|null, perModel: boolean, resetsAt, keys: [{ id, label, masked: string|null, requestLimit, tokenLimit, models: [{ model, requests, tokens, requestLimit, tokenLimit, resetsAt, blockedUntil }] }], ownLimits: [OwnLimit] }] }`; `Limit = { used, limit, period: "day"|"month", source: "provider"|"owner" }`; times ms or null. `requests` and `tokens` count since `sinceMs`; `Limit.used` counts the provider's own day. `perModel`: limits exist only per model, so the provider row has none. A `limit` of 0 means the plan doesn't include the model.
+- `set_api_limits({ id, limits: [OwnLimit] })`, `OwnLimit = { model: string|null, requests: number|null, tokens: number|null }`: per key and provider day; `model: null` is the whole key.
+- Phone: `api_quota` yes, `set_api_limits` desktop only.
+
 ### Rules
 - Keys only in Credential Manager, Central's memory and the header to that provider's own address; never in args, child environments, logs, errors, files or replies (masked last 4 only). Provider error text is cut and stripped of the key before it is shown. Redirects are never followed.
 - The relay listens on `127.0.0.1` only, refuses a missing or wrong token, a foreign `Host` and any `Origin`, limits request size, and stops the upstream call when its client leaves (runaway cost).
