@@ -23,6 +23,19 @@ use super::{
 
 pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:31415";
 
+/// Whether Central offers the FreeLLMAPI connection. Off (owner, T-193): Central's own API router
+/// replaces it. The code, the saved token and old chats stay; `true` brings it back.
+pub const ENABLED: bool = false;
+
+/// Err while the connection is off, for old chats and team members still set to it.
+pub fn check_enabled() -> Result<(), String> {
+    if ENABLED {
+        Ok(())
+    } else {
+        Err("The FreeLLMAPI connection is switched off. Pick another model.".into())
+    }
+}
+
 /// Why FreeLLMAPI is unusable when it answers 401 or 403; shown in Settings and the picker.
 pub const NEEDS_TOKEN: &str =
     "FreeLLMAPI is running but refused the hub. Add its access token in Settings > Providers.";
@@ -187,10 +200,13 @@ impl Default for FreeLlmConfig {
     }
 }
 
-/// FreeLLMAPI Harness B adapter streaming `/v1/chat/completions` SSE.
+/// FreeLLMAPI Harness B adapter streaming `/v1/chat/completions` SSE. Also the plain chat of
+/// Central's own API router (`through_relay`), which speaks the same.
 pub struct FreeLlmProvider {
     store: Arc<dyn CredentialStore>,
     config: FreeLlmConfig,
+    /// Set for the router: its relay token, used instead of the gateway's saved one.
+    relay: Option<Arc<crate::routing::Lease>>,
 }
 
 impl FreeLlmProvider {
@@ -198,11 +214,29 @@ impl FreeLlmProvider {
         Self {
             store,
             config: FreeLlmConfig::default(),
+            relay: None,
         }
     }
 
     pub fn with_config(store: Arc<dyn CredentialStore>, config: FreeLlmConfig) -> Self {
-        Self { store, config }
+        Self {
+            store,
+            config,
+            relay: None,
+        }
+    }
+
+    /// A plain chat on the router (T-193): `config` with the relay's address, and the token
+    /// that is revoked once the reply ends. Called by `chats::runs::build_plain_provider`.
+    pub fn through_relay(lease: crate::routing::Lease, config: FreeLlmConfig) -> Self {
+        Self {
+            store: Arc::new(MemoryCredentialStore::new()),
+            config: FreeLlmConfig {
+                base_url: lease.base_url.clone(),
+                ..config
+            },
+            relay: Some(Arc::new(lease)),
+        }
     }
 
     pub fn with_base_url(base_url: impl Into<String>) -> Self {
@@ -212,6 +246,7 @@ impl FreeLlmProvider {
                 base_url: normalize_base_url(Some(&base_url.into())),
                 ..FreeLlmConfig::default()
             },
+            relay: None,
         }
     }
 }
@@ -232,14 +267,19 @@ impl Provider for FreeLlmProvider {
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancel_slot = Arc::new(CancelSlot::default());
 
-        let token = match load_provider_key(self.store.as_ref(), "freellm") {
-            Ok(opt) => opt,
-            Err(e) => {
-                let _ = tx.send(ProviderEvent::Failed { error: e });
-                return RunningTask::new(rx, Box::new(|| {}));
-            }
+        let token = match &self.relay {
+            Some(lease) => Some(SecretString::new(lease.token.clone())),
+            None => match load_provider_key(self.store.as_ref(), "freellm") {
+                Ok(opt) => opt,
+                Err(e) => {
+                    let _ = tx.send(ProviderEvent::Failed { error: e });
+                    return RunningTask::new(rx, Box::new(|| {}));
+                }
+            },
         };
 
+        // Held by the reply's thread, so the relay accepts the token until the reply ends.
+        let relay = self.relay.clone();
         let config = self.config.clone();
         let flag = Arc::clone(&cancelled);
         let slot = Arc::clone(&cancel_slot);
@@ -301,6 +341,7 @@ impl Provider for FreeLlmProvider {
 
             drop(auth_header);
             drop(token);
+            drop(relay);
 
             if !ended
                 && !matches!(outcome, Ok(StreamOutcome::Cancelled))

@@ -1,0 +1,657 @@
+//! The router against a fake provider on this PC, with keys in memory: never the real
+//! Credential Manager, never the internet.
+
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::Router;
+use super::catalog::Provider;
+use super::health::State;
+use super::relay::Relay;
+use super::store::{AutoRow, Entry, Key, key_target};
+use crate::providers::credentials::{CredentialStore, MemoryCredentialStore};
+use crate::providers::freellm::{FreeLlmConfig, FreeLlmProvider};
+use crate::providers::http::{read_test_http_request, write_test_http_response};
+use crate::providers::{Provider as _, ProviderEvent, TaskRequest};
+
+const GOOD: &str = "sk-good-key-000000000001";
+const OTHER: &str = "sk-other-key-00000000002";
+const BAD: &str = "sk-bad-key-0000000000003";
+const SPENT: &str = "sk-spent-key-00000000004";
+const BROKEN: &str = "sk-broken-key-0000000005";
+
+const MODELS: &str = r#"{"data":[{"id":"plain","context_window":8192,"supported_parameters":[]},{"id":"m1","context_window":131072,"supported_parameters":["tools"]}]}"#;
+
+type Handler = dyn Fn(&str, &mut TcpStream) + Send + Sync;
+
+/// A fake provider: every connection's request is kept and handed to `handler`. Its paths are
+/// `/<provider>/v1/...`.
+struct Fake {
+    base: String,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl Fake {
+    fn new(handler: impl Fn(&str, &mut TcpStream) + Send + Sync + 'static) -> Fake {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let handler: Arc<Handler> = Arc::new(handler);
+        let kept = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let (handler, kept) = (Arc::clone(&handler), Arc::clone(&kept));
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                    let request = read_test_http_request(&mut stream);
+                    kept.lock().unwrap().push(request.clone());
+                    handler(&request, &mut stream);
+                });
+            }
+        });
+        Fake { base, seen }
+    }
+
+    /// The chat requests so far, as `<provider> <key>`.
+    fn chats(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.starts_with("POST "))
+            .map(|r| format!("{} {}", provider_of(r), key_of(r)))
+            .collect()
+    }
+}
+
+fn provider_of(request: &str) -> &str {
+    request.split('/').nth(1).unwrap_or_default()
+}
+
+fn key_of(request: &str) -> &str {
+    request
+        .lines()
+        .find_map(|l| l.strip_prefix("authorization: Bearer "))
+        .unwrap_or_default()
+}
+
+fn body_of(request: &str) -> Value {
+    let body = request.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+    serde_json::from_str(body).unwrap_or_default()
+}
+
+fn answer(stream: &mut TcpStream, status: u16, extra: &str, body: &str) {
+    let reply = format!(
+        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    write_test_http_response(stream, reply.as_bytes());
+}
+
+fn chat_answer(who: &str) -> String {
+    json!({"id": "c1", "model": who, "choices": [{"index": 0,
+        "message": {"role": "assistant", "content": who}, "finish_reason": "stop"}]})
+    .to_string()
+}
+
+/// How the fake answers each key.
+fn by_key(request: &str, stream: &mut TcpStream) {
+    if request.starts_with("GET ") {
+        return answer(stream, 200, "", MODELS);
+    }
+    let key = key_of(request);
+    match key {
+        BAD => answer(
+            stream,
+            401,
+            "",
+            &json!({"error": {"message": format!("Incorrect API key {key}")}}).to_string(),
+        ),
+        SPENT => answer(stream, 429, "Retry-After: 30\r\n", "{}"),
+        BROKEN => answer(
+            stream,
+            500,
+            "",
+            &json!({"error": {"message": format!("boom for {key}")}}).to_string(),
+        ),
+        _ => {
+            if body_of(request)["stream"] == true {
+                let chunk = json!({"id": "c1", "model": provider_of(request),
+                    "choices": [{"index": 0, "delta": {"content": "hello"}}]});
+                let body = format!(": keep-alive\n\ndata: {chunk}\n\ndata: [DONE]\n\n");
+                answer(stream, 200, "", &body)
+            } else {
+                answer(stream, 200, "", &chat_answer(provider_of(request)))
+            }
+        }
+    }
+}
+
+struct Setup {
+    router: Arc<Router>,
+    secrets: Arc<MemoryCredentialStore>,
+    dir: tempfile::TempDir,
+}
+
+/// A router whose providers `alpha` and `beta` live on the fake.
+fn setup(fake: &Fake) -> Setup {
+    let catalog = ["alpha", "beta"]
+        .map(|id| {
+            serde_json::from_value::<Provider>(json!({
+                "id": id,
+                "name": id.to_uppercase(),
+                "baseUrl": format!("{}/{id}/v1", fake.base),
+            }))
+            .unwrap()
+        })
+        .to_vec();
+    let secrets = Arc::new(MemoryCredentialStore::new());
+    let dir = tempfile::tempdir().unwrap();
+    let router = Router::new(dir.path(), secrets.clone(), catalog);
+    Setup {
+        router,
+        secrets,
+        dir,
+    }
+}
+
+impl Setup {
+    /// Adds a provider with its keys without checking them.
+    fn add(&self, id: &str, keys: &[&str]) {
+        for (i, key) in keys.iter().enumerate() {
+            self.secrets
+                .save(&key_target(id, &format!("k{i}")), key)
+                .unwrap();
+        }
+        self.router
+            .store
+            .update(|d| {
+                d.entries.push(Entry {
+                    id: id.into(),
+                    enabled: true,
+                    keys: (0..keys.len())
+                        .map(|i| Key {
+                            id: format!("k{i}"),
+                            label: format!("Key {}", i + 1),
+                            enabled: true,
+                        })
+                        .collect(),
+                    ..Entry::default()
+                });
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    fn auto(&self, rows: &[(&str, &str)]) {
+        let rows = rows
+            .iter()
+            .map(|(e, m)| AutoRow {
+                entry_id: e.to_string(),
+                model: m.to_string(),
+                enabled: true,
+            })
+            .collect();
+        self.router.set_auto(rows).unwrap();
+    }
+
+    fn relay(&self) -> (Arc<Relay>, String) {
+        let relay = Arc::new(Relay::start(Arc::clone(&self.router)).unwrap());
+        let (_, token) = relay.issue().unwrap();
+        (relay, token)
+    }
+}
+
+fn port(relay: &Relay) -> u16 {
+    relay
+        .base_url()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn send(relay: &Relay, request: &str) -> TcpStream {
+    let mut s = TcpStream::connect(("127.0.0.1", port(relay))).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s.write_all(request.as_bytes()).unwrap();
+    s
+}
+
+fn request(relay: &Relay, method: &str, path: &str, headers: &str, body: &str) -> String {
+    let mut s = send(
+        relay,
+        &format!(
+            "{method} {path} HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    out
+}
+
+fn headers(relay: &Relay, token: &str) -> String {
+    format!(
+        "Host: 127.0.0.1:{}\r\nAuthorization: Bearer {token}\r\n",
+        port(relay)
+    )
+}
+
+fn chat(relay: &Relay, token: &str, body: Value) -> String {
+    request(
+        relay,
+        "POST",
+        "/v1/chat/completions",
+        &headers(relay, token),
+        &body.to_string(),
+    )
+}
+
+fn hi(model: &str) -> Value {
+    json!({"model": model, "messages": [{"role": "user", "content": "hi"}]})
+}
+
+fn status_of(reply: &str) -> &str {
+    reply.split(' ').nth(1).unwrap_or_default()
+}
+
+#[test]
+fn connecting_refuses_a_bad_key_and_saves_nothing() {
+    let fake = Fake::new(by_key);
+    let s = setup(&fake);
+    let err = s
+        .router
+        .connect("alpha", &BTreeMap::new(), Some(BAD.into()))
+        .unwrap_err();
+    assert!(err.contains("refused the key"), "{err}");
+    assert!(!err.contains(BAD), "{err}");
+    assert!(s.router.store.read().entries.is_empty());
+    assert!(!s.dir.path().join("api-providers.json").exists());
+}
+
+#[test]
+fn connecting_saves_the_key_apart_and_puts_a_model_in_auto() {
+    let fake = Fake::new(by_key);
+    let s = setup(&fake);
+    let view = s
+        .router
+        .connect("alpha", &BTreeMap::new(), Some(format!(" {GOOD} ")))
+        .unwrap();
+    assert_eq!(view.state, State::Working);
+    assert_eq!((view.model_count, view.models_on), (2, 2));
+    assert_eq!(view.keys[0].masked.as_deref(), Some("••••0001"));
+    assert!(!serde_json::to_string(&view).unwrap().contains(GOOD));
+    let file = std::fs::read_to_string(s.dir.path().join("api-providers.json")).unwrap();
+    assert!(!file.contains(GOOD));
+    let target = key_target("alpha", &view.keys[0].id);
+    assert_eq!(s.secrets.load(&target).unwrap().unwrap().expose(), GOOD);
+    // The model that takes tools, though it is listed second.
+    let auto = s.router.store.read().auto;
+    assert_eq!(auto.len(), 1);
+    assert_eq!(auto[0].model, "m1");
+    let ids: Vec<String> = s.router.picker_models().into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["auto", "alpha/plain", "alpha/m1"]);
+    assert_eq!(s.router.context_window("alpha/m1"), Some(131072));
+    assert_eq!(s.router.context_window("auto"), Some(131072));
+
+    s.router.remove_provider("alpha").unwrap();
+    assert!(s.secrets.load(&target).unwrap().is_none());
+    assert!(s.router.store.read().auto.is_empty());
+}
+
+#[test]
+fn a_key_out_of_quota_is_saved_as_limited() {
+    let fake = Fake::new(by_key);
+    let s = setup(&fake);
+    let view = s
+        .router
+        .connect("alpha", &BTreeMap::new(), Some(SPENT.into()))
+        .unwrap();
+    assert_eq!(view.state, State::Limited);
+    assert!(view.retry_at.is_some());
+}
+
+#[test]
+fn keys_and_auto_rows_are_tried_in_order_and_resting_ones_are_skipped() {
+    let fake = Fake::new(by_key);
+    let s = setup(&fake);
+    s.add("alpha", &[SPENT, BROKEN]);
+    s.add("beta", &[GOOD]);
+    s.auto(&[("alpha", "m1"), ("beta", "m1")]);
+    let (relay, token) = s.relay();
+
+    let reply = chat(&relay, &token, hi("auto"));
+    assert_eq!(status_of(&reply), "200", "{reply}");
+    assert!(reply.contains("\"content\":\"beta\""), "{reply}");
+    assert_eq!(
+        fake.chats(),
+        [
+            format!("alpha {SPENT}"),
+            format!("alpha {BROKEN}"),
+            format!("beta {GOOD}")
+        ]
+    );
+    assert_eq!(s.router.health.status("alpha", "k0").state, State::Limited);
+
+    let reply = chat(&relay, &token, hi("auto"));
+    assert_eq!(status_of(&reply), "200", "{reply}");
+    assert_eq!(fake.chats().len(), 4, "the resting keys weren't asked");
+
+    let overview = s.router.overview();
+    assert!(!overview.auto[0].next && overview.auto[1].next);
+}
+
+#[test]
+fn when_every_candidate_is_used_up_the_answer_is_429_and_never_names_a_key() {
+    let fake = Fake::new(by_key);
+    let s = setup(&fake);
+    s.add("alpha", &[SPENT]);
+    s.add("beta", &[BROKEN]);
+    s.auto(&[("alpha", "m1"), ("beta", "m1")]);
+    let (relay, token) = s.relay();
+    let reply = chat(&relay, &token, hi("auto"));
+    assert_eq!(status_of(&reply), "429", "{reply}");
+    assert!(reply.contains("Retry-After: "), "{reply}");
+    assert!(reply.contains("ALPHA m1 (out of quota)"), "{reply}");
+    assert!(reply.contains("the first is back in"), "{reply}");
+    assert!(!reply.contains(SPENT) && !reply.contains(BROKEN), "{reply}");
+    let detail = s.router.health.status("beta", "k0").detail.unwrap();
+    assert!(!detail.contains(BROKEN), "{detail}");
+}
+
+#[test]
+fn a_rejected_request_goes_back_for_a_named_model_and_moves_on_in_auto() {
+    let fake = Fake::new(|request, stream| {
+        if provider_of(request) == "alpha" {
+            let body = json!({"error": {"message": format!("too long for {}", key_of(request))}});
+            answer(stream, 400, "", &body.to_string());
+        } else {
+            answer(stream, 200, "", &chat_answer("beta"));
+        }
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD, OTHER]);
+    s.add("beta", &[GOOD]);
+    s.auto(&[("alpha", "m1"), ("beta", "m1")]);
+    let (relay, token) = s.relay();
+
+    let reply = chat(&relay, &token, hi("alpha/m1"));
+    assert_eq!(status_of(&reply), "400", "{reply}");
+    assert!(reply.contains("too long"), "{reply}");
+    assert!(!reply.contains(GOOD), "{reply}");
+    assert_eq!(fake.chats().len(), 1);
+
+    let reply = chat(&relay, &token, hi("auto"));
+    assert_eq!(status_of(&reply), "200", "{reply}");
+    // The row's second key isn't asked the same thing.
+    assert_eq!(fake.chats().len(), 3);
+    assert!(s.router.health.available("alpha", "k0"));
+}
+
+#[test]
+fn auto_skips_a_model_without_tools_when_the_request_has_them() {
+    let fake = Fake::new(by_key);
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    s.add("beta", &[GOOD]);
+    s.auto(&[("alpha", "plain"), ("beta", "m1")]);
+    s.router.fill_model_lists();
+    let (relay, token) = s.relay();
+    let mut body = hi("auto");
+    body["tools"] = json!([{"type": "function", "function": {"name": "f"}}]);
+    chat(&relay, &token, body);
+    assert_eq!(fake.chats(), [format!("beta {GOOD}")]);
+}
+
+#[test]
+fn a_stream_passes_through_and_asks_for_usage() {
+    let fake = Fake::new(by_key);
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    let (relay, token) = s.relay();
+    let mut body = hi("alpha/org/model:free");
+    body["stream"] = true.into();
+    let reply = chat(&relay, &token, body);
+    assert!(reply.contains("text/event-stream"), "{reply}");
+    assert!(reply.contains("hello") && reply.ends_with("data: [DONE]\n\n"));
+    let sent = body_of(&fake.seen.lock().unwrap()[0]);
+    assert_eq!(sent["model"], "org/model:free");
+    assert_eq!(sent["stream_options"]["include_usage"], true);
+}
+
+#[test]
+fn a_failure_before_the_first_byte_moves_on_and_none_after() {
+    let fake = Fake::new(|request, stream| {
+        if provider_of(request) == "beta" {
+            return by_key(request, stream);
+        }
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+        // The first key fails in its first chunk; the second after one good chunk, by closing
+        // in the middle of the body.
+        let data = if key_of(request) == GOOD {
+            "data: {\"error\":{\"code\":429,\"message\":\"busy\"}}\n\n"
+        } else {
+            "data: {\"choices\":[{\"delta\":{\"content\":\"part\"}}]}\n\n"
+        };
+        let reply = format!("{head}{:x}\r\n{data}\r\n", data.len());
+        let _ = stream.write_all(reply.as_bytes());
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD, OTHER]);
+    s.add("beta", &[GOOD]);
+    s.auto(&[("alpha", "m1"), ("beta", "m1")]);
+    let (relay, token) = s.relay();
+    let mut body = hi("auto");
+    body["stream"] = true.into();
+    let reply = chat(&relay, &token, body);
+    assert!(reply.contains("part"), "{reply}");
+    assert!(reply.contains("\"error\""), "{reply}");
+    assert!(!reply.contains("busy"), "{reply}");
+    assert_eq!(
+        fake.chats(),
+        [format!("alpha {GOOD}"), format!("alpha {OTHER}")]
+    );
+}
+
+#[test]
+fn the_relay_refuses_bad_tokens_hosts_origins_and_revoked_runs() {
+    let fake = Fake::new(by_key);
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    let (relay, token) = s.relay();
+    let body = hi("alpha/m1").to_string();
+    let post = |head: &str| request(&relay, "POST", "/v1/chat/completions", head, &body);
+    let p = port(&relay);
+    let auth = format!("Authorization: Bearer {token}\r\n");
+
+    assert_eq!(status_of(&post(&headers(&relay, "wrong"))), "401");
+    assert_eq!(status_of(&post(&headers(&relay, ""))), "401");
+    assert_eq!(status_of(&post(&auth)), "403", "no Host");
+    let foreign = format!("Host: evil.test:{p}\r\n{auth}");
+    assert_eq!(status_of(&post(&foreign)), "403");
+    let origin = format!(
+        "{}Origin: http://127.0.0.1:{p}\r\n",
+        headers(&relay, &token)
+    );
+    assert_eq!(status_of(&post(&origin)), "403");
+    assert!(fake.chats().is_empty());
+
+    let by_key_header = format!("Host: localhost:{p}\r\nx-api-key: {token}\r\n");
+    assert_eq!(status_of(&post(&by_key_header)), "200");
+    relay.revoke(&token);
+    assert_eq!(status_of(&post(&headers(&relay, &token))), "401");
+
+    // Messages clients get their own error shape.
+    let reply = request(
+        &relay,
+        "POST",
+        "/v1/messages",
+        &headers(&relay, "wrong"),
+        "{}",
+    );
+    assert!(reply.contains("\"type\":\"error\""), "{reply}");
+}
+
+#[test]
+fn the_relay_lists_models_and_estimates_tokens() {
+    let fake = Fake::new(by_key);
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    s.router.fill_model_lists();
+    let (relay, token) = s.relay();
+    let head = headers(&relay, &token);
+    let reply = request(&relay, "GET", "/v1/models", &head, "");
+    assert!(reply.contains("alpha/m1"), "{reply}");
+    let body =
+        json!({"model": "alpha/m1", "messages": [{"role": "user", "content": "x".repeat(400)}]});
+    let reply = request(
+        &relay,
+        "POST",
+        "/v1/messages/count_tokens?beta=true",
+        &head,
+        &body.to_string(),
+    );
+    let count: Value = serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let tokens = count["input_tokens"].as_u64().unwrap();
+    assert!((100..130).contains(&tokens), "{tokens}");
+}
+
+#[test]
+fn a_client_that_leaves_stops_the_call_to_the_provider() {
+    for first_chunk in [true, false] {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let fake = Fake::new(move |_, stream| {
+            if first_chunk {
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: {\"choices\":[]}\n\n");
+            }
+            let tx = tx.lock().unwrap().clone();
+            tx.send("asked").unwrap();
+            let mut b = [0u8; 64];
+            if matches!(stream.read(&mut b), Ok(0) | Err(_)) {
+                tx.send("closed").unwrap();
+            }
+        });
+        let s = setup(&fake);
+        s.add("alpha", &[GOOD]);
+        let (relay, token) = s.relay();
+        let mut body = hi("alpha/m1");
+        body["stream"] = true.into();
+        let body = body.to_string();
+        let mut client = send(
+            &relay,
+            &format!(
+                "POST /v1/chat/completions HTTP/1.1\r\n{}Content-Length: {}\r\n\r\n{body}",
+                headers(&relay, &token),
+                body.len()
+            ),
+        );
+        let wait = Duration::from_secs(5);
+        assert_eq!(rx.recv_timeout(wait).unwrap(), "asked");
+        if first_chunk {
+            assert!(client.read(&mut [0u8; 64]).unwrap() > 0);
+        }
+        drop(client);
+        // Sooner than the fake's own read timeout.
+        assert_eq!(rx.recv_timeout(wait).unwrap(), "closed", "{first_chunk}");
+    }
+}
+
+#[test]
+fn a_plain_chat_answers_through_the_relay_and_its_token_ends_with_it() {
+    let fake = Fake::new(by_key);
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    let (relay, token) = s.relay();
+    let lease = super::Lease {
+        base_url: relay.base_url(),
+        token: token.clone(),
+        relay: Arc::clone(&relay),
+    };
+    let provider = FreeLlmProvider::through_relay(lease, FreeLlmConfig::default());
+    let task = provider.start(TaskRequest {
+        prompt: "hi".into(),
+        model: "alpha/m1".into(),
+        history: Vec::new(),
+    });
+    let events: Vec<ProviderEvent> = task.events.iter().collect();
+    assert!(
+        events.contains(&ProviderEvent::Done {
+            response: "hello".into()
+        }),
+        "{events:?}"
+    );
+    drop(provider);
+    assert!(!relay.owns(&token));
+}
+
+/// Claude Code's side of the relay: its format is translated both ways, and long command output is
+/// compressed before it reaches the provider and counted.
+#[test]
+fn claude_code_requests_are_translated_and_compressed() {
+    let fake = Fake::new(by_key);
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    let (relay, token) = s.relay();
+    let output = format!("{}test bad ... FAILED\n", "test x ... ok\n".repeat(100));
+    let mut body = json!({
+        "model": "alpha/m1", "max_tokens": 64, "system": "Be brief.",
+        "messages": [
+            {"role": "user", "content": "run the tests"},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "cargo test"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": output}]}
+        ]
+    });
+    let post = |body: &Value| {
+        request(
+            &relay,
+            "POST",
+            "/v1/messages",
+            &headers(&relay, &token),
+            &body.to_string(),
+        )
+    };
+    let reply = post(&body);
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    assert_eq!(body_of(&reply)["type"], "message", "{reply}");
+    let sent = body_of(fake.seen.lock().unwrap().last().unwrap());
+    assert_eq!(
+        sent["messages"][0],
+        json!({"role": "system", "content": "Be brief."})
+    );
+    let tool = sent["messages"][3]["content"].as_str().unwrap().to_string();
+    assert!(tool.contains("FAILED") && tool.len() < 200, "{tool}");
+    let totals = s.router.store.read().compression;
+    assert!(totals.saved_chars > 1000 && totals.sent_chars > 0);
+
+    body["stream"] = true.into();
+    let reply = post(&body);
+    for part in [
+        "event: message_start",
+        "text_delta",
+        "hello",
+        "event: message_stop",
+    ] {
+        assert!(reply.contains(part), "{part}: {reply}");
+    }
+    s.router
+        .store
+        .update(|d| {
+            d.compression.level = super::compress::Level::Off;
+            Ok(())
+        })
+        .unwrap();
+    body["stream"] = false.into();
+    post(&body);
+    let sent = body_of(fake.seen.lock().unwrap().last().unwrap());
+    assert_eq!(sent["messages"][3]["content"], output);
+}

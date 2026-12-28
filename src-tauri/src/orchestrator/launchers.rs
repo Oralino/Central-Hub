@@ -21,7 +21,7 @@ use crate::harness::cancel::CancelToken;
 use crate::harness::raw_models::{AnthropicRawModel, OpenAiCompatRawModel};
 use crate::harness::sandbox::CommandAllowlist;
 use crate::harness::{HarnessConfig, RawModel, run_tool_loop};
-use crate::providers::credentials::{CredentialStore, load_provider_key};
+use crate::providers::credentials::{CredentialStore, SecretString, load_provider_key};
 use crate::providers::process::{self, CliCommand, Limits};
 use crate::providers::strata::{self, StrataHarness};
 use crate::providers::{
@@ -66,6 +66,7 @@ pub fn plan_launch(provider: &str, harness: Option<&str>) -> Result<LaunchPlan, 
         "ollama" => Backend::Ollama,
         "freellmapi" | "freellm" => Backend::FreeLlm,
         "strata" => Backend::Strata,
+        crate::routing::SOURCE => Backend::Router,
         "codex" | "codexcli" => return Ok(LaunchPlan::CodexCli),
         "openai" => {
             return Err(
@@ -308,7 +309,7 @@ impl RealLauncher {
         Ok(cmd)
     }
 
-    fn anthropic_key(&self) -> Result<crate::providers::credentials::SecretString, String> {
+    fn anthropic_key(&self) -> Result<SecretString, String> {
         load_provider_key(self.store.as_ref(), "anthropic")?.ok_or_else(|| {
             "No Anthropic API key is saved. Add one in Settings > Providers.".to_string()
         })
@@ -377,7 +378,23 @@ impl RealLauncher {
                 )
                 .with_ollama_context((self.mode)().ollama_context),
             )),
-            Backend::FreeLlm => compat(&freellm::normalize_base_url(None), Some("freellm")),
+            Backend::FreeLlm => {
+                freellm::check_enabled()?;
+                compat(&freellm::normalize_base_url(None), Some("freellm"))
+            }
+            // The router's relay, which holds the provider keys (T-193).
+            Backend::Router => {
+                let lease = crate::routing::issue()?;
+                Ok(Arc::new(
+                    OpenAiCompatRawModel::new(
+                        format!("{}/v1", lease.base_url),
+                        Some(SecretString::new(lease.token.clone())),
+                        model,
+                        cancel,
+                    )
+                    .with_relay_lease(lease),
+                ))
+            }
             // The URL Strata reports for this PC; its default when that can't be read.
             Backend::Strata => {
                 let base = self
@@ -444,6 +461,12 @@ impl OrchestratorLauncher for RealLauncher {
                 ctx.effort.as_deref(),
                 ctx.cancel.clone(),
                 Backend::Strata,
+            )?)),
+            crate::routing::SOURCE => Ok(OrchestratorBackend::RawModel(self.build_raw_model(
+                &ctx.model,
+                ctx.effort.as_deref(),
+                ctx.cancel.clone(),
+                Backend::Router,
             )?)),
             "antigravity" | "agy" => {
                 let exe = self.roots.agy_exe();
@@ -666,6 +689,7 @@ pub fn register_real_providers(
         "ollama",
         "freeLlmApi",
         "strata",
+        crate::routing::SOURCE,
     ] {
         state.register_launcher(name, Arc::clone(&launcher));
     }
@@ -765,6 +789,14 @@ mod tests {
         assert_eq!(
             plan_launch("codex", Some("native")).unwrap(),
             LaunchPlan::CodexCli
+        );
+        assert_eq!(
+            plan_launch("router", None).unwrap(),
+            LaunchPlan::ToolLoop(Backend::Router)
+        );
+        assert_eq!(
+            plan_launch("router", Some("claudeCode")).unwrap(),
+            LaunchPlan::ClaudeCli(Backend::Router)
         );
         assert!(plan_launch("openAi", None).is_err());
         assert!(plan_launch("nope", None).is_err());

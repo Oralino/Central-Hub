@@ -1,0 +1,502 @@
+//! What the router knows about each key and provider right now (T-193): whether a key works, how
+//! long it rests after an error, and the model lists with their cache. All in memory: after a
+//! restart every key is unchecked again. Keys are named by entry and key id, never by value.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use serde_json::Value;
+
+use super::route::Failure;
+use crate::providers::now_ms;
+
+/// First rest after a 429 without `Retry-After`; doubled on each one in a row.
+const FIRST_REST: Duration = Duration::from_secs(60);
+const LONGEST_REST: Duration = Duration::from_secs(60 * 60);
+/// The longest wait a provider's own headers are believed for.
+const LONGEST_TOLD: Duration = Duration::from_secs(24 * 60 * 60);
+/// Rest after a 5xx, a refused connection or a timeout.
+const ERROR_REST: Duration = Duration::from_secs(30);
+const LIST_MAX_AGE: Duration = Duration::from_secs(600);
+/// A failed read is kept this long, so being offline doesn't ask on every call.
+const LIST_FAILED_AGE: Duration = Duration::from_secs(60);
+/// Model ids with these in them aren't chat models.
+const NOT_CHAT: [&str; 9] = [
+    "whisper",
+    "embed",
+    "rerank",
+    "moderation",
+    "transcri",
+    "guard",
+    "tts",
+    "dall-e",
+    "stable-diffusion",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Working,
+    Limited,
+    Failed,
+    Unchecked,
+    Off,
+}
+
+/// A key's, entry's or Auto row's state as the UI shows it. Times in ms since the epoch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub state: State,
+    pub detail: Option<String>,
+    pub checked_at: Option<u64>,
+    /// When a limited one is tried again.
+    pub retry_at: Option<u64>,
+}
+
+#[derive(Default)]
+struct Slot {
+    /// Refused (401 or 403); stays until the key is edited or checked.
+    refused: Option<String>,
+    worked: bool,
+    /// Why the last check couldn't say.
+    note: Option<String>,
+    checked_at: Option<u64>,
+    rest_until: u64,
+    rest_why: String,
+    /// 429s in a row without a wait time.
+    strikes: u32,
+}
+
+impl Slot {
+    fn status(&self, now: u64) -> Status {
+        let (state, detail, retry_at) = if let Some(why) = &self.refused {
+            (State::Failed, Some(why.clone()), None)
+        } else if self.rest_until > now {
+            (
+                State::Limited,
+                Some(self.rest_why.clone()),
+                Some(self.rest_until),
+            )
+        } else if self.worked {
+            (State::Working, None, None)
+        } else {
+            (State::Unchecked, self.note.clone(), None)
+        };
+        Status {
+            state,
+            detail,
+            checked_at: self.checked_at,
+            retry_at,
+        }
+    }
+
+    fn rest(&mut self, now: u64, wait: Duration, why: &str) {
+        self.rest_until = now.saturating_add(wait.as_millis() as u64);
+        self.rest_why = why.to_string();
+    }
+}
+
+/// One model as a provider lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelInfo {
+    pub id: String,
+    pub context_window: Option<u64>,
+    /// Whether it takes tools, when the list says.
+    pub tools: Option<bool>,
+    /// Listed with a price of zero.
+    pub free: bool,
+}
+
+#[derive(Default)]
+struct List {
+    /// Bumped by `invalidate`, so a read started before it is thrown away.
+    generation: u64,
+    at: Option<Instant>,
+    ok: bool,
+    /// The last good list; kept when a later read fails.
+    models: Option<Vec<ModelInfo>>,
+    loading: bool,
+}
+
+impl List {
+    fn fresh(&self) -> bool {
+        let max = if self.ok {
+            LIST_MAX_AGE
+        } else {
+            LIST_FAILED_AGE
+        };
+        self.at.is_some_and(|at| at.elapsed() < max)
+    }
+}
+
+type SlotMap = HashMap<(String, String), Slot>;
+
+/// Keyless providers have one slot with an empty key id.
+#[derive(Default)]
+pub struct Health {
+    slots: Mutex<SlotMap>,
+    lists: Mutex<HashMap<String, List>>,
+}
+
+impl Health {
+    fn slots(&self) -> MutexGuard<'_, SlotMap> {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn lists(&self) -> MutexGuard<'_, HashMap<String, List>> {
+        self.lists.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn status(&self, entry: &str, key: &str) -> Status {
+        let now = now_ms();
+        self.slots()
+            .get(&(entry.to_string(), key.to_string()))
+            .map_or_else(|| Slot::default().status(now), |s| s.status(now))
+    }
+
+    /// Neither refused nor resting.
+    pub fn available(&self, entry: &str, key: &str) -> bool {
+        !matches!(
+            self.status(entry, key).state,
+            State::Failed | State::Limited
+        )
+    }
+
+    /// Changes one slot; true when what the UI shows of it changed (a new check time alone
+    /// doesn't count).
+    fn change(&self, entry: &str, key: &str, f: impl FnOnce(&mut Slot, u64)) -> bool {
+        let now = now_ms();
+        let mut slots = self.slots();
+        let slot = slots
+            .entry((entry.to_string(), key.to_string()))
+            .or_default();
+        let before = slot.status(now);
+        f(slot, now);
+        let after = slot.status(now);
+        (before.state, before.detail, before.retry_at)
+            != (after.state, after.detail, after.retry_at)
+    }
+
+    /// The key answered. Called by `relay` at an answer's first byte and by the checks.
+    pub fn worked(&self, entry: &str, key: &str) -> bool {
+        self.change(entry, key, |s, now| {
+            s.worked = true;
+            s.refused = None;
+            s.note = None;
+            s.rest_until = 0;
+            s.strikes = 0;
+            s.checked_at = Some(now);
+        })
+    }
+
+    /// Takes note of a failed request: a 429 rests the key (`Retry-After`, else 60 s doubling to
+    /// 1 h), a 401 or 403 refuses it, an unreachable provider rests it 30 s. A rejected request
+    /// says nothing about the key. Called by `relay` and the checks.
+    pub fn record(&self, entry: &str, key: &str, failure: &Failure) -> bool {
+        match failure {
+            Failure::Limited(told) => self.change(entry, key, |s, now| {
+                let wait = match told {
+                    Some(t) => (*t).clamp(Duration::from_secs(1), LONGEST_TOLD),
+                    None => {
+                        let wait = FIRST_REST * 2u32.pow(s.strikes.min(6));
+                        s.strikes += 1;
+                        wait.min(LONGEST_REST)
+                    }
+                };
+                s.worked = true;
+                s.refused = None;
+                s.checked_at = Some(now);
+                s.rest(now, wait, "Out of quota.");
+            }),
+            Failure::Refused(why) => self.change(entry, key, |s, now| {
+                s.refused = Some(format!("The key was refused: {why}"));
+                s.worked = false;
+                s.checked_at = Some(now);
+            }),
+            Failure::Unavailable(why) => self.change(entry, key, |s, now| {
+                s.rest(now, ERROR_REST, &format!("The provider failed: {why}"));
+            }),
+            Failure::Rejected(..) => false,
+        }
+    }
+
+    /// A check that neither passed nor failed: the key stays unchecked, with the reason.
+    pub fn unsure(&self, entry: &str, key: &str, why: &str) -> bool {
+        self.change(entry, key, |s, now| {
+            s.refused = None;
+            s.worked = false;
+            s.rest_until = 0;
+            s.note = Some(why.to_string());
+            s.checked_at = Some(now);
+        })
+    }
+
+    /// Back to unchecked: the key was edited or is being checked.
+    pub fn reset(&self, entry: &str, key: &str) {
+        self.slots().remove(&(entry.to_string(), key.to_string()));
+    }
+
+    /// Drops everything about a removed provider.
+    pub fn forget(&self, entry: &str) {
+        self.slots().retain(|(e, _), _| e != entry);
+        self.invalidate(entry);
+        if let Some(list) = self.lists().get_mut(entry) {
+            list.models = None;
+        }
+    }
+
+    /// The last good model list, however old.
+    pub fn models(&self, entry: &str) -> Option<Vec<ModelInfo>> {
+        self.lists().get(entry).and_then(|l| l.models.clone())
+    }
+
+    /// True when the list was read (or failed to be) recently enough not to ask again.
+    pub fn list_fresh(&self, entry: &str) -> bool {
+        self.lists().get(entry).is_some_and(List::fresh)
+    }
+
+    /// When the list was last read well, as ms since the epoch.
+    pub fn listed_at(&self, entry: &str) -> Option<u64> {
+        let lists = self.lists();
+        let list = lists.get(entry).filter(|l| l.ok)?;
+        Some(now_ms().saturating_sub(list.at?.elapsed().as_millis() as u64))
+    }
+
+    /// Claims the background read of a stale list: the generation to finish with, or None when
+    /// it is fresh or already being read.
+    pub fn begin_list(&self, entry: &str) -> Option<u64> {
+        let mut lists = self.lists();
+        let list = lists.entry(entry.to_string()).or_default();
+        if list.loading || list.fresh() {
+            return None;
+        }
+        list.loading = true;
+        Some(list.generation)
+    }
+
+    pub fn list_generation(&self, entry: &str) -> u64 {
+        self.lists()
+            .entry(entry.to_string())
+            .or_default()
+            .generation
+    }
+
+    /// Stores what a read gave (None: it failed). True when the list changed.
+    pub fn finish_list(
+        &self,
+        entry: &str,
+        generation: u64,
+        models: Option<Vec<ModelInfo>>,
+    ) -> bool {
+        let mut lists = self.lists();
+        let list = lists.entry(entry.to_string()).or_default();
+        if list.generation != generation {
+            return false;
+        }
+        list.loading = false;
+        list.at = Some(Instant::now());
+        list.ok = models.is_some();
+        let Some(models) = models else {
+            return false;
+        };
+        let changed = list.models.as_ref() != Some(&models);
+        list.models = Some(models);
+        changed
+    }
+
+    /// Makes the next use read the list again (a key or field changed).
+    pub fn invalidate(&self, entry: &str) {
+        let mut lists = self.lists();
+        let list = lists.entry(entry.to_string()).or_default();
+        list.generation += 1;
+        list.loading = false;
+        list.at = None;
+    }
+}
+
+/// Reads a model list: OpenAI's `{data: [...]}`, a bare array, or Cloudflare's `{result: [...]}`.
+/// Ids a chat can't use are left out: not text chat, or refused by `valid_model` once joined
+/// to the provider's id. None when the reply isn't a list. Called by `route::fetch_models`.
+pub fn parse_models(entry: &str, body: &[u8]) -> Option<Vec<ModelInfo>> {
+    let root: Value = serde_json::from_slice(body).ok()?;
+    let rows = ["data", "result", "models"]
+        .iter()
+        .find_map(|k| root[*k].as_array())
+        .or_else(|| root.as_array())?;
+    let mut seen = std::collections::HashSet::new();
+    Some(
+        rows.iter()
+            .filter_map(|m| model_info(entry, m))
+            .filter(|m| seen.insert(m.id.clone()))
+            .collect(),
+    )
+}
+
+fn model_info(entry: &str, m: &Value) -> Option<ModelInfo> {
+    // Cloudflare names the model in `name` and says what it does in `task`.
+    let task = m["task"]["name"].as_str();
+    let id = match task {
+        Some("Text Generation") => m["name"].as_str(),
+        Some(_) => None,
+        None => m["id"].as_str().or_else(|| m["name"].as_str()),
+    }?;
+    // Google lists `models/<name>` and takes either.
+    let id = id.strip_prefix("models/").unwrap_or(id);
+    let lower = id.to_ascii_lowercase();
+    let capabilities = &m["capabilities"];
+    let not_chat = NOT_CHAT.iter().any(|w| lower.contains(w))
+        || m["active"] == false
+        || capabilities["completion_chat"] == false
+        || matches!(
+            m["type"].as_str(),
+            Some("embedding" | "image" | "audio" | "rerank" | "moderation" | "transcribe")
+        )
+        || m["architecture"]["output_modalities"]
+            .as_array()
+            .is_some_and(|o| !o.iter().any(|v| v == "text"));
+    if not_chat || !crate::chats::runs::valid_model(&format!("{entry}/{id}")) {
+        return None;
+    }
+    let property = |name: &str| {
+        m["properties"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["property_id"] == name)
+            .map(|p| &p["value"])
+    };
+    let context_window = [
+        "context_window",
+        "context_length",
+        "max_context_length",
+        "max_input_tokens",
+    ]
+    .iter()
+    .find_map(|k| number(&m[*k]))
+    .or_else(|| property("context_window").and_then(number))
+    .map(|n| n as u64)
+    .filter(|n| *n > 0);
+    let tools = m["supported_parameters"]
+        .as_array()
+        .map(|l| l.iter().any(|v| v == "tools"))
+        .or_else(|| capabilities["function_calling"].as_bool())
+        .or_else(|| m["supports_tools"].as_bool())
+        .or_else(|| property("function_calling").map(|v| v == "true" || v == true));
+    let price = |k: &str| number(&m["pricing"][k]);
+    let free = price("prompt").or_else(|| price("input")) == Some(0.0)
+        && price("completion").or_else(|| price("output")) == Some(0.0);
+    Some(ModelInfo {
+        id: id.to_string(),
+        context_window,
+        tools,
+        free,
+    })
+}
+
+/// A number, or a string holding one.
+fn number(v: &Value) -> Option<f64> {
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        .filter(|n| n.is_finite())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rest_of(h: &Health) -> u64 {
+        h.status("e", "k")
+            .retry_at
+            .unwrap()
+            .saturating_sub(now_ms())
+    }
+
+    #[test]
+    fn a_limited_key_rests_as_told_or_doubling_to_an_hour() {
+        let h = Health::default();
+        assert!(h.record("e", "k", &Failure::Limited(Some(Duration::from_secs(42)))));
+        assert!((40_000..=42_000).contains(&rest_of(&h)));
+        assert!(!h.available("e", "k"));
+        assert_eq!(h.status("e", "k").state, State::Limited);
+        h.worked("e", "k");
+        assert!(h.available("e", "k"));
+        for wait in [60, 120, 240, 480, 960, 1920, 3600, 3600, 3600] {
+            h.record("e", "k", &Failure::Limited(None));
+            let got = rest_of(&h);
+            assert!(
+                got <= wait * 1000 && got > (wait - 2) * 1000,
+                "{wait}: {got}"
+            );
+        }
+        h.worked("e", "k");
+        h.record("e", "k", &Failure::Limited(None));
+        assert!(rest_of(&h) <= 60_000);
+    }
+
+    #[test]
+    fn a_refused_key_stays_failed_until_reset_and_an_error_rests_30_seconds() {
+        let h = Health::default();
+        h.record("e", "k", &Failure::Refused("bad".into()));
+        assert_eq!(h.status("e", "k").state, State::Failed);
+        assert!(!h.available("e", "k"));
+        h.reset("e", "k");
+        assert_eq!(h.status("e", "k").state, State::Unchecked);
+        h.record("e", "k", &Failure::Unavailable("HTTP 500".into()));
+        assert!((28_000..=30_000).contains(&rest_of(&h)));
+        assert!(!h.record("e", "k", &Failure::Rejected(400, "no".into())));
+    }
+
+    #[test]
+    fn model_lists_are_read_from_every_shape() {
+        let body = br#"{"data":[
+            {"id":"llama-3.3","context_window":131072,"active":true},
+            {"id":"whisper-large"},
+            {"id":"old","active":false},
+            {"id":"models/gemini-3.5-flash"},
+            {"id":"or/free","context_length":8000,"supported_parameters":["tools"],
+             "pricing":{"prompt":"0","completion":"0"}},
+            {"id":"mistral-s","max_context_length":32000,
+             "capabilities":{"completion_chat":true,"function_calling":false}},
+            {"id":"bad id"},
+            {"id":"llama-3.3"}]}"#;
+        let got = parse_models("e", body).unwrap();
+        let ids: Vec<&str> = got.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["llama-3.3", "gemini-3.5-flash", "or/free", "mistral-s"]
+        );
+        assert_eq!(got[0].context_window, Some(131072));
+        assert!(got[2].free && got[2].tools == Some(true));
+        assert_eq!(got[3].tools, Some(false));
+        let cloudflare = br#"{"result":[
+            {"id":"uuid","name":"@cf/meta/llama","task":{"name":"Text Generation"},
+             "properties":[{"property_id":"context_window","value":"24000"},
+                           {"property_id":"function_calling","value":"true"}]},
+            {"id":"u2","name":"@cf/x","task":{"name":"Text-to-Image"}}]}"#;
+        let got = parse_models("cloudflare", cloudflare).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].id, "@cf/meta/llama");
+        assert_eq!(got[0].context_window, Some(24000));
+        assert_eq!(got[0].tools, Some(true));
+        assert!(parse_models("e", b"{}").is_none());
+    }
+
+    #[test]
+    fn a_read_from_before_a_change_is_thrown_away() {
+        let h = Health::default();
+        let generation = h.begin_list("e").unwrap();
+        assert!(h.begin_list("e").is_none(), "one read at a time");
+        h.invalidate("e");
+        assert!(!h.finish_list("e", generation, Some(Vec::new())));
+        assert!(h.models("e").is_none());
+        let generation = h.begin_list("e").unwrap();
+        assert!(h.finish_list("e", generation, Some(Vec::new())));
+        assert!(h.begin_list("e").is_none(), "fresh");
+        h.invalidate("e");
+        let generation = h.begin_list("e").unwrap();
+        h.finish_list("e", generation, None);
+        assert!(h.models("e").is_some(), "the last good list stays");
+    }
+}

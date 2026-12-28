@@ -851,6 +851,7 @@ pub fn parse_codex_models(json: &str) -> Vec<super::antigravity::ModelFamily> {
                 id: id.to_string(),
                 label: m["display_name"].as_str().unwrap_or(id).to_string(),
                 efforts,
+                group: None,
             },
         ));
     }

@@ -69,6 +69,7 @@ fn wire_serialization_uses_camel_case() {
         (ProviderKind::Strata, "\"strata\""),
         (ProviderKind::Antigravity, "\"antigravity\""),
         (ProviderKind::FreeLlmApi, "\"freeLlmApi\""),
+        (ProviderKind::Router, "\"router\""),
     ];
     for (variant, expected) in providers {
         assert_eq!(serde_json::to_string(&variant).unwrap(), expected);

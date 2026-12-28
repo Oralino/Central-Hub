@@ -164,6 +164,7 @@ fn offered_from(models: &[ClaudeModel]) -> Vec<ModelFamily> {
         id: id.to_string(),
         label: label.to_string(),
         efforts: Effort::ALL.to_vec(),
+        group: None,
     };
     let mut out: Vec<ModelFamily> = if models.is_empty() {
         FALLBACK.into_iter().map(family).collect()
@@ -174,6 +175,7 @@ fn offered_from(models: &[ClaudeModel]) -> Vec<ModelFamily> {
                 id: m.id.clone(),
                 label: m.label.clone(),
                 efforts: m.efforts.clone(),
+                group: None,
             })
             .collect()
     };

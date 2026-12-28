@@ -1,0 +1,912 @@
+//! The router's local server (T-193). Plain chats, the tool loop, Claude Code and Codex talk to
+//! it in their own format; it picks a provider (`route`), translates (`translate`) and is the
+//! only code that puts a provider key on a request, so no key reaches a child process.
+//!
+//! It listens on `127.0.0.1` only, on a random port, refuses a missing or wrong token, a foreign
+//! `Host` and any `Origin`, limits request size, and stops the call to the provider when its
+//! client leaves. Each run has its own token, revoked when the run ends; tokens are never logged.
+
+use std::collections::HashSet;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::Router;
+use super::compress;
+use super::health::State;
+use super::route::{self, Cancel, Candidate, Failure, Skip};
+use super::translate::{messages, responses};
+use crate::orchestrator::hub_mcp::{
+    bearer_token, close_cleanly, constant_time_eq, find_header_end, generate_hex_token,
+};
+use crate::providers::http;
+use crate::providers::now_ms;
+
+const MAX_HEADER_BYTES: usize = 64 * 1024;
+/// The whole conversation comes with each request; images make it large.
+const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_ACTIVE_CONNECTIONS: usize = 64;
+/// For reading the request.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// A client that takes nothing for this long is gone.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
+/// The longest silence of a provider before the next one is tried (or the stream fails).
+const STREAM_IDLE: Duration = Duration::from_secs(5 * 60);
+/// An answer that isn't streamed arrives only when it is complete.
+const WHOLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// The longest line of a provider's stream.
+const MAX_LINE: usize = 8 * 1024 * 1024;
+
+type Tokens = Arc<Mutex<HashSet<String>>>;
+
+/// A running relay: its port and the tokens it accepts.
+pub struct Relay {
+    port: u16,
+    tokens: Tokens,
+}
+
+impl Relay {
+    /// Binds `127.0.0.1:0` and starts the accept thread. The thread lives as long as the app.
+    pub fn start(router: Arc<Router>) -> Result<Relay, String> {
+        let failed = |e: std::io::Error| format!("Couldn't start the API provider relay: {e}");
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(failed)?;
+        let port = listener.local_addr().map_err(failed)?.port();
+        let tokens = Tokens::default();
+        let loop_tokens = Arc::clone(&tokens);
+        std::thread::Builder::new()
+            .name("router-relay".into())
+            .spawn(move || accept_loop(listener, router, loop_tokens, port))
+            .map_err(failed)?;
+        Ok(Relay { port, tokens })
+    }
+
+    pub fn base_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    fn tokens(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.tokens.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The relay's address and a new token for one run.
+    pub fn issue(&self) -> Result<(String, String), String> {
+        let token = generate_hex_token()?;
+        self.tokens().insert(token.clone());
+        Ok((self.base_url(), token))
+    }
+
+    /// The run ended: its token is no longer accepted.
+    pub fn revoke(&self, token: &str) {
+        self.tokens().remove(token);
+    }
+
+    /// True for a token this relay accepts.
+    pub fn owns(&self, token: &str) -> bool {
+        self.tokens().contains(token)
+    }
+}
+
+/// The API a path speaks; errors are answered in its shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dialect {
+    Chat,
+    Messages,
+    Responses,
+}
+
+impl Dialect {
+    fn of(path: &str) -> Dialect {
+        if path.starts_with("/v1/messages") {
+            Dialect::Messages
+        } else if path.starts_with("/v1/responses") {
+            Dialect::Responses
+        } else {
+            Dialect::Chat
+        }
+    }
+}
+
+fn accept_loop(listener: TcpListener, router: Arc<Router>, tokens: Tokens, port: u16) {
+    let active = Arc::new(AtomicUsize::new(0));
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { continue };
+        if active.fetch_add(1, Ordering::SeqCst) >= MAX_ACTIVE_CONNECTIONS {
+            active.fetch_sub(1, Ordering::SeqCst);
+            let _ = stream.set_write_timeout(Some(REQUEST_TIMEOUT));
+            reply_error(&mut stream, Dialect::Chat, 503, "The relay is busy.", None);
+            continue;
+        }
+        let router = Arc::clone(&router);
+        let tokens = Arc::clone(&tokens);
+        let active = Arc::clone(&active);
+        // If no thread can be made, the closure (and with it the slot and socket) is dropped.
+        let _ = std::thread::Builder::new().spawn(move || {
+            // Released on drop, so a panicking handler still frees its slot.
+            struct Slot(Arc<AtomicUsize>);
+            impl Drop for Slot {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            let _slot = Slot(active);
+            handle(stream, &router, &tokens, port);
+        });
+    }
+}
+
+/// One request, its method and head already checked.
+struct Request {
+    path: String,
+    body: Vec<u8>,
+}
+
+/// Why a request was refused.
+struct Refusal {
+    status: u16,
+    message: &'static str,
+    dialect: Dialect,
+}
+
+/// Serves one connection: read and check, then answer.
+fn handle(mut client: TcpStream, router: &Router, tokens: &Mutex<HashSet<String>>, port: u16) {
+    let _ = client.set_write_timeout(Some(WRITE_TIMEOUT));
+    let req = match read_request(&mut client, tokens, port) {
+        Ok(Some(r)) => r,
+        Ok(None) => return,
+        Err(no) => {
+            // Refused with its body mostly unread.
+            reply_error(&mut client, no.dialect, no.status, no.message, None);
+            close_cleanly(&mut client);
+            return;
+        }
+    };
+    let dialect = Dialect::of(&req.path);
+    if req.path == "/v1/models" {
+        reply_json(&mut client, 200, &models_body(router), None);
+    } else {
+        match serde_json::from_slice::<Value>(&req.body) {
+            Ok(body) if body.is_object() => {
+                if req.path == "/v1/messages/count_tokens" {
+                    let count = json!({ "input_tokens": estimate_tokens(&body) });
+                    reply_json(&mut client, 200, &count.to_string(), None);
+                } else {
+                    serve(&mut client, router, dialect, &body);
+                }
+            }
+            _ => reply_error(
+                &mut client,
+                dialect,
+                400,
+                "The request body isn't a JSON object.",
+                None,
+            ),
+        }
+    }
+    let _ = client.shutdown(Shutdown::Both);
+}
+
+/// Answers one model request: tries the candidates in order until one starts an answer. Nothing
+/// is tried again once a byte of an answer went to the client.
+fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value) {
+    let Some(requested) = body["model"].as_str().filter(|m| !m.is_empty()) else {
+        return reply_error(client, dialect, 400, "The request names no model.", None);
+    };
+    let has_tools = body["tools"].as_array().is_some_and(|t| !t.is_empty());
+    let plan = match route::plan(router, requested, has_tools) {
+        Ok(p) => p,
+        Err((status, message)) => return reply_error(client, dialect, status, &message, None),
+    };
+
+    let ask = Ask {
+        dialect,
+        body,
+        requested,
+    };
+
+    // A client that leaves stops the call to the provider, so nothing keeps generating for nobody.
+    let cancel = Arc::new(Cancel::default());
+    let _ = client.set_read_timeout(None);
+    if let Ok(mut probe) = client.try_clone() {
+        let cancel = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            let mut b = [0u8; 256];
+            while matches!(probe.read(&mut b), Ok(n) if n > 0) {}
+            cancel.abort();
+        });
+    }
+
+    let mut skipped = plan.skipped;
+    let mut rejected: Option<(u16, String)> = None;
+    let mut rejected_rows = HashSet::<usize>::new();
+    let mut only_rejected = skipped.is_empty();
+    for c in &plan.candidates {
+        if rejected_rows.contains(&c.row) {
+            continue;
+        }
+        // An earlier row may have just put this key to rest.
+        let before = router.health.status(&c.entry_id, &c.key_id);
+        if matches!(before.state, State::Failed | State::Limited) {
+            only_rejected = false;
+            skipped.push(Skip {
+                label: c.label.clone(),
+                why: "out of use".into(),
+                retry_at: before.retry_at,
+            });
+            continue;
+        }
+        let failure = match attempt(client, router, &ask, c, &cancel) {
+            Attempt::Answered | Attempt::Cancelled => return,
+            Attempt::Invalid(why) => return reply_error(client, dialect, 400, &why, None),
+            Attempt::Failed(f) => f,
+        };
+        if router.health.record(&c.entry_id, &c.key_id, &failure) {
+            router.changed();
+        }
+        let why = match &failure {
+            Failure::Rejected(status, message) => {
+                let message = format!("{}: {message}", c.label);
+                if !plan.auto {
+                    return reply_error(client, dialect, *status, &message, None);
+                }
+                rejected_rows.insert(c.row);
+                rejected = Some((*status, message));
+                "rejected the request"
+            }
+            Failure::Limited(_) => "out of quota",
+            Failure::Refused(_) => "its key was refused",
+            Failure::Unavailable(_) => "failed",
+        };
+        only_rejected &= matches!(failure, Failure::Rejected(..));
+        skipped.push(Skip {
+            label: c.label.clone(),
+            why: why.into(),
+            retry_at: router.health.status(&c.entry_id, &c.key_id).retry_at,
+        });
+    }
+    if cancel.is_cancelled() {
+        return;
+    }
+    match rejected {
+        // Nothing is out of quota or down: the request itself is what no model takes, and a
+        // "try again later" would only make the client send it again.
+        Some((status, message)) if only_rejected => {
+            reply_error(client, dialect, status, &message, None)
+        }
+        _ => {
+            let (message, back) = route::used_up(&skipped, now_ms());
+            reply_error(client, dialect, 429, &message, back);
+        }
+    }
+}
+
+/// What the client asked for.
+struct Ask<'a> {
+    dialect: Dialect,
+    body: &'a Value,
+    /// The model name the client used.
+    requested: &'a str,
+}
+
+enum Attempt {
+    /// The client got an answer, or the start of one.
+    Answered,
+    Cancelled,
+    /// Nothing was sent to the client; another candidate may be tried.
+    Failed(Failure),
+    /// The client's request can't be turned into a Chat Completions one.
+    Invalid(String),
+}
+
+/// The Chat Completions body for one candidate. `usage` asks a stream to end with its token
+/// counts.
+fn chat_body(
+    dialect: Dialect,
+    body: &Value,
+    model: &str,
+    stream: bool,
+    usage: bool,
+) -> Result<Value, String> {
+    let mut chat = match dialect {
+        Dialect::Chat => body.clone(),
+        Dialect::Messages => messages::request_to_chat(body, model)?,
+        Dialect::Responses => responses::request_to_chat(body, model)?,
+    };
+    let Some(map) = chat.as_object_mut() else {
+        return Err("The request couldn't be translated.".into());
+    };
+    map.insert("model".into(), model.into());
+    if stream {
+        map.insert("stream".into(), true.into());
+        if usage {
+            let options = map.entry("stream_options").or_insert_with(|| json!({}));
+            if !options.is_object() {
+                *options = json!({});
+            }
+            options["include_usage"] = true.into();
+        } else {
+            map.remove("stream_options");
+        }
+    } else if dialect != Dialect::Chat {
+        map.insert("stream".into(), false.into());
+        map.remove("stream_options");
+    }
+    Ok(chat)
+}
+
+/// One candidate. A provider that rejects `stream_options`, which the relay added, is asked once
+/// more without it.
+fn attempt(
+    client: &mut TcpStream,
+    router: &Router,
+    ask: &Ask,
+    c: &Candidate,
+    cancel: &Cancel,
+) -> Attempt {
+    let stream = ask.body["stream"] == true;
+    // Compressed here, per candidate: how much fits depends on the model (`compress`).
+    let level = router.store.read().compression.level;
+    let window = router
+        .model_info(&c.entry_id, &c.model)
+        .and_then(|m| m.context_window);
+    let build = |usage| {
+        let mut chat = chat_body(ask.dialect, ask.body, &c.model, stream, usage)?;
+        let saved = compress::compress(&mut chat, level, window);
+        Ok::<_, String>((chat.to_string(), saved))
+    };
+    let (chat, saved) = match build(true) {
+        Ok(v) => v,
+        Err(e) => return Attempt::Invalid(e),
+    };
+    let done = |attempt: Attempt| {
+        if matches!(attempt, Attempt::Answered) {
+            router.count_compression(saved, chat.len());
+        }
+        attempt
+    };
+    if !stream {
+        return done(whole(client, router, ask, c, &chat, cancel));
+    }
+    let first = streamed(client, router, ask, c, &chat, cancel);
+    let refused_options = matches!(
+        &first,
+        Attempt::Failed(Failure::Rejected(400 | 422, why)) if why.contains("stream_options")
+    );
+    if !refused_options {
+        return done(first);
+    }
+    match build(false) {
+        Ok((plain, _)) => done(streamed(client, router, ask, c, &plain, cancel)),
+        Err(e) => Attempt::Invalid(e),
+    }
+}
+
+/// An answer that isn't streamed.
+fn whole(
+    client: &mut TcpStream,
+    router: &Router,
+    ask: &Ask,
+    c: &Candidate,
+    chat: &str,
+    cancel: &Cancel,
+) -> Attempt {
+    let sent = route::send(
+        "POST",
+        &c.url,
+        c.key.as_ref(),
+        Some(chat.as_bytes()),
+        WHOLE_TIMEOUT,
+        cancel,
+    );
+    let sent = match sent {
+        _ if cancel.is_cancelled() => return Attempt::Cancelled,
+        Ok(s) => s,
+        Err(f) => return Attempt::Failed(f),
+    };
+    if !(200..=299).contains(&sent.status) {
+        return Attempt::Failed(route::classify(
+            sent.status,
+            &sent.headers,
+            &sent.body,
+            c.key.as_ref(),
+        ));
+    }
+    let Ok(answer) = serde_json::from_slice::<Value>(&sent.body) else {
+        return Attempt::Failed(Failure::Unavailable(
+            "It sent an answer the hub can't read.".into(),
+        ));
+    };
+    if !answer["error"].is_null() && !answer["choices"].is_array() {
+        return Attempt::Failed(route::classify_inline(&answer, c.key.as_ref()));
+    }
+    if router.health.worked(&c.entry_id, &c.key_id) {
+        router.changed();
+    }
+    let out = match ask.dialect {
+        Dialect::Chat => answer,
+        Dialect::Messages => messages::response_from_chat(&answer, ask.requested),
+        Dialect::Responses => responses::response_for_request(&answer, ask.requested, ask.body),
+    }
+    .to_string();
+    reply_json(client, 200, &out, None);
+    Attempt::Answered
+}
+
+/// Turns a provider's stream chunks into the client's frames.
+enum Translator {
+    Chat,
+    Messages(messages::StreamTranslator),
+    Responses(responses::StreamTranslator),
+}
+
+impl Translator {
+    fn new(ask: &Ask) -> Self {
+        match ask.dialect {
+            Dialect::Chat => Translator::Chat,
+            Dialect::Messages => {
+                Translator::Messages(messages::StreamTranslator::new(ask.requested))
+            }
+            Dialect::Responses => Translator::Responses(responses::StreamTranslator::for_request(
+                ask.requested,
+                ask.body,
+            )),
+        }
+    }
+
+    fn feed(&mut self, raw: &str, chunk: &Value) -> Vec<String> {
+        match self {
+            Translator::Chat => vec![format!("data: {raw}\n\n")],
+            Translator::Messages(t) => t.feed(chunk),
+            Translator::Responses(t) => t.feed(chunk),
+        }
+    }
+
+    /// The stream ended, with `[DONE]` (`done`) or by closing. A passed-through stream gets the
+    /// end marker only when the provider sent one.
+    fn finish(&mut self, done: bool) -> Vec<String> {
+        match self {
+            Translator::Chat if done => vec!["data: [DONE]\n\n".into()],
+            Translator::Chat => Vec::new(),
+            Translator::Messages(t) => t.finish(),
+            Translator::Responses(t) => t.finish(),
+        }
+    }
+
+    fn fail(&mut self, message: &str) -> Vec<String> {
+        match self {
+            Translator::Chat => vec![format!(
+                "data: {}\n\n",
+                error_body(Dialect::Chat, 502, message)
+            )],
+            Translator::Messages(t) => t.fail(message),
+            Translator::Responses(t) => t.fail(message),
+        }
+    }
+}
+
+/// The state of one streamed answer.
+struct Streaming<'a> {
+    client: &'a mut TcpStream,
+    router: &'a Router,
+    c: &'a Candidate,
+    translator: Translator,
+    line: Vec<u8>,
+    /// What came that wasn't a `data:` line, before the answer started: an error sent as plain
+    /// JSON.
+    other: String,
+    /// Bytes went to the client.
+    started: bool,
+    ended: bool,
+    client_gone: bool,
+    failure: Option<Failure>,
+}
+
+impl Streaming<'_> {
+    fn write(&mut self, frames: Vec<String>) -> bool {
+        for frame in frames {
+            if self.client.write_all(frame.as_bytes()).is_err() {
+                self.client_gone = true;
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Bytes from the provider; false stops reading.
+    fn chunk(&mut self, chunk: &[u8]) -> bool {
+        for &b in chunk {
+            if b != b'\n' {
+                if self.line.len() < MAX_LINE {
+                    self.line.push(b);
+                }
+                continue;
+            }
+            let line = std::mem::take(&mut self.line);
+            if !self.line(&String::from_utf8_lossy(&line)) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn line(&mut self, line: &str) -> bool {
+        let line = line.trim_end_matches('\r');
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+            if !self.started && !line.starts_with(':') && self.other.len() < 64 * 1024 {
+                self.other.push_str(line);
+            }
+            return true;
+        };
+        if data == "[DONE]" {
+            if self.started {
+                self.ended = true;
+                let frames = self.translator.finish(true);
+                self.write(frames);
+            }
+            return false;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(data) else {
+            return true;
+        };
+        if !value["error"].is_null() {
+            let failure = route::classify_inline(&value, self.c.key.as_ref());
+            if self.started {
+                self.ended = true;
+                let frames = self.translator.fail(&failure.text());
+                self.write(frames);
+            }
+            self.failure = Some(failure);
+            return false;
+        }
+        if !self.started {
+            self.started = true;
+            if self.router.health.worked(&self.c.entry_id, &self.c.key_id) {
+                self.router.changed();
+            }
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+            if !self.write(vec![head.to_string()]) {
+                return false;
+            }
+        }
+        let frames = self.translator.feed(data, &value);
+        self.write(frames)
+    }
+}
+
+/// A streamed answer: each chunk is passed on as it arrives. The client's head is sent with the
+/// first chunk, so a provider that fails before it leaves the next candidate free to answer.
+fn streamed(
+    client: &mut TcpStream,
+    router: &Router,
+    ask: &Ask,
+    c: &Candidate,
+    chat: &str,
+    cancel: &Cancel,
+) -> Attempt {
+    let Some((flag, slot)) = cancel.begin() else {
+        return Attempt::Cancelled;
+    };
+    let auth = c.key.as_ref().map(|k| format!("Bearer {}", k.expose()));
+    let mut headers = vec![
+        ("content-type", "application/json"),
+        ("accept", "text/event-stream"),
+    ];
+    if let Some(a) = &auth {
+        headers.push(("authorization", a.as_str()));
+    }
+    let mut state = Streaming {
+        client,
+        router,
+        c,
+        translator: Translator::new(ask),
+        line: Vec::new(),
+        other: String::new(),
+        started: false,
+        ended: false,
+        client_gone: false,
+        failure: None,
+    };
+    let answer = http::exchange(
+        "POST",
+        &c.url,
+        &headers,
+        Some(chat.as_bytes()),
+        &flag,
+        &slot,
+        STREAM_IDLE,
+        &mut |chunk| state.chunk(chunk),
+    );
+    if state.client_gone || cancel.is_cancelled() {
+        return Attempt::Cancelled;
+    }
+    match answer {
+        Err(e) => {
+            let failure = Failure::Unavailable(route::scrub(&e, c.key.as_ref()));
+            if !state.started {
+                return Attempt::Failed(failure);
+            }
+            let frames = state.translator.fail(&failure.text());
+            state.write(frames);
+            state.failure = Some(failure);
+        }
+        Ok(x) if x.status != 0 && !(200..=299).contains(&x.status) => {
+            return Attempt::Failed(route::classify(
+                x.status,
+                &x.headers,
+                &x.error_body,
+                c.key.as_ref(),
+            ));
+        }
+        Ok(x) if x.outcome == http::StreamOutcome::Cancelled => return Attempt::Cancelled,
+        Ok(_) => {
+            // A last line without its newline.
+            let line = std::mem::take(&mut state.line);
+            if !line.is_empty() && !state.ended && state.failure.is_none() {
+                state.line(&String::from_utf8_lossy(&line));
+            }
+        }
+    }
+    if !state.started {
+        let failure = state.failure.take().unwrap_or_else(|| {
+            match serde_json::from_str::<Value>(&state.other) {
+                Ok(v) if !v["error"].is_null() => route::classify_inline(&v, c.key.as_ref()),
+                _ => Failure::Unavailable("It answered with nothing.".into()),
+            }
+        });
+        return Attempt::Failed(failure);
+    }
+    match state.failure.take() {
+        // Too late for another provider; the key still rests.
+        Some(failure) => {
+            if router.health.record(&c.entry_id, &c.key_id, &failure) {
+                router.changed();
+            }
+        }
+        None if !state.ended => {
+            let frames = state.translator.finish(false);
+            state.write(frames);
+        }
+        None => {}
+    }
+    Attempt::Answered
+}
+
+/// `GET /v1/models`: what the picker offers.
+fn models_body(router: &Router) -> String {
+    let data: Vec<Value> = router
+        .picker_models()
+        .iter()
+        .map(|m| json!({"id": m.id, "object": "model", "owned_by": m.entry_id}))
+        .collect();
+    json!({"object": "list", "data": data}).to_string()
+}
+
+/// Roughly four characters a token over every text of the request; an image or document sent as
+/// base64 counts as 1,600 tokens rather than its letters.
+fn estimate_tokens(body: &Value) -> u64 {
+    fn chars(v: &Value) -> u64 {
+        match v {
+            Value::String(s) => s.chars().count() as u64,
+            Value::Array(list) => list.iter().map(chars).sum(),
+            Value::Object(map) if map.get("type").is_some_and(|t| t == "base64") => 6400,
+            Value::Object(map) => map.iter().map(|(k, v)| k.len() as u64 + chars(v)).sum(),
+            Value::Null => 0,
+            _ => 4,
+        }
+    }
+    ["system", "messages", "tools"]
+        .iter()
+        .map(|k| chars(&body[*k]))
+        .sum::<u64>()
+        .div_ceil(4)
+        .max(1)
+}
+
+/// Checks a request's head, so nothing of a refused one's body is read or kept.
+fn check_head(
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    tokens: &Mutex<HashSet<String>>,
+    port: u16,
+) -> Result<(), (u16, &'static str)> {
+    let all = |name: &'static str| {
+        headers
+            .iter()
+            .filter(move |(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    };
+    // A web page can reach 127.0.0.1: its requests carry an Origin, and a rebound name shows in
+    // Host.
+    if all("origin").next().is_some() {
+        return Err((403, "The relay takes no requests from web pages."));
+    }
+    let mut hosts = all("host");
+    let local = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    if !matches!((hosts.next(), hosts.next()), (Some(h), None) if local.iter().any(|l| h.eq_ignore_ascii_case(l)))
+    {
+        return Err((403, "The relay is only reached as 127.0.0.1."));
+    }
+    let provided = bearer_token(all("authorization").next())
+        .or_else(|| all("x-api-key").next().map(str::trim))
+        .unwrap_or_default();
+    let known = tokens
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|t| constant_time_eq(t.as_bytes(), provided.as_bytes()));
+    if !known {
+        return Err((401, "The relay didn't recognise this session."));
+    }
+    let wanted = match path {
+        "/v1/models" => "GET",
+        "/v1/chat/completions" | "/v1/messages" | "/v1/messages/count_tokens" | "/v1/responses" => {
+            "POST"
+        }
+        _ => return Err((404, "The relay has nothing at this path.")),
+    };
+    if method != wanted {
+        return Err((405, "The relay doesn't take this method here."));
+    }
+    Ok(())
+}
+
+/// Reads one request within `REQUEST_TIMEOUT` overall; `Ok(None)` when the client closed
+/// without sending one. The head is checked before any more of the body is read.
+fn read_request(
+    stream: &mut TcpStream,
+    tokens: &Mutex<HashSet<String>>,
+    port: u16,
+) -> Result<Option<Request>, Refusal> {
+    let mut dialect = Dialect::Chat;
+    let no = |status, message, dialect| Refusal {
+        status,
+        message,
+        dialect,
+    };
+    let bad = |message, dialect| no(400, message, dialect);
+    let deadline = Instant::now() + REQUEST_TIMEOUT;
+    // Each read may wait only for what's left of the deadline, so a client trickling bytes
+    // can't hold a connection slot for longer than that.
+    let read = |stream: &mut TcpStream, chunk: &mut [u8]| -> Result<usize, (u16, &'static str)> {
+        let slow = (408, "The request took too long.");
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(slow);
+        }
+        let _ = stream.set_read_timeout(Some(left));
+        stream.read(chunk).map_err(|e| match e.kind() {
+            ErrorKind::WouldBlock | ErrorKind::TimedOut => slow,
+            _ => (400, "The connection failed."),
+        })
+    };
+    let mut buf = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 8192];
+    let header_end = loop {
+        if let Some(pos) = find_header_end(&buf) {
+            break pos;
+        }
+        if buf.len() >= MAX_HEADER_BYTES {
+            return Err(bad("The request headers are too large.", dialect));
+        }
+        match read(stream, &mut chunk) {
+            Ok(0) if buf.is_empty() => return Ok(None),
+            Ok(0) => return Err(bad("The request ended early.", dialect)),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) if buf.is_empty() => return Ok(None),
+            Err((status, message)) => return Err(no(status, message, dialect)),
+        }
+    };
+    let head = std::str::from_utf8(&buf[..header_end])
+        .map_err(|_| bad("Headers aren't UTF-8.", dialect))?;
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next().unwrap_or_default().split(' ');
+    let method = first.next().unwrap_or_default().to_string();
+    let target = first.next().unwrap_or_default();
+    // Claude Code adds `?beta=true`.
+    let path = target.split('?').next().unwrap_or_default().to_string();
+    if method.is_empty() || !path.starts_with('/') {
+        return Err(bad("Malformed request line.", dialect));
+    }
+    dialect = Dialect::of(&path);
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect();
+    check_head(&method, &path, &headers, tokens, port)
+        .map_err(|(status, message)| no(status, message, dialect))?;
+    let find = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    };
+    if find("transfer-encoding").is_some() {
+        return Err(no(411, "Send the body with a Content-Length.", dialect));
+    }
+    let len = match find("content-length") {
+        Some(v) => v
+            .parse::<usize>()
+            .map_err(|_| bad("Bad Content-Length.", dialect))?,
+        None => 0,
+    };
+    if len > MAX_BODY_BYTES {
+        return Err(no(413, "The request is over 32 MiB.", dialect));
+    }
+    let mut body = buf[header_end + 4..].to_vec();
+    if body.len() > len {
+        return Err(bad("More body than Content-Length.", dialect));
+    }
+    // Grown as bytes arrive, never reserved from the declared length.
+    while body.len() < len {
+        match read(stream, &mut chunk).map_err(|(s, m)| no(s, m, dialect))? {
+            0 => return Err(bad("The request body ended early.", dialect)),
+            n if body.len() + n > len => {
+                return Err(bad("More body than Content-Length.", dialect));
+            }
+            n => body.extend_from_slice(&chunk[..n]),
+        }
+    }
+    Ok(Some(Request { path, body }))
+}
+
+/// An error in the shape of the API the client speaks.
+fn error_body(dialect: Dialect, status: u16, message: &str) -> String {
+    let kind = match status {
+        401 => "authentication_error",
+        403 => "permission_error",
+        404 => "not_found_error",
+        413 => "request_too_large",
+        429 => "rate_limit_error",
+        503 => "overloaded_error",
+        400..=499 => "invalid_request_error",
+        _ => "api_error",
+    };
+    if dialect == Dialect::Messages {
+        json!({"type": "error", "error": {"type": kind, "message": message}}).to_string()
+    } else {
+        json!({"error": {"message": message, "type": kind, "code": status}}).to_string()
+    }
+}
+
+fn reply_error(
+    stream: &mut TcpStream,
+    dialect: Dialect,
+    status: u16,
+    message: &str,
+    retry_after: Option<u64>,
+) {
+    let body = error_body(dialect, status, message);
+    reply_json(stream, status, &body, retry_after);
+}
+
+fn reply_json(stream: &mut TcpStream, status: u16, body: &str, retry_after: Option<u64>) {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        411 => "Length Required",
+        413 => "Payload Too Large",
+        429 => "Too Many Requests",
+        503 => "Service Unavailable",
+        _ => "Error",
+    };
+    let wait = retry_after
+        .map(|s| format!("Retry-After: {s}\r\n"))
+        .unwrap_or_default();
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{wait}Connection: close\r\n\r\n",
+        body.len()
+    );
+    // A client that is gone needs no answer.
+    if stream.write_all(head.as_bytes()).is_ok() && stream.write_all(body.as_bytes()).is_ok() {
+        let _ = stream.flush();
+    }
+}

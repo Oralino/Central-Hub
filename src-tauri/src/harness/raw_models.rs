@@ -566,6 +566,8 @@ pub struct OpenAiCompatRawModel {
     cancel: CancelToken,
     /// Ollama only: context window to request through the native `/api/chat`.
     ollama_num_ctx: Option<u32>,
+    /// The API router only: its relay token, revoked when the run drops the model.
+    _relay: Option<crate::routing::Lease>,
 }
 
 impl OpenAiCompatRawModel {
@@ -583,7 +585,14 @@ impl OpenAiCompatRawModel {
             model,
             cancel,
             ollama_num_ctx: None,
+            _relay: None,
         }
+    }
+
+    /// Keeps the router's relay token as long as the model (T-193). Set by `launchers`.
+    pub fn with_relay_lease(mut self, lease: crate::routing::Lease) -> Self {
+        self._relay = Some(lease);
+        self
     }
 
     /// Ollama only: with `Some(n)` requests go to the native `/api/chat` with

@@ -1,0 +1,797 @@
+//! The API providers page's commands (T-193): add and remove providers and keys, check them,
+//! switch models and set the Auto order. A key comes in once, is checked, and goes to Credential
+//! Manager; only its last 4 characters ever go back to the UI.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde::Serialize;
+
+use super::Router;
+use super::catalog::Provider;
+use super::compress::Level;
+use super::health::{ModelInfo, State, Status};
+use super::route::{self, Failure};
+use super::store::{self, AutoRow, Compression, Data, Entry, Key, key_target};
+use crate::providers::credentials::{SecretString, mask_key};
+
+const MAX_LABEL: usize = 60;
+const MAX_KEY: usize = 2000;
+/// How many models a check tries before it gives up on getting an answer.
+const PROBES: usize = 3;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyView {
+    pub id: String,
+    pub label: String,
+    pub masked: Option<String>,
+    pub enabled: bool,
+    pub state: State,
+    pub detail: Option<String>,
+    pub checked_at: Option<u64>,
+    pub retry_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryView {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub fields: BTreeMap<String, String>,
+    pub keyless: bool,
+    pub keys: Vec<KeyView>,
+    pub state: State,
+    pub detail: Option<String>,
+    pub model_count: usize,
+    pub models_on: usize,
+    pub checked_at: Option<u64>,
+    pub retry_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoView {
+    pub entry_id: String,
+    pub model: String,
+    pub enabled: bool,
+    pub state: State,
+    pub detail: Option<String>,
+    /// The one Auto would use now.
+    pub next: bool,
+    pub retry_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    pub catalog: Vec<Provider>,
+    pub entries: Vec<EntryView>,
+    pub auto: Vec<AutoView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelView {
+    pub id: String,
+    pub context_window: Option<u64>,
+    pub tools: Option<bool>,
+    pub enabled: bool,
+}
+
+/// What a check found out about a key that wasn't refused.
+enum Checked {
+    Working,
+    Limited(Failure),
+    /// Not refused, but no test message went through.
+    Unsure(String),
+}
+
+struct Verified {
+    checked: Checked,
+    models: Option<Vec<ModelInfo>>,
+}
+
+/// The key as it will be stored, or why it can't be one.
+fn clean_key(key: &str) -> Result<SecretString, String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("Paste the API key first.".into());
+    }
+    if key.len() > MAX_KEY || key.chars().any(|c| c.is_control() || c == ' ') {
+        return Err("This doesn't look like an API key: it has spaces or is too long.".into());
+    }
+    Ok(SecretString::new(key))
+}
+
+fn clean_label(
+    label: Option<String>,
+    key: Option<&SecretString>,
+) -> Result<Option<String>, String> {
+    let label = label
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty());
+    if let Some(l) = &label {
+        if l.chars().count() > MAX_LABEL || l.chars().any(char::is_control) {
+            return Err("Use a shorter name for the key.".into());
+        }
+        // The label is written to the file, which holds no secrets.
+        if key.is_some_and(|k| l.contains(k.expose())) {
+            return Err("Don't put the key in its name.".into());
+        }
+    }
+    Ok(label)
+}
+
+fn new_id() -> Result<String, String> {
+    let mut id = crate::orchestrator::hub_mcp::generate_hex_token()?;
+    id.truncate(12);
+    Ok(id)
+}
+
+/// The models worth a test message: switched-on ones, those listed with tools and free first.
+fn probe_order<'a>(
+    switched: &BTreeMap<String, bool>,
+    models: &'a [ModelInfo],
+) -> Vec<&'a ModelInfo> {
+    let mut on: Vec<&ModelInfo> = models
+        .iter()
+        .zip(store::models_on(switched, models))
+        .filter(|(_, on)| *on)
+        .map(|(m, _)| m)
+        .collect();
+    // Stable: the provider's order stays within each group.
+    on.sort_by_key(|m| (m.tools != Some(true), !m.free));
+    on
+}
+
+/// Sends a test message with up to `PROBES` models. Err when the key is refused.
+fn test_message(
+    base: &str,
+    key: Option<&SecretString>,
+    models: &[ModelInfo],
+    switched: &BTreeMap<String, bool>,
+) -> Result<Checked, String> {
+    let mut refused = None;
+    let mut unsure = None;
+    for model in probe_order(switched, models).into_iter().take(PROBES) {
+        match route::probe(base, key, &model.id) {
+            Ok(()) => return Ok(Checked::Working),
+            Err(f @ Failure::Limited(_)) => return Ok(Checked::Limited(f)),
+            // 401 is the key; a 403 can be about one model, so the next is asked too.
+            Err(Failure::Refused(why)) if why.starts_with("HTTP 401") => return Err(why),
+            Err(Failure::Refused(why)) => refused = Some(why),
+            Err(Failure::Rejected(_, why)) => unsure = Some(why),
+            Err(Failure::Unavailable(why)) => return Ok(Checked::Unsure(why)),
+        }
+    }
+    match (unsure, refused) {
+        (None, Some(why)) => Err(why),
+        (Some(why), _) => Ok(Checked::Unsure(why)),
+        (None, None) => Ok(Checked::Unsure("It lists no chat models.".into())),
+    }
+}
+
+/// Checks a key before it is saved: reads the model list, then sends one tiny message. A refused
+/// key, or a provider that can't be asked at all, is an error and nothing is saved.
+fn verify(
+    provider: &Provider,
+    fields: &BTreeMap<String, String>,
+    key: Option<&SecretString>,
+    switched: &BTreeMap<String, bool>,
+) -> Result<Verified, String> {
+    let name = &provider.name;
+    let refused = |why: String| format!("{name} refused the key. {why}");
+    let url = provider.models_url(fields)?;
+    let models = match route::fetch_models(&provider.id, &url, key) {
+        Ok(m) => m,
+        Err(f @ Failure::Limited(_)) => {
+            return Ok(Verified {
+                checked: Checked::Limited(f),
+                models: None,
+            });
+        }
+        Err(Failure::Refused(why)) => return Err(refused(why)),
+        Err(f) => return Err(format!("Couldn't check with {name}. {}", f.text())),
+    };
+    let checked = test_message(&provider.base(fields)?, key, &models, switched).map_err(refused)?;
+    Ok(Verified {
+        checked,
+        models: Some(models),
+    })
+}
+
+impl Router {
+    fn catalog_entry(&self, id: &str) -> Result<&Provider, String> {
+        self.provider(id)
+            .ok_or_else(|| "The router doesn't know this provider.".to_string())
+    }
+
+    fn added(&self, data: &Data, id: &str) -> Result<Entry, String> {
+        data.entry(id)
+            .cloned()
+            .ok_or_else(|| "This provider isn't added.".to_string())
+    }
+
+    fn view_of(&self, id: &str) -> Result<EntryView, String> {
+        let data = self.store.read();
+        let entry = self.added(&data, id)?;
+        Ok(self.entry_view(&entry, self.catalog_entry(id)?))
+    }
+
+    fn key_view(&self, entry: &str, key: &Key) -> KeyView {
+        let stored = self
+            .secrets
+            .load(&key_target(entry, &key.id))
+            .ok()
+            .flatten();
+        let mut status = self.health.status(entry, &key.id);
+        if stored.is_none() {
+            status.state = State::Failed;
+            status.detail = Some("The saved key is missing. Remove it and add it again.".into());
+        } else if !key.enabled {
+            status.state = State::Off;
+        }
+        KeyView {
+            id: key.id.clone(),
+            label: key.label.clone(),
+            masked: stored.and_then(|k| mask_key(k.expose())),
+            enabled: key.enabled,
+            state: status.state,
+            detail: status.detail,
+            checked_at: status.checked_at,
+            retry_at: status.retry_at,
+        }
+    }
+
+    /// An entry's state from its switched-on keys: the best of them.
+    fn entry_status(&self, entry: &Entry, provider: &Provider) -> Status {
+        let off = |why: Option<&str>| Status {
+            state: State::Off,
+            detail: why.map(str::to_string),
+            checked_at: None,
+            retry_at: None,
+        };
+        if !entry.enabled {
+            return off(None);
+        }
+        let all: Vec<Status> = route::key_slots(entry, provider)
+            .iter()
+            .map(|(key, _)| self.health.status(&entry.id, key))
+            .collect();
+        let checked_at = all.iter().filter_map(|s| s.checked_at).max();
+        [
+            State::Working,
+            State::Unchecked,
+            State::Limited,
+            State::Failed,
+        ]
+        .iter()
+        .find_map(|state| {
+            // For limited keys, the one that is back first.
+            all.iter()
+                .filter(|s| s.state == *state)
+                .min_by_key(|s| s.retry_at)
+        })
+        .map_or_else(
+            || off(Some("No key is switched on.")),
+            |s| Status {
+                checked_at,
+                ..s.clone()
+            },
+        )
+    }
+
+    fn entry_view(&self, entry: &Entry, provider: &Provider) -> EntryView {
+        let list = self.health.models(&entry.id).unwrap_or_default();
+        let status = self.entry_status(entry, provider);
+        EntryView {
+            id: entry.id.clone(),
+            name: provider.name.clone(),
+            enabled: entry.enabled,
+            fields: entry.fields.clone(),
+            keyless: provider.keyless,
+            keys: entry
+                .keys
+                .iter()
+                .map(|k| self.key_view(&entry.id, k))
+                .collect(),
+            state: status.state,
+            detail: status.detail,
+            model_count: list.len(),
+            models_on: store::models_on(&entry.models, &list)
+                .iter()
+                .filter(|on| **on)
+                .count(),
+            checked_at: status
+                .checked_at
+                .or_else(|| self.health.listed_at(&entry.id)),
+            retry_at: status.retry_at,
+        }
+    }
+
+    /// Everything the page shows. Never waits on a provider: stale lists are read in the
+    /// background.
+    pub fn overview(self: &Arc<Self>) -> Overview {
+        self.refresh_stale();
+        let data = self.store.read();
+        let next = route::next_auto_row(self, &data);
+        let entries = data
+            .entries
+            .iter()
+            .filter_map(|e| Some(self.entry_view(e, self.provider(&e.id)?)))
+            .collect();
+        let auto = data
+            .auto
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let found = data.entry(&row.entry_id).zip(self.provider(&row.entry_id));
+                let status = found
+                    .filter(|_| row.enabled)
+                    .map(|(e, p)| self.entry_status(e, p));
+                let (state, detail, retry_at) = status.map_or((State::Off, None, None), |s| {
+                    (s.state, s.detail, s.retry_at)
+                });
+                AutoView {
+                    entry_id: row.entry_id.clone(),
+                    model: row.model.clone(),
+                    enabled: row.enabled,
+                    state,
+                    detail,
+                    next: next == Some(i),
+                    retry_at,
+                }
+            })
+            .collect();
+        Overview {
+            catalog: self.catalog().to_vec(),
+            entries,
+            auto,
+        }
+    }
+
+    /// Notes what a check found about one key.
+    fn note(&self, entry: &str, key: &str, checked: &Checked) {
+        match checked {
+            Checked::Working => self.health.worked(entry, key),
+            Checked::Limited(f) => self.health.record(entry, key, f),
+            Checked::Unsure(why) => self.health.unsure(entry, key, why),
+        };
+    }
+
+    fn keep_list(&self, entry: &str, models: Option<Vec<ModelInfo>>) {
+        self.health.invalidate(entry);
+        if models.is_some() {
+            let generation = self.health.list_generation(entry);
+            self.health.finish_list(entry, generation, models);
+        }
+    }
+
+    /// Checks a provider's address and key, saves both, and puts one of its models at the end of
+    /// Auto.
+    pub fn connect(
+        &self,
+        id: &str,
+        fields: &BTreeMap<String, String>,
+        key: Option<String>,
+    ) -> Result<EntryView, String> {
+        let provider = self.catalog_entry(id)?.clone();
+        let already = format!("{} is already added.", provider.name);
+        if self.store.read().entry(id).is_some() {
+            return Err(already);
+        }
+        let fields = provider.check_fields(fields)?;
+        let key = key.filter(|k| !k.trim().is_empty());
+        let key = match key {
+            Some(k) => Some(clean_key(&k)?),
+            None if provider.keyless => None,
+            None => return Err("Paste the API key first.".into()),
+        };
+        let found = verify(&provider, &fields, key.as_ref(), &BTreeMap::new())?;
+
+        let key_id = match &key {
+            Some(_) => new_id()?,
+            None => String::new(),
+        };
+        if let Some(k) = &key {
+            self.secrets.save(&key_target(id, &key_id), k.expose())?;
+        }
+        let models = found.models.as_deref().unwrap_or_default();
+        let first = probe_order(&BTreeMap::new(), models)
+            .first()
+            .map(|m| m.id.clone());
+        let saved = self.store.update(|data| {
+            if data.entry(id).is_some() {
+                return Err(already.clone());
+            }
+            data.entries.push(Entry {
+                id: id.to_string(),
+                enabled: true,
+                fields: fields.clone(),
+                keys: key
+                    .iter()
+                    .map(|_| Key {
+                        id: key_id.clone(),
+                        label: "Key 1".into(),
+                        enabled: true,
+                    })
+                    .collect(),
+                models: BTreeMap::new(),
+            });
+            data.auto.retain(|r| r.entry_id != id);
+            data.auto.extend(first.map(|model| AutoRow {
+                entry_id: id.to_string(),
+                model,
+                enabled: true,
+            }));
+            Ok(())
+        });
+        if let Err(e) = saved {
+            if key.is_some() {
+                let _ = self.secrets.delete(&key_target(id, &key_id));
+            }
+            return Err(e);
+        }
+        self.health.forget(id);
+        self.note(id, &key_id, &found.checked);
+        self.keep_list(id, found.models);
+        self.changed();
+        self.view_of(id)
+    }
+
+    pub fn set_provider_enabled(&self, id: &str, enabled: bool) -> Result<EntryView, String> {
+        self.store.update(|data| {
+            data.entry_mut(id)
+                .ok_or("This provider isn't added.")?
+                .enabled = enabled;
+            Ok(())
+        })?;
+        self.changed();
+        self.view_of(id)
+    }
+
+    /// Takes a provider out, with its keys and Auto rows.
+    pub fn remove_provider(&self, id: &str) -> Result<(), String> {
+        let entry = self.added(&self.store.read(), id)?;
+        for key in &entry.keys {
+            self.secrets.delete(&key_target(id, &key.id))?;
+        }
+        self.store.update(|data| {
+            data.entries.retain(|e| e.id != id);
+            data.auto.retain(|r| r.entry_id != id);
+            Ok(())
+        })?;
+        self.health.forget(id);
+        self.changed();
+        Ok(())
+    }
+
+    pub fn add_key(&self, id: &str, label: Option<String>, key: &str) -> Result<EntryView, String> {
+        let provider = self.catalog_entry(id)?.clone();
+        let entry = self.added(&self.store.read(), id)?;
+        let key = clean_key(key)?;
+        let label = clean_label(label, Some(&key))?
+            .unwrap_or_else(|| format!("Key {}", entry.keys.len() + 1));
+        let found = verify(&provider, &entry.fields, Some(&key), &entry.models)?;
+
+        let key_id = new_id()?;
+        self.secrets.save(&key_target(id, &key_id), key.expose())?;
+        let saved = self.store.update(|data| {
+            data.entry_mut(id)
+                .ok_or("This provider isn't added.")?
+                .keys
+                .push(Key {
+                    id: key_id.clone(),
+                    label,
+                    enabled: true,
+                });
+            Ok(())
+        });
+        if let Err(e) = saved {
+            let _ = self.secrets.delete(&key_target(id, &key_id));
+            return Err(e);
+        }
+        self.note(id, &key_id, &found.checked);
+        self.keep_list(id, found.models);
+        self.changed();
+        self.view_of(id)
+    }
+
+    /// Renames or switches a key. It counts as edited, so a refused key is tried again.
+    pub fn update_key(
+        &self,
+        id: &str,
+        key_id: &str,
+        label: Option<String>,
+        enabled: Option<bool>,
+    ) -> Result<EntryView, String> {
+        let stored = self.secrets.load(&key_target(id, key_id)).ok().flatten();
+        let label = clean_label(label, stored.as_ref())?;
+        self.store.update(|data| {
+            let key = data
+                .entry_mut(id)
+                .and_then(|e| e.keys.iter_mut().find(|k| k.id == key_id))
+                .ok_or("This key isn't there any more.")?;
+            if let Some(label) = label {
+                key.label = label;
+            }
+            if let Some(enabled) = enabled {
+                key.enabled = enabled;
+            }
+            Ok(())
+        })?;
+        self.health.reset(id, key_id);
+        self.health.invalidate(id);
+        self.changed();
+        self.view_of(id)
+    }
+
+    pub fn remove_key(&self, id: &str, key_id: &str) -> Result<EntryView, String> {
+        let entry = self.added(&self.store.read(), id)?;
+        if !entry.keys.iter().any(|k| k.id == key_id) {
+            return Err("This key isn't there any more.".into());
+        }
+        self.secrets.delete(&key_target(id, key_id))?;
+        self.store.update(|data| {
+            if let Some(e) = data.entry_mut(id) {
+                e.keys.retain(|k| k.id != key_id);
+            }
+            Ok(())
+        })?;
+        self.health.reset(id, key_id);
+        self.health.invalidate(id);
+        self.changed();
+        self.view_of(id)
+    }
+
+    /// Puts the keys in the order given; any not named keep theirs, after them.
+    pub fn order_keys(&self, id: &str, key_ids: &[String]) -> Result<EntryView, String> {
+        self.store.update(|data| {
+            let entry = data.entry_mut(id).ok_or("This provider isn't added.")?;
+            entry.keys.sort_by_key(|k| {
+                key_ids
+                    .iter()
+                    .position(|i| *i == k.id)
+                    .unwrap_or(key_ids.len())
+            });
+            Ok(())
+        })?;
+        self.changed();
+        self.view_of(id)
+    }
+
+    /// Reads the model list again, then sends one tiny message with every switched-on key.
+    pub fn check(&self, id: &str) -> Result<EntryView, String> {
+        let provider = self.catalog_entry(id)?.clone();
+        let entry = self.added(&self.store.read(), id)?;
+        let slots = route::key_slots(&entry, &provider);
+        for (key_id, _) in &slots {
+            self.health.reset(id, key_id);
+        }
+        let base = provider.base(&entry.fields)?;
+        let url = provider.models_url(&entry.fields)?;
+        self.health.invalidate(id);
+        let generation = self.health.list_generation(id);
+        let mut list = self.health.models(id);
+        let mut read = false;
+        for (key_id, _) in &slots {
+            let key = if key_id.is_empty() {
+                None
+            } else {
+                match self.secrets.load(&key_target(id, key_id))? {
+                    Some(k) => Some(k),
+                    None => continue,
+                }
+            };
+            if !read {
+                match route::fetch_models(id, &url, key.as_ref()) {
+                    Ok(models) => {
+                        list = Some(models.clone());
+                        self.health.finish_list(id, generation, Some(models));
+                        read = true;
+                    }
+                    Err(f @ (Failure::Refused(_) | Failure::Limited(_))) => {
+                        self.health.record(id, key_id, &f);
+                        continue;
+                    }
+                    Err(f) => {
+                        self.health.unsure(id, key_id, &f.text());
+                        continue;
+                    }
+                }
+            }
+            let models = list.as_deref().unwrap_or_default();
+            match test_message(&base, key.as_ref(), models, &entry.models) {
+                Ok(checked) => self.note(id, key_id, &checked),
+                Err(why) => {
+                    self.health.record(id, key_id, &Failure::Refused(why));
+                }
+            }
+        }
+        if !read {
+            self.health.finish_list(id, generation, None);
+        }
+        self.changed();
+        self.view_of(id)
+    }
+
+    /// The provider's models and whether each is on. Reads the list first if it never was.
+    pub fn provider_models(self: &Arc<Self>, id: &str) -> Result<Vec<ModelView>, String> {
+        let entry = self.added(&self.store.read(), id)?;
+        match self.health.models(id) {
+            Some(_) => self.refresh_in_background(id),
+            None => {
+                let generation = self.health.list_generation(id);
+                self.read_list(id, generation).map_err(|f| f.text())?;
+            }
+        }
+        let list = self.health.models(id).unwrap_or_default();
+        let on = store::models_on(&entry.models, &list);
+        Ok(list
+            .into_iter()
+            .zip(on)
+            .map(|(m, enabled)| ModelView {
+                id: m.id,
+                context_window: m.context_window,
+                tools: m.tools,
+                enabled,
+            })
+            .collect())
+    }
+
+    pub fn set_models(
+        &self,
+        id: &str,
+        models: &[String],
+        enabled: bool,
+    ) -> Result<EntryView, String> {
+        self.store.update(|data| {
+            let entry = data.entry_mut(id).ok_or("This provider isn't added.")?;
+            for model in models {
+                if !crate::chats::runs::valid_model(model) {
+                    return Err("That model name isn't valid.".into());
+                }
+                entry.models.insert(model.clone(), enabled);
+            }
+            Ok(())
+        })?;
+        self.changed();
+        self.view_of(id)
+    }
+
+    /// Replaces the Auto order.
+    pub fn set_auto(&self, items: Vec<AutoRow>) -> Result<(), String> {
+        self.store.update(|data| {
+            let mut seen = std::collections::HashSet::new();
+            for row in &items {
+                if data.entry(&row.entry_id).is_none()
+                    || !crate::chats::runs::valid_model(&row.model)
+                {
+                    return Err("Auto can only use models of added providers.".into());
+                }
+                if !seen.insert((&row.entry_id, &row.model)) {
+                    return Err("A model is in Auto twice.".into());
+                }
+            }
+            data.auto = items.clone();
+            Ok(())
+        })?;
+        self.changed();
+        Ok(())
+    }
+}
+
+/// Runs `f` on the app's router, off the UI thread. Every command below wraps it in
+/// `guard::answered`, written out in each so the guard's own test sees it.
+async fn on_router<T: Send + 'static>(
+    f: impl FnOnce(Arc<Router>) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<T, String> {
+        let router = super::shared().ok_or("API providers aren't ready yet.")?;
+        f(router)
+    })
+    .await
+    .map_err(|e| format!("The API providers command failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn api_providers() -> Result<Overview, String> {
+    crate::guard::answered(on_router(|r| Ok(r.overview()))).await
+}
+
+#[tauri::command]
+pub async fn connect_api_provider(
+    id: String,
+    fields: Option<BTreeMap<String, String>>,
+    key: Option<String>,
+) -> Result<EntryView, String> {
+    crate::guard::answered(on_router(move |r| {
+        r.connect(&id, &fields.unwrap_or_default(), key)
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn set_api_provider_enabled(id: String, enabled: bool) -> Result<EntryView, String> {
+    crate::guard::answered(on_router(move |r| r.set_provider_enabled(&id, enabled))).await
+}
+
+#[tauri::command]
+pub async fn remove_api_provider(id: String) -> Result<(), String> {
+    crate::guard::answered(on_router(move |r| r.remove_provider(&id))).await
+}
+
+#[tauri::command]
+pub async fn add_api_key(
+    id: String,
+    label: Option<String>,
+    key: String,
+) -> Result<EntryView, String> {
+    crate::guard::answered(on_router(move |r| r.add_key(&id, label, &key))).await
+}
+
+#[tauri::command]
+pub async fn update_api_key(
+    id: String,
+    key_id: String,
+    label: Option<String>,
+    enabled: Option<bool>,
+) -> Result<EntryView, String> {
+    crate::guard::answered(on_router(move |r| {
+        r.update_key(&id, &key_id, label, enabled)
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn remove_api_key(id: String, key_id: String) -> Result<EntryView, String> {
+    crate::guard::answered(on_router(move |r| r.remove_key(&id, &key_id))).await
+}
+
+#[tauri::command]
+pub async fn order_api_keys(id: String, key_ids: Vec<String>) -> Result<EntryView, String> {
+    crate::guard::answered(on_router(move |r| r.order_keys(&id, &key_ids))).await
+}
+
+#[tauri::command]
+pub async fn check_api_provider(id: String) -> Result<EntryView, String> {
+    crate::guard::answered(on_router(move |r| r.check(&id))).await
+}
+
+#[tauri::command]
+pub async fn api_provider_models(id: String) -> Result<Vec<ModelView>, String> {
+    crate::guard::answered(on_router(move |r| r.provider_models(&id))).await
+}
+
+#[tauri::command]
+pub async fn set_api_models(
+    id: String,
+    models: Vec<String>,
+    enabled: bool,
+) -> Result<EntryView, String> {
+    crate::guard::answered(on_router(move |r| r.set_models(&id, &models, enabled))).await
+}
+
+/// The compression level and what it saved so far.
+#[tauri::command]
+pub async fn api_compression() -> Result<Compression, String> {
+    crate::guard::answered(on_router(|r| Ok(r.store.read().compression))).await
+}
+
+#[tauri::command]
+pub async fn set_api_compression(level: Level) -> Result<Compression, String> {
+    crate::guard::answered(on_router(move |r| {
+        r.store.update(|d| {
+            d.compression.level = level;
+            Ok(d.compression)
+        })
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn set_api_auto(items: Vec<AutoRow>) -> Result<(), String> {
+    crate::guard::answered(on_router(move |r| r.set_auto(items))).await
+}

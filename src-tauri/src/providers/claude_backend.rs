@@ -20,6 +20,8 @@ pub enum Backend {
     Ollama,
     FreeLlm,
     Strata,
+    /// Central's own API router (T-193), through its local relay.
+    Router,
 }
 
 impl Backend {
@@ -30,6 +32,7 @@ impl Backend {
             "ollama" => Some(Backend::Ollama),
             "freellm" => Some(Backend::FreeLlm),
             "strata" => Some(Backend::Strata),
+            crate::routing::SOURCE => Some(Backend::Router),
             _ => None,
         }
     }
@@ -53,8 +56,8 @@ const MODEL_SLOTS: [&str; 5] = [
     "ANTHROPIC_DEFAULT_HAIKU_MODEL",
 ];
 
-/// Sets `cmd`'s environment for `backend`. `model` is the model the child runs: for Ollama
-/// and FreeLLMAPI every model slot is pinned to it. Strata's slots come from
+/// Sets `cmd`'s environment for `backend`. `model` is the model the child runs: for Ollama,
+/// FreeLLMAPI and the API router every model slot is pinned to it. Strata's slots come from
 /// `strata connect`. Fails, before anything starts, when a needed key or Strata is missing.
 pub fn apply(
     cmd: &mut CliCommand,
@@ -88,7 +91,20 @@ pub fn apply(
                 ("OLLAMA_HOST".into(), relay),
             ]
         }
-        Backend::FreeLlm => freellm::harness_a_env_from_store(None, store)?,
+        Backend::FreeLlm => {
+            freellm::check_enabled()?;
+            freellm::harness_a_env_from_store(None, store)?
+        }
+        Backend::Router => {
+            // The relay's own token, revoked when the child exits (`process::start`). With it
+            // set, the child never falls back to the owner's Claude sign-in, and it gets no
+            // provider key.
+            let (relay, token) = crate::routing::endpoint()?;
+            vec![
+                ("ANTHROPIC_BASE_URL".into(), relay),
+                ("ANTHROPIC_AUTH_TOKEN".into(), token),
+            ]
+        }
         Backend::Strata => {
             let bin = strata::find_strata()
                 .ok_or_else(|| "Strata (strata.exe) was not found.".to_string())?;
@@ -106,7 +122,7 @@ pub fn apply(
     if backend == Backend::Ollama && !cmd.args.iter().any(|a| a == "--effort") {
         cmd.args.extend(["--effort".into(), "medium".into()]);
     }
-    if let (Backend::Ollama | Backend::FreeLlm, Some(m)) =
+    if let (Backend::Ollama | Backend::FreeLlm | Backend::Router, Some(m)) =
         (backend, model.map(str::trim).filter(|m| !m.is_empty()))
     {
         env.extend(MODEL_SLOTS.iter().map(|k| (k.to_string(), m.to_string())));
@@ -253,7 +269,29 @@ mod tests {
     }
 
     #[test]
+    fn the_router_gets_the_relay_a_token_of_its_own_and_every_model_slot() {
+        crate::routing::init_for_test();
+        let mut c = cmd();
+        apply(&mut c, Backend::Router, &Keys(vec![]), Some("groq/llama")).unwrap();
+        for k in INHERITED {
+            assert!(c.env_remove.contains(&k), "{k}");
+        }
+        let base = get(&c, "ANTHROPIC_BASE_URL").unwrap();
+        assert!(base.starts_with("http://127.0.0.1:"), "{base}");
+        assert_eq!(get(&c, "ANTHROPIC_AUTH_TOKEN").map(str::len), Some(64));
+        for k in MODEL_SLOTS {
+            assert_eq!(get(&c, k), Some("groq/llama"), "{k}");
+        }
+        // The process's end revokes the token.
+        let token = get(&c, "ANTHROPIC_AUTH_TOKEN").unwrap().to_string();
+        let lease = crate::routing::lease_for_env(&c.env).expect("the relay's token");
+        drop(lease);
+        assert!(crate::routing::lease_for_env(&c.env).is_none(), "{token}");
+    }
+
+    #[test]
     fn sources_map_to_backends() {
+        assert_eq!(Backend::from_source("router"), Some(Backend::Router));
         assert_eq!(Backend::from_source("ollama"), Some(Backend::Ollama));
         assert_eq!(
             Backend::from_source("anthropic"),

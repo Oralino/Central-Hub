@@ -22,7 +22,7 @@ use super::names;
 use super::next_prompt;
 use crate::approvals::{ApprovalSource, Approvals};
 use crate::extensions::roots::Roots;
-use crate::providers::antigravity::ModelFamily;
+use crate::providers::antigravity::{ModelFamily, ModelGroup};
 use crate::providers::claude_backend::{self, Backend};
 use crate::providers::credentials::{CredentialStore, WindowsCredentialStore};
 use crate::providers::process::{self, CliCommand, Control, Limits, LineParser};
@@ -61,7 +61,7 @@ pub enum Engine {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalSource {
-    /// `ollama`, `strata`, `freellm`, `anthropic` or `openai` (the provider ids).
+    /// `ollama`, `strata`, `freellm`, `anthropic`, `openai` or `router` (the provider ids).
     pub id: String,
     pub label: String,
     /// How it's paid for, shown beside each model: local, free or per token.
@@ -2323,8 +2323,20 @@ fn build_plain_provider(
             p.system = system;
             Box::new(p)
         }
-        "freellm" => Box::new(freellm::FreeLlmProvider::with_config(
-            store,
+        "freellm" => {
+            freellm::check_enabled()?;
+            Box::new(freellm::FreeLlmProvider::with_config(
+                store,
+                freellm::FreeLlmConfig {
+                    system,
+                    ..freellm::FreeLlmConfig::default()
+                },
+            ))
+        }
+        // Central's own API router (T-193): the same streaming code, pointed at the relay with a
+        // token of its own.
+        crate::routing::SOURCE => Box::new(freellm::FreeLlmProvider::through_relay(
+            crate::routing::issue()?,
             freellm::FreeLlmConfig {
                 system,
                 ..freellm::FreeLlmConfig::default()
@@ -2704,7 +2716,7 @@ pub(crate) fn current_local_sources(roots: &Roots, only: Option<&str>) -> Vec<Lo
         crate::providers::ollama::DEFAULT_BASE_URL,
         crate::providers::strata::find_strata().as_deref(),
         crate::providers::strata::DEFAULT_BASE_URL,
-        crate::providers::freellm::DEFAULT_BASE_URL,
+        crate::providers::freellm::ENABLED.then_some(crate::providers::freellm::DEFAULT_BASE_URL),
     );
     // What each saved key can use, from the API's free model list (T-131).
     for s in statuses
@@ -2740,7 +2752,64 @@ pub(crate) fn current_local_sources(roots: &Roots, only: Option<&str>) -> Vec<Lo
             }
         }
     }
+    // The owner's API providers (T-193), from the cached lists: the picker never waits on one.
+    // A chat or a subagent starting on a model waits for a list that was never read.
+    if let Some(router) = crate::routing::shared() {
+        if only == Some(crate::routing::SOURCE) {
+            router.fill_model_lists();
+        }
+        router.refresh_stale();
+        sources.push(router_source(&router.picker_models()));
+    }
     sources
+}
+
+/// The `router` source (T-193): Auto, then each provider's switched-on models under its name,
+/// with their context windows. Called by `current_local_sources`.
+fn router_source(models: &[crate::routing::PickerModel]) -> LocalSource {
+    LocalSource {
+        id: crate::routing::SOURCE.into(),
+        label: crate::routing::LABEL.into(),
+        hint: "your keys".into(),
+        note: models
+            .is_empty()
+            .then(|| "No models yet. Add a key on the API providers page.".into()),
+        engines: vec![Engine::ClaudeCode, Engine::Plain],
+        tools_note: None,
+        model_details: models
+            .iter()
+            .filter_map(|m| Some((m.id.clone(), format_window(m.context_window?))))
+            .collect(),
+        models: models
+            .iter()
+            .map(|m| ModelFamily {
+                id: m.id.clone(),
+                label: m.label.clone(),
+                efforts: Vec::new(),
+                group: (!m.entry_id.is_empty()).then(|| ModelGroup {
+                    id: m.entry_id.clone(),
+                    name: m.entry_name.clone(),
+                }),
+            })
+            .collect(),
+    }
+}
+
+/// "128K" or "1M" for a context window in tokens, whether it counts in 1000s or 1024s.
+fn format_window(tokens: u64) -> String {
+    let unit = if tokens.is_multiple_of(1000) {
+        1000
+    } else {
+        1024
+    };
+    if tokens >= unit * unit {
+        let millions = (tokens as f64 / (unit * unit) as f64 * 10.0).round() / 10.0;
+        format!("{millions}M")
+    } else if tokens >= unit {
+        format!("{}K", (tokens as f64 / unit as f64).round() as u64)
+    } else {
+        tokens.to_string()
+    }
 }
 
 /// "6 GB", "1.8 GB" or "420 MB" for a size in bytes.
@@ -2768,6 +2837,7 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
         id: id.to_string(),
         label: id.to_string(),
         efforts: Vec::new(),
+        group: None,
     };
     let both = vec![Engine::ClaudeCode, Engine::Plain];
     let local = |id: &str, label: &str, hint: &str, down: String| {
@@ -2818,7 +2888,7 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
     };
     // Ollama runs Claude Code through the hub's shaping relay (T-040), which reshapes the
     // requests its chat templates (Qwen's) would otherwise refuse.
-    vec![
+    let mut out = vec![
         local("ollama", "Ollama", "local", "Ollama isn't running.".into()),
         local(
             "strata",
@@ -2860,7 +2930,12 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
             &OPENAI_API_MODELS,
             vec![Engine::Plain],
         ),
-    ]
+    ];
+    // No status row: the FreeLLMAPI connection is switched off (`freellm::ENABLED`).
+    if find("freellm").is_none() {
+        out.retain(|s| s.id != "freellm");
+    }
+    out
 }
 
 /// A Codex chat run over `codex app-server` (T-110): the program (through `node` when the npm
@@ -3693,7 +3768,7 @@ pub fn get_chat_context(
             if let Some((u, source)) = last {
                 // OpenAI-compatible endpoints report `prompt_tokens` inclusive of cached tokens;
                 // Anthropic and local relays report cache reads separately.
-                let total = if matches!(source.as_str(), "openai" | "freellm") {
+                let total = if matches!(source.as_str(), "openai" | "freellm" | "router") {
                     u.input_tokens + u.output_tokens
                 } else {
                     u.input_tokens + u.cache_read_tokens + u.output_tokens
@@ -5167,6 +5242,7 @@ mod tests {
                 id: "qwen38-27b-64k:latest".into(),
                 label: "qwen38-27b-64k:latest".into(),
                 efforts: Vec::new(),
+                group: None,
             }],
             note: None,
             engines: vec![Engine::ClaudeCode, Engine::Plain],
@@ -5336,11 +5412,13 @@ mod tests {
                     id: "gemini-4-neon".into(),
                     label: "Gemini 4 Neon".into(),
                     efforts: vec![Effort::Low, Effort::High],
+                    group: None,
                 },
                 ModelFamily {
                     id: "gemini-pro-orchestrator".into(),
                     label: "Orchestrator (Carbon)".into(),
                     efforts: Vec::new(),
+                    group: None,
                 },
             ],
         ));
@@ -5377,6 +5455,7 @@ mod tests {
             id: "gemini-4-neon".into(),
             label: "Gemini 4 Neon".into(),
             efforts: vec![Effort::Low, Effort::High],
+            group: None,
         }];
         let plan = |tool, model: &str, effort, folder: Option<&str>| {
             plan_new(
@@ -5643,7 +5722,6 @@ mod tests {
         let store = || -> Arc<dyn CredentialStore> { Arc::new(MemoryCredentialStore::new()) };
         for (source, name) in [
             ("ollama", "ollama"),
-            ("freellm", "freellm"),
             ("anthropic", "anthropic"),
             ("openai", "openai"),
         ] {
@@ -5655,6 +5733,10 @@ mod tests {
             );
         }
         assert!(plain_provider("nope", "m", None, store()).is_err());
+        assert_eq!(
+            plain_provider("freellm", "m", None, store()).is_ok(),
+            crate::providers::freellm::ENABLED
+        );
     }
 
     #[test]

@@ -12,7 +12,8 @@ pub fn billing_for(provider: &str) -> BillingKind {
     match provider.trim().to_ascii_lowercase().as_str() {
         "anthropicapi" | "anthropic" | "openai" => BillingKind::ApiBilled,
         "claudecode" | "claude_code" | "claude-code" | "codex" => BillingKind::Plan,
-        "antigravity" | "agy" | "freellmapi" | "freellm" => BillingKind::Quota,
+        // The API router's providers charge what Central doesn't know: counted as quota (T-193).
+        "antigravity" | "agy" | "freellmapi" | "freellm" | "router" => BillingKind::Quota,
         _ => BillingKind::Local,
     }
 }

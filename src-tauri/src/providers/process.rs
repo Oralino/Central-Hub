@@ -308,6 +308,8 @@ fn start_inner(
     hold: Option<Arc<std::sync::atomic::AtomicUsize>>,
 ) -> io::Result<RunningTask> {
     let interactive = input_kind != Input::Closed;
+    // A token of the API router's relay ends with the process that was given it (T-193).
+    let lease = crate::routing::lease_for_env(&cmd.env);
     let (job, mut child) = spawn_in_job(&cmd)?;
     let job = Arc::new(job);
 
@@ -412,6 +414,7 @@ fn start_inner(
     let exit_watch = Arc::clone(&watch);
     thread::spawn(move || {
         let status = child.wait();
+        drop(lease);
         *exit_watch
             .child_exited_at
             .lock()

@@ -346,6 +346,10 @@ pub fn context_window_tokens(
     match source {
         Some("anthropic") => 200_000,
         Some("openai") => 200_000,
+        // What the provider lists for it (T-193).
+        Some("router") => crate::routing::shared()
+            .and_then(|r| r.context_window(model.trim()))
+            .unwrap_or(128_000),
         Some("freellm") => {
             if lower.contains("claude") {
                 200_000
