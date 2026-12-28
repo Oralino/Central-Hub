@@ -1421,5 +1421,49 @@
     "freeTier": false,
     "modelsPath": "/models",
     "fields": []
+  },
+  {
+    "id": "xkiro",
+    "name": "xKiro",
+    "baseUrl": "https://api.xkiro.com/v1",
+    "keyUrl": "https://xkiro.com/",
+    "docsUrl": "https://xkiro.com/",
+    "keyless": false,
+    "freeTier": true,
+    "modelsPath": "/models",
+    "fields": []
+  },
+  {
+    "id": "dreamprompting",
+    "name": "DreamPrompting",
+    "baseUrl": "https://dreamprompting.com/api/v1",
+    "keyUrl": "https://dreamprompting.com/",
+    "docsUrl": "https://dreamprompting.com/",
+    "keyless": false,
+    "freeTier": true,
+    "modelsPath": "/models",
+    "fields": []
+  },
+  {
+    "id": "plugsky",
+    "name": "PlugSky",
+    "baseUrl": "https://api.plugsky.com/v1",
+    "keyUrl": "https://plugsky.com/",
+    "docsUrl": "https://plugsky.com/",
+    "keyless": false,
+    "freeTier": true,
+    "modelsPath": "/models",
+    "fields": []
+  },
+  {
+    "id": "zylo",
+    "name": "Zylo",
+    "baseUrl": "https://api.zyloai.net/v1",
+    "keyUrl": "https://zyloai.net/",
+    "docsUrl": "https://zyloai.net/",
+    "keyless": false,
+    "freeTier": true,
+    "modelsPath": "/models",
+    "fields": []
   }
 ]

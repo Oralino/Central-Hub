@@ -9,7 +9,10 @@
     {"provider": "sambanova", "source": "https://docs.sambanova.ai/docs/en/models/rate-limits", "model": "gemma-4-31B-it", "requests": 20, "tokens": 200000},
     {"provider": "cohere", "source": "https://docs.cohere.com/docs/rate-limits", "period": "month", "requests": 1000},
     {"provider": "requesty", "source": "https://www.requesty.ai/pricing", "requests": 200},
-    {"provider": "routeway", "source": "https://routeway.ai/pricing", "requests": 200}
+    {"provider": "routeway", "source": "https://routeway.ai/pricing", "requests": 200},
+    {"provider": "xkiro", "source": "https://xkiro.com/", "tokens": 500000},
+    {"provider": "plugsky", "source": "https://plugsky.com/pricing", "requests": 100, "tokens": 50000},
+    {"provider": "zylo", "source": "https://zyloai.net/", "requests": 7200, "tokens": 200000}
   ],
   "neurons": {
     "provider": "cloudflare",

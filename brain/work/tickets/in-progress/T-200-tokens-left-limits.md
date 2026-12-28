@@ -16,6 +16,7 @@ Four changes to the tokens left on the Quota tab (T-195), asked for by the owner
 - Numbers come from the providers' own pages (`quota/published.json`). [OmniRoute's free tier list](https://github.com/cheaper-inference/OmniRoute/blob/release/v3.8.57/docs/reference/FREE_TIERS.md) was used only as a pointer; no code or numbers copied.
 - Cloudflare: 10,000 neurons a day become tokens by its price per model, with a quarter of a chat counted as written by the model. Always an estimate.
 - Cohere: 1,000 calls a month for the whole key. Requesty and Routeway: 200 requests a day for the whole key, from their pricing pages.
+- Added to the built-in list on the owner's request: xKiro, DreamPrompting, PlugSky and Zylo (addresses checked against OmniRoute's provider list as a pointer). Limits from their own pages: xKiro 500k tokens a day, PlugSky 100 requests and 50k tokens, Zylo 7,200 requests and 200k tokens; DreamPrompting gives no number.
 - Requests and tokens both limited: the smaller of the two, for today, this month and a full month. Tokens per request are the owner's average once there are 5 requests of 100 tokens or more, else 1,000. So an unused SambaNova or Groq model shows less than its token limit.
 - Only shown: what Central API skips is unchanged.
 - Flags: SambaNova marked free, Public AI and LLM7 not. NaVy left (its site refuses automated reading) and Morph left unmarked.
