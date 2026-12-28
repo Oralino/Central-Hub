@@ -144,7 +144,7 @@ function WaitingTimer({ since, model }: { since: number; model: string }) {
   return (
     <span role="status" className="min-w-0">
       <Badge tone="accent" dot="running">
-        Waiting for {model} to load · {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
+        Waiting for {model} to load ({Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")})
       </Badge>
     </span>
   );

@@ -138,7 +138,7 @@ function HandoffLine({ info }: { info: ChatContextInfo }) {
  * subagents' when it started any. Dollars show only when an API key paid. */
 export function WholeChat({ spend, className = "" }: { spend: ChatSpend; className?: string }) {
   const used = (t: SpendTotals) => t.inputTokens + t.outputTokens;
-  const text = (tokens: number, usd: number) => `${formatTokens(tokens)} tok${usd > 0 ? ` · ${formatUsd(usd)}` : ""}`;
+  const text = (tokens: number, usd: number) => `${formatTokens(tokens)} tok${usd > 0 ? ` (${formatUsd(usd)})` : ""}`;
   const { main, subagents, subagentCount } = spend;
   const total = used(main) + used(subagents);
   const cached = main.cachedTokens + subagents.cachedTokens;

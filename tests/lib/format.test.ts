@@ -6,16 +6,16 @@ const now = Date.parse("2026-12-13T12:00:00Z");
 
 test("an ISO time becomes a countdown with the day and time", () => {
   const text = formatResetTime("2026-12-13T14:14:00Z", now) ?? "";
-  assert.match(text, /^Resets in 2h 14m · /);
+  assert.match(text, /^Resets in 2h 14m \(/);
   assert.match(text, / at \d{1,2}:\d{2}/);
 });
 
 test("longer waits count days", () => {
-  assert.match(formatResetTime("2026-12-16T15:00:00Z", now) ?? "", /^Resets in 3d 3h · /);
+  assert.match(formatResetTime("2026-12-16T15:00:00Z", now) ?? "", /^Resets in 3d 3h \(/);
 });
 
 test("a short wait shows minutes only", () => {
-  assert.match(formatResetTime("2026-12-13T12:09:00Z", now) ?? "", /^Resets in 9m · /);
+  assert.match(formatResetTime("2026-12-13T12:09:00Z", now) ?? "", /^Resets in 9m \(/);
 });
 
 test("a time in the past and words are handled", () => {

@@ -503,7 +503,7 @@ function startHubSubagent(runId: string) {
     inner({ kind: "tool_use", tool: "Read", detail: "src/auth/verify.ts" });
     patch({ activity: "Read src/auth/verify.ts" }, 4300);
   });
-  at(2700, () => inner({ kind: "tool_use", tool: "Search", detail: "refreshToken( · 6 hits" }));
+  at(2700, () => inner({ kind: "tool_use", tool: "Search", detail: "refreshToken(: 6 hits" }));
   answer.forEach((w, i) => at(3000 + i * 120, () => inner({ kind: "text_delta", text: w + " " })));
   const end = 3000 + answer.length * 120 + 300;
   at(end, () => {
@@ -710,7 +710,7 @@ function targetLabel(target: SwitchTarget): string {
       anthropic: "Anthropic API",
       openai: "OpenAI API",
     };
-    return `${target.model} · ${names[target.source]}`;
+    return `${target.model} (${names[target.source]})`;
   }
   const labels: Record<string, string> = {
     fable: "Fable 5.2",
@@ -720,7 +720,7 @@ function targetLabel(target: SwitchTarget): string {
     "gemini-4-neon": "Gemini 4 Neon",
     "gemini-4-carbon": "Gemini 4 Carbon",
     "gemini-pro-orchestrator": "Orchestrator (Carbon)",
-    "claude-opus-5-5": "Claude Opus 5.5 · Antigravity",
+    "claude-opus-5-5": "Claude Opus 5.5 (Antigravity)",
   };
   return labels[target.model] ?? target.model;
 }
@@ -742,7 +742,7 @@ function buildMockHandoff(tool: ChatTool, id: string, target?: SwitchTarget | nu
     tokensEst: 1420,
     fullHistoryTokensEst: 24500,
     updatedMs: Date.now() - 60_000,
-    writer: "local · qwen38-27b-64k",
+    writer: "local: qwen38-27b-64k",
     isSwitchBack,
   };
 }
@@ -858,7 +858,7 @@ export const switchChatModel = (
   const carrySummary = carry === "handoff" ? `handoff, ${handoff.tokensEst} tokens` : "full history";
   const marker: Message = {
     role: "switch",
-    text: `Switched from ${prevState.modelLabel} to ${newLabel} · ${carrySummary}`,
+    text: `Switched from ${prevState.modelLabel} to ${newLabel} (${carrySummary})`,
     handoffText: carry === "handoff" ? handoff.text : undefined,
     handoffTokens: carry === "handoff" ? handoff.tokensEst : undefined,
   };

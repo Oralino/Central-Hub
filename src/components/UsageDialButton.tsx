@@ -5,7 +5,7 @@ import { poolForTarget } from "../chats/quotaHelper";
 import { longWindowName, type ProviderQuota } from "../usage/api";
 import { Button, Menu, Meter, MenuItem, MenuSeparator, UsageDial } from "../ui";
 
-// The usage chip next to the model button (T-089, mockup option D): "5h 32% · wk 19%", the share of
+// The usage chip next to the model button (T-089, mockup option D): "5h 32% wk 19%", the share of
 // each limit used, amber from 70 and red from 90. Press it for each limit with a bar and when it
 // resets, in words.
 
@@ -71,7 +71,6 @@ export function UsageDialButton({
               className="inline-flex items-baseline gap-1.5"
               data-fit-hide={five !== null ? TOP_ROW.usageWeek : TOP_ROW.usageText}
             >
-              {five !== null && <span className="text-text-muted">·</span>}
               <Share label={longWindowName(pool) === "monthly" ? "mo" : "wk"} pct={week} />
             </span>
           )}

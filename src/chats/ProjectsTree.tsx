@@ -307,7 +307,7 @@ function ProjectsTreeBody({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader
-        title={showArchived ? (archivedCount > 0 ? `Archived · ${archivedCount}` : "Archived") : "Projects"}
+        title={showArchived ? (archivedCount > 0 ? `Archived (${archivedCount})` : "Archived") : "Projects"}
         className="px-1.5 pt-4 pb-1.5"
         action={
           <span className="flex items-center gap-0.5">
@@ -487,7 +487,7 @@ function ProjectsTreeBody({
         open={deleteTarget !== null}
         onClose={closeDeleteDialog}
         title={deleteTarget ? `Delete "${deleteTarget.title}"?` : "Delete chat?"}
-        description={deleteTarget ? `${TOOL_NAME[deleteTarget.tool]} · ${folderName(deleteTarget.folder)}` : undefined}
+        description={deleteTarget ? `${TOOL_NAME[deleteTarget.tool]}, ${folderName(deleteTarget.folder)}` : undefined}
         size="sm"
         closeDisabled={deleting}
         footer={
@@ -595,13 +595,13 @@ function ArchivedChatsView({
             <button
               type="button"
               onClick={() => onSelect(c)}
-              title={`${c.title} · ${folderName(c.folder)} · ${TOOL_NAME[c.tool]}`}
+              title={`${c.title} (${folderName(c.folder)}, ${TOOL_NAME[c.tool]})`}
               className="min-w-0 flex-1 text-left"
             >
               <span className="block truncate text-[12px] text-text">{c.title}</span>
               <span className="block truncate text-[11px] text-text-muted">
-                {folderName(c.folder)} · {TOOL_NAME[c.tool]}
-                {c.updatedMs > 0 ? ` · ${formatAge(c.updatedMs)}` : ""}
+                {folderName(c.folder)}, {TOOL_NAME[c.tool]}
+                {c.updatedMs > 0 ? `, ${formatAge(c.updatedMs)}` : ""}
               </span>
             </button>
             <Button
@@ -857,14 +857,14 @@ function ChatRow({
       <button
         onClick={() => onSelect(chat)}
         aria-current={selected ? "true" : undefined}
-        title={`${chat.title} · ${chat.via ?? TOOL_NAME[chat.tool]}${chat.updatedMs > 0 ? ` · ${new Date(chat.updatedMs).toLocaleString()}` : ""}`}
+        title={`${chat.title} (${chat.via ?? TOOL_NAME[chat.tool]}${chat.updatedMs > 0 ? `, ${new Date(chat.updatedMs).toLocaleString()}` : ""})`}
         className={`flex h-full min-w-0 flex-1 items-center gap-2 rounded-md pr-2 ${indent} text-left`}
       >
         {showDot && <ProviderMark provider={chat.tool} size="sm" />}
         <span className="min-w-0 truncate">{chat.title}</span>
-        {/* T-034/T-035: the Local · API model a chat runs on. It gives way before the title. */}
+        {/* T-034/T-035: the Local / API model a chat runs on. It gives way before the title. */}
         {chat.via && (
-          <span className="min-w-0 flex-1 shrink-[4] basis-0 truncate text-[11px] text-text-muted">· {chat.via}</span>
+          <span className="min-w-0 flex-1 shrink-[4] basis-0 truncate text-[11px] text-text-muted">{chat.via}</span>
         )}
         {wt && !wt.removed && (
           <Badge icon="layers" title={`Works in its own worktree on ${wt.branch}`} className="shrink-0">

@@ -1576,16 +1576,16 @@ ${d}`
   const handoffStatusText = !handoffInfo
     ? "Reading handoff…"
     : handoffInfo.handoffFile
-      ? `Using ${handoffInfo.handoffFile}${handoffInfo.updatedMs ? ` · updated ${formatAgeAgo(handoffInfo.updatedMs)}` : ""}`
+      ? `Using ${handoffInfo.handoffFile}${handoffInfo.updatedMs ? `, updated ${formatAgeAgo(handoffInfo.updatedMs)}` : ""}`
       : handoffInfo.status === "updating"
         ? "Updating handoff…"
         : handoffInfo.status === "none"
           ? "No handoff yet"
           : handoffInfo.isSwitchBack
-            ? `Resumes its own session${handoffInfo.updatedMs ? ` · updated ${formatAgeAgo(handoffInfo.updatedMs)}` : ""}`
+            ? `Resumes its own session${handoffInfo.updatedMs ? `, updated ${formatAgeAgo(handoffInfo.updatedMs)}` : ""}`
             : handoffInfo.updatedMs
-              ? `Handoff ready · updated ${formatAgeAgo(handoffInfo.updatedMs)}`
-              : "Handoff preview · verbatim";
+              ? `Handoff ready, updated ${formatAgeAgo(handoffInfo.updatedMs)}`
+              : "Handoff preview (verbatim)";
 
   const switchFooter = (
     <div className="sticky -bottom-1 -mx-1 mt-1 bg-surface-overlay px-1 pb-1">
@@ -1600,12 +1600,12 @@ ${d}`
           options={[
             {
               value: "handoff",
-              label: handoffInfo ? `Handoff · ${formatTokens(handoffInfo.tokensEst)} tokens` : "Handoff",
+              label: handoffInfo ? `Handoff (${formatTokens(handoffInfo.tokensEst)} tokens)` : "Handoff",
             },
             {
               value: "full",
               label: handoffInfo
-                ? `Full history · ${formatTokens(handoffInfo.fullHistoryTokensEst)} tokens`
+                ? `Full history (${formatTokens(handoffInfo.fullHistoryTokensEst)} tokens)`
                 : "Full history",
             },
           ]}
@@ -1614,12 +1614,9 @@ ${d}`
       <div className="flex items-center gap-1 px-2 pt-0.5 pb-1 text-[11px] text-text-muted">
         <span className="min-w-0 truncate">{handoffStatusText}</span>
         {handoffInfo?.text && (
-          <>
-            <span aria-hidden="true">·</span>
-            <MenuViewHandoffButton
-              onView={() => setViewHandoff({ text: handoffInfo.text, tokens: handoffInfo.tokensEst })}
-            />
-          </>
+          <MenuViewHandoffButton
+            onView={() => setViewHandoff({ text: handoffInfo.text, tokens: handoffInfo.tokensEst })}
+          />
         )}
       </div>
     </div>
@@ -1937,7 +1934,7 @@ ${d}`
                       }
                     }}
                   >
-                    Continue on {fallback.label} · {Math.round(fallback.remainingPct)}% left
+                    Continue on {fallback.label}, {Math.round(fallback.remainingPct)}% left
                   </Button>
                 )}
                 <Button size="sm" onClick={() => modelButtonRef.current?.click()}>
@@ -2179,8 +2176,8 @@ ${d}`
                 {chat && running && (
                   <p className="px-1 text-[11px] text-text-muted">
                     {canSteer
-                      ? "Enter to steer · Ctrl+Enter to queue"
-                      : `${toolName} reads messages after this reply · Enter to queue`}
+                      ? "Enter to steer, Ctrl+Enter to queue"
+                      : `${toolName} reads messages after this reply. Enter to queue.`}
                   </p>
                 )}
                 <FitRow max={BOTTOM_ROW.max} className="mt-1.5 flex items-center gap-1">
@@ -2344,7 +2341,7 @@ ${d}`
         open={clearOpen}
         onClose={() => !clearBusy && setClearOpen(false)}
         title="Clear this chat?"
-        description={chat ? `${TOOL_NAME[chat.tool]} · ${chat.title}` : undefined}
+        description={chat ? `${TOOL_NAME[chat.tool]}: ${chat.title}` : undefined}
         size="sm"
         closeDisabled={clearBusy}
         footer={

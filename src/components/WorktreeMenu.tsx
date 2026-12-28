@@ -196,10 +196,10 @@ export function WorktreeMenu({
             <MenuNote>
               <span className="font-mono">{worktree.branch}</span> from{" "}
               <span className="font-mono">{worktree.base}</span>
-              {pr ? ` · PR #${pr}` : ""}
+              {pr ? `, PR #${pr}` : ""}
               {status &&
                 !unavailable &&
-                ` · ${baseGone ? `${worktree.base} no longer exists · ` : ""}${ahead ? plural(ahead, "commit") + " ahead" : "no commits yet"}${dirty ? ` · ${plural(dirty, "uncommitted change")}` : ""}${status.sizeMb !== null ? ` · ${status.sizePartial ? "over " : ""}${status.sizeMb} MB` : ""}`}
+                `, ${baseGone ? `${worktree.base} no longer exists, ` : ""}${ahead ? plural(ahead, "commit") + " ahead" : "no commits yet"}${dirty ? `, ${plural(dirty, "uncommitted change")}` : ""}${status.sizeMb !== null ? `, ${status.sizePartial ? "over " : ""}${status.sizeMb} MB` : ""}`}
             </MenuNote>
             {unavailable && (
               <MenuNote>This worktree's folder isn't available right now (the drive may be unplugged).</MenuNote>

@@ -26,7 +26,7 @@ test("history: several thoughts and texts in a turn fold into one row, the last 
     ["thought", "update", "thought", "update"],
   );
   assert.equal(r.answer?.text, "final");
-  assert.equal(foldTitle(r), "Thought 11s · 2 updates");
+  assert.equal(foldTitle(r), "Thought 11s, 2 updates");
   assert.ok(hasFold(r));
 });
 
@@ -108,7 +108,7 @@ test("a finished live reply with a worked line gets the full header", () => {
   const r = replies(groupReplies([], items, false))[0];
   assert.equal(r.answer?.text, "done");
   assert.equal(r.notes.length, 1);
-  assert.equal(foldTitle(r), "Worked for 3m 12s · Thought 11s · Ran 12 commands · 2 updates · peak 351 MB RAM");
+  assert.equal(foldTitle(r), "Worked for 3m 12s, Thought 11s, Ran 12 commands, 2 updates, peak 351 MB RAM");
 });
 
 test("the worked item kept after a history reload joins the last saved reply", () => {
@@ -118,7 +118,7 @@ test("the worked item kept after a history reload joins the last saved reply", (
     false,
   );
   assert.equal(replies(blocks).length, 1);
-  assert.equal(foldTitle(replies(blocks)[0]), "Worked for 40s · Thought 2s · Edited 1 file");
+  assert.equal(foldTitle(replies(blocks)[0]), "Worked for 40s, Thought 2s, Edited 1 file");
 });
 
 test("a worked line over a single text still shows a header row", () => {
@@ -127,7 +127,7 @@ test("a worked line over a single text still shows a header row", () => {
   )[0];
   assert.equal(r.steps.length, 0);
   assert.ok(hasFold(r));
-  assert.equal(foldTitle(r), "Worked for 12s · Ran 3 commands");
+  assert.equal(foldTitle(r), "Worked for 12s, Ran 3 commands");
 });
 
 test("stopped and failed lines stay visible", () => {

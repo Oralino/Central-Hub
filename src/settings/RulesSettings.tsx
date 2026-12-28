@@ -65,7 +65,7 @@ export function RulesSettingsPage({
               {globalFile ? (
                 <div className="truncate font-mono text-[11px] text-text-muted" title={globalFile}>
                   {overview?.label ?? globalFile}
-                  {overview?.state === "sent" && ` · ${formatTokens(overview.tokens)} tok · read for each reply`}
+                  {overview?.state === "sent" && `, ${formatTokens(overview.tokens)} tok, read for each reply`}
                 </div>
               ) : (
                 <div className="text-[11px] text-text-muted">

@@ -53,7 +53,7 @@ export function useChatSubagents(chat: ChatRef): Subagent[] {
   return [...earlier, ...running];
 }
 
-/** "1 working · 3 done": how the subagents stand, for the row's header. */
+/** "1 working, 3 done": how the subagents stand, for the row's header. */
 export function subagentSummary(subs: Subagent[]): string {
   const count = (...of: Subagent["status"][]) => subs.filter((s) => of.includes(s.status)).length;
   const parts: [number, string][] = [
@@ -65,7 +65,7 @@ export function subagentSummary(subs: Subagent[]): string {
   return parts
     .filter(([n]) => n > 0)
     .map(([n, word]) => `${n} ${word}`)
-    .join(" · ");
+    .join(", ");
 }
 
 /**
@@ -144,15 +144,15 @@ function MemberRow({
           {word}
           {failures && (
             <>
-              {" · "}
+              {", "}
               <span className="text-danger">{group.failed} failed</span>
             </>
           )}
-          {group.runs.some(needsOwner) && " · changes to merge"}
-          {latest.hub && ` · ${latest.hub.access === "write" ? "can edit" : "read only"}`}
+          {group.runs.some(needsOwner) && ", changes to merge"}
+          {latest.hub && `, ${latest.hub.access === "write" ? "can edit" : "read only"}`}
           {group.tokens > 0 && (
             <>
-              {" · "}
+              {", "}
               <span className="font-mono">{formatTokens(group.tokens)} tok</span>
             </>
           )}
@@ -188,7 +188,7 @@ function RunRow({ sub, now, onClick }: { sub: Subagent; now: number; onClick: ()
       title={sub.description}
       onClick={onClick}
       lead={<StatusDot status={DOT[sub.status]} />}
-      detail={notes.length > 0 ? notes.join(" · ") : undefined}
+      detail={notes.length > 0 ? notes.join(", ") : undefined}
       trail={
         <span className="font-mono text-[11px] text-text-muted">
           {isLive(sub)

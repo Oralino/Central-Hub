@@ -86,7 +86,7 @@ export function ChatTeamSection({
               dangerAt={90}
               format={() =>
                 `${formatTokens(status.usedTokens)} / ${formatTokens(status.limitTokens)} tok${
-                  status.usedTokens >= status.limitTokens * 0.9 ? " · used up" : ""
+                  status.usedTokens >= status.limitTokens * 0.9 ? " (used up)" : ""
                 }`
               }
             />
@@ -136,7 +136,7 @@ function JobTeam({
                 pointer
                 title="Show its log in the panel"
                 lead={<StatusDot status={dot.status} label={undefined} />}
-                detail={`${agent.role} · ${task?.title ?? "waiting for a task"}`}
+                detail={`${agent.role}: ${task?.title ?? "waiting for a task"}`}
                 onClick={() => onOpenAgent(job, agent)}
               >
                 <span className="sr-only">{dot.label}: </span>

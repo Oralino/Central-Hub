@@ -313,11 +313,14 @@ export function useComposer(o: ComposerOptions) {
             label: "Your skills and commands",
             items: slashMatches
               .filter((e) => e.group !== "hub")
-              .map((e) => ({
-                id: slashIdOf(e),
-                label: `/${e.name}`,
-                hint: [e.group, e.scope === "project" ? "project" : "", e.description].filter(Boolean).join(" · "),
-              })),
+              .map((e) => {
+                const meta = [e.group, e.scope === "project" ? "project" : ""].filter(Boolean).join(", ");
+                return {
+                  id: slashIdOf(e),
+                  label: `/${e.name}`,
+                  hint: [meta, e.description].filter(Boolean).join(": "),
+                };
+              }),
           },
         ].filter((g) => g.items.length > 0)
       : [

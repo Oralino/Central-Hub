@@ -146,7 +146,7 @@
     box.style.top = r.top + "px";
     box.style.width = r.width + "px";
     box.style.height = r.height + "px";
-    box.firstChild.textContent = describe(el) + " · " + Math.round(r.width) + " × " + Math.round(r.height);
+    box.firstChild.textContent = describe(el) + " (" + Math.round(r.width) + " × " + Math.round(r.height) + ")";
     box.firstChild.style.top = r.top < 24 ? "auto" : "-22px";
     box.firstChild.style.bottom = r.top < 24 ? "-22px" : "auto";
     box.style.display = "block";

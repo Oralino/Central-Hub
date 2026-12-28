@@ -23,7 +23,7 @@ export function ReplyWork({ chat, subs, taskLists }: { chat: ChatRef; subs: Suba
         </FoldLine>
       )}
       {taskLists.map(({ atMs, tasks }) => (
-        <FoldLine key={atMs} label={`Tasks · ${tasks.length} of ${tasks.length} done`} ok>
+        <FoldLine key={atMs} label={`Tasks: ${tasks.length} of ${tasks.length} done`} ok>
           <TaskRows tasks={tasks} />
         </FoldLine>
       ))}

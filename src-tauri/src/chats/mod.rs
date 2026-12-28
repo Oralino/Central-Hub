@@ -907,10 +907,10 @@ impl ChatsState {
                 };
                 let tokens = seg.handoff_tokens.unwrap_or(0);
                 let text = if prev.model_label == seg.model_label && !seg.is_switch_back {
-                    format!("Context reset · {carry_word}, {tokens} tokens")
+                    format!("Context reset: {carry_word}, {tokens} tokens")
                 } else {
                     format!(
-                        "{} → {} · {carry_word}, {tokens} tokens",
+                        "{} → {} ({carry_word}, {tokens} tokens)",
                         prev.model_label, seg.model_label
                     )
                 };

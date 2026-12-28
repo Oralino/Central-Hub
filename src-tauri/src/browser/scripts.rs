@@ -34,7 +34,7 @@ pub fn click(i: u64) -> String {
   if (!el) return JSON.stringify({{ error: {miss} }});
   el.scrollIntoView({{ block: 'center' }});
   const label = (window.__hubDev ? window.__hubDev.describe(el) : el.tagName.toLowerCase());
-  if (window.__hubDev) window.__hubDev.mark(el, 'clicked · ' + label);
+  if (window.__hubDev) window.__hubDev.mark(el, 'clicked: ' + label);
   el.click();
   return JSON.stringify({{ ok: true, label }});
 }})()"#,
@@ -51,7 +51,7 @@ pub fn type_text(i: u64, text: &str, submit: bool) -> String {
   if (!el) return JSON.stringify({{ error: {miss} }});
   el.scrollIntoView({{ block: 'center' }});
   const label = (window.__hubDev ? window.__hubDev.describe(el) : el.tagName.toLowerCase());
-  if (window.__hubDev) window.__hubDev.mark(el, 'typed in · ' + label);
+  if (window.__hubDev) window.__hubDev.mark(el, 'typed in: ' + label);
   el.focus();
   const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, 'value');

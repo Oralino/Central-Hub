@@ -1011,7 +1011,7 @@ fn a_questions_only_run_refuses_everything_but_questions() {
 fn an_antigravity_request_names_its_agent_and_another_folder_is_once_only() {
     let (b, _) = broker();
     let s = b.open_session(chat("c1"), cwd()).unwrap();
-    b.set_asker(&s.id, "Antigravity", Some("Subagent · Gemini".into()));
+    b.set_asker(&s.id, "Antigravity", Some("Subagent (Gemini)".into()));
     let (id, h) = ask(
         &b,
         &s.id,
@@ -1020,7 +1020,7 @@ fn an_antigravity_request_names_its_agent_and_another_folder_is_once_only() {
     );
     let req = &b.pending()[0];
     assert_eq!(req.agent, "Antigravity");
-    assert_eq!(req.asker.as_deref(), Some("Subagent · Gemini"));
+    assert_eq!(req.asker.as_deref(), Some("Subagent (Gemini)"));
     assert_eq!(req.rule.as_deref(), Some("run_command(npm test)"));
     b.answer(&id, Answer::AllowAlways).unwrap();
     assert!(matches!(h.join().unwrap(), Decision::Allow { .. }));

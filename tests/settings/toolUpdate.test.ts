@@ -27,18 +27,18 @@ const view = (u: Partial<ToolUpdate>, auto = true) => toolStateView(tool({ updat
 
 test("an up to date tool says when it was checked", () => {
   const v = view({ state: "upToDate", latest: "1.0.0", checkedAt: 300_000 });
-  assert.deepEqual([v.badge, v.detail, v.canUpdate], ["Up to date", "Version 1.0.0 · checked 5 min ago", false]);
+  assert.deepEqual([v.badge, v.detail, v.canUpdate], ["Up to date", "Version 1.0.0, checked 5 min ago", false]);
 });
 
 test("a waiting update names both versions and the reason", () => {
   const v = view({ state: "waiting", latest: "1.1.0", message: "Updates when Central is done with it (1 running)." });
-  assert.equal(v.detail, "1.0.0 → 1.1.0 · Updates when Central is done with it (1 running).");
+  assert.equal(v.detail, "1.0.0 → 1.1.0. Updates when Central is done with it (1 running).");
   assert.equal(v.canUpdate, false);
 });
 
 test("a failed update can be started by hand and only promises a retry when automatic", () => {
   const u = { state: "failed", latest: "1.1.0", message: "npm error." } as const;
-  assert.match(view(u).detail, /npm error\. · Central tries again/);
+  assert.match(view(u).detail, /npm error\. Central tries again/);
   assert.doesNotMatch(view(u, false).detail, /tries again/);
   assert.equal(view(u, false).canUpdate, true);
 });
@@ -48,7 +48,7 @@ test("missing, installing and source-less tools don't offer an update", () => {
   assert.equal(badge({ installed: false, version: null }).badge, "Not found");
   assert.equal(badge({ installing: true }).badge, "Installing…");
   const strata = badge({ update: null, version: "strata 0.3.0 (python 3.12.1)" });
-  assert.equal(strata.detail, "Version 0.3.0 · No update source, so it is updated by hand.");
+  assert.equal(strata.detail, "Version 0.3.0. No update source, so it is updated by hand.");
 });
 
 test("check times are rounded down", () => {
@@ -62,5 +62,5 @@ test("a broken install says why an update is offered", () => {
     update: update({ state: "available", installed: null, latest: "1.1.0", message: "Part of it is missing." }),
   });
   const v = toolStateView(t, true, 0);
-  assert.deepEqual([v.detail, v.canUpdate], ["Version unknown · Part of it is missing.", true]);
+  assert.deepEqual([v.detail, v.canUpdate], ["Version unknown. Part of it is missing.", true]);
 });

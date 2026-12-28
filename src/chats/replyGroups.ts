@@ -215,8 +215,8 @@ export function hasFold(b: Extract<Block, { kind: "reply" }>, decided = 0): bool
 }
 
 /**
- * The fold's header, built only from what is known: "Worked for 3m 12s · Thought 11s · Ran 12
- * commands · 3 updates" for a reply that has its worked data, "Thought 11s · 3 updates" for one
+ * The fold's header, built only from what is known: "Worked for 3m 12s, Thought 11s, Ran 12
+ * commands, 3 updates" for a reply that has its worked data, "Thought 11s, 3 updates" for one
  * loaded from history.
  */
 export function foldTitle(b: Extract<Block, { kind: "reply" }>): string {
@@ -234,7 +234,7 @@ export function foldTitle(b: Extract<Block, { kind: "reply" }>): string {
   const updates = b.steps.filter((s) => s.kind === "update").length;
   if (updates) parts.push(`${updates} ${updates === 1 ? "update" : "updates"}`);
   if (b.worked?.peakMb) parts.push(`peak ${formatMb(b.worked.peakMb)} RAM`);
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 /**

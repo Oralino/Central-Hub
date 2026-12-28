@@ -162,7 +162,7 @@ function AgentSelect({
       {!known && <option value={value ?? ""}>{`${value} (not in this roster)`}</option>}
       {agents.map((a) => (
         <option key={a.id} value={a.id}>
-          {`${a.role} · ${a.provider} · ${a.model}`}
+          {`${a.role} (${a.provider}, ${a.model})`}
         </option>
       ))}
     </select>
@@ -667,7 +667,7 @@ export function RoutingRules({
               )}
               {writers.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {`${a.role} · ${a.provider} · ${a.model}`}
+                  {`${a.role} (${a.provider}, ${a.model})`}
                 </option>
               ))}
             </select>

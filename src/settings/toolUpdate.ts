@@ -23,13 +23,17 @@ export function toolStateView(tool: ToolSetupStatus, auto: boolean, now: number)
   // `--version` prints more than the number ("codex-cli 0.177.4", Strata's Python path).
   const version = tool.update?.installed ?? tool.version?.match(/\d+(\.\d+)+/)?.[0] ?? tool.version;
   const current = version ? `Version ${version}` : "Version unknown";
+  const joinDetail = (parts: (string | null | undefined)[]) =>
+    parts
+      .filter((p): p is string => Boolean(p))
+      .reduce((acc, part) => (!acc ? part : `${acc}${/[.!?]$/.test(acc) ? " " : ". "}${part}`), "");
   const view = (
     badge: string,
     tone: ToolStateView["tone"],
     icon: ToolStateView["icon"],
     detail: (string | null | undefined)[],
     canUpdate = false,
-  ): ToolStateView => ({ badge, tone, icon, detail: detail.filter(Boolean).join(" · "), canUpdate });
+  ): ToolStateView => ({ badge, tone, icon, detail: joinDetail(detail), canUpdate });
 
   if (tool.installing) return view("Installing…", "accent", "bolt", [current]);
   if (!tool.installed) return view("Not found", "neutral", "alert", ["No path set"]);
@@ -40,7 +44,9 @@ export function toolStateView(tool: ToolSetupStatus, auto: boolean, now: number)
     case "checking":
       return view("Checking…", "neutral", "refresh", [current]);
     case "upToDate":
-      return view("Up to date", "success", "check", [current, u.checkedAt ? checkedAgo(u.checkedAt, now) : null]);
+      return view("Up to date", "success", "check", [
+        u.checkedAt ? `${current}, ${checkedAgo(u.checkedAt, now)}` : current,
+      ]);
     case "available":
       return view("Update available", "neutral", "download", [step, u.message], true);
     case "waiting":
