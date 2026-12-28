@@ -760,9 +760,9 @@ The line is a button with `aria-expanded` and `aria-controls`, `min-h-7`, 13px `
 - **Steps** (default): the lines, closed.
 - **Everything:** every line open.
 
-A line can be opened or closed by hand. Picking another view resets it.
+A line can be opened or closed by hand. Picking another view resets it. When the chat is narrow (under 672px), the header hides the tool's chip and the "Start build job" label so the title and the switch fit.
 
-**DoneRow** (in `ChatTranscript.tsx`). Ends a finished reply that did some work or has a known time: a check and "Done in 2m 2s, 9 steps, peak 410 MB RAM" (a reply with no known time says "Done"). "Show only the answer" (ghost, `chev-u`) hides the earlier messages and the work lines, and becomes "Show the work". It shows only when something comes before the answer. "Copy answer" copies the answer and reads "Copied" for a moment. The answer is the last message of a finished reply that ended on text. Without one, the row shows none of these.
+**DoneRow** (in `ChatTranscript.tsx`). Ends a finished reply that did some work, has a known time or was written after a model switch: a check and "Done in 2m 2s, 9 steps, peak 410 MB RAM, Sonnet 5.5" with only the parts that are known. The model's name shows here, not above the reply, where it would push the text down when it arrives. A stopped or failed reply has no DoneRow, its note says how it ended. "Show only the answer" (ghost, `chev-u`) hides the earlier messages and the work lines, and becomes "Show the work"; it shows only when something comes before the answer. "Copy answer" copies the answer and reads "Copied" for a moment. The answer is the last message of a reply that ended on text; without one, both buttons are left out.
 
 **Earlier messages** dim to `text-tertiary` once the reply has its answer. Only the colour changes, so nothing moves.
 
