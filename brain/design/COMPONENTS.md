@@ -752,7 +752,7 @@ The line is a button with `aria-expanded` and `aria-controls`, `min-h-7`, 13px `
 - **Open:** every step and thought, in order, behind a `line-strong` left rule.
   - A step: icon or spinner, a verb ("Read", "Running", "Denied") and up to two lines of what it worked on in 11px mono `text-secondary`. "Show all" / "Show less" appears for a command with several lines, over 160 characters, or with failed output. A failed step has an alert icon and "Failed: exit code 1" in `danger`, and Show all adds the end of its output in a sunk box.
   - A thought: its label ("Thought for 7s") and the whole text in italic 13px `text-muted`.
-- **Failed command:** while the line is closed or hidden, a `danger` row with an alert icon stays under it: "npm test failed: exit code 1". Denied steps do not count. Only Claude Code, and models run through it, report failures.
+- **Failed command:** while the line is closed or hidden, a `danger` row with an alert icon stays under it: "npm test failed: exit code 1". Denied steps do not count. Claude Code (also with local models), Codex and Antigravity report failures, live and in saved chats.
 
 **Three views.** The header of an open chat has `WorkViewSwitch` (`src/components/chat/ChatViewControls.tsx`), a small [Segmented](#segmented) labelled "How much of the agent's work to show". The choice holds for every chat and after a restart (`src/chats/workView.ts`, localStorage `hub.chat.workView`).
 
@@ -769,7 +769,7 @@ A line can be opened or closed by hand. Picking another view resets it. When the
 **Jump to latest** (`JumpToLatest`, same file as the switch). A small button (`chev-d`, `shadow-overlay`) that floats over the end of the transcript, above the changed-files bar, while the owner is 120px or more from the end. It takes no room. Clicking it goes to the end and follows the reply again (`src/components/chat/useFollowEnd.ts`).
 
 ```ts
-type WorkLineProps = { items: WorkItem[]; onToggle?: () => void }  // WorkItem: a step or a thought
+type WorkLineProps = { items: WorkItem[] }  // WorkItem: a step or a thought
 type WorkView = "messages" | "steps" | "all"
 type JumpToLatestProps = { bottom: number /* px the changed-files bar covers */; onClick: () => void }
 ```

@@ -190,3 +190,11 @@ test("a to-do tool is a task update, and a denied command never reads as run", (
   assert.equal(workTitle([step("Bash", "", true)]), "Denied a step");
   assert.equal(workTitle([step("TodoWrite", "plan", true), step("Bash", "rm a", true)]), "Denied plan and rm a");
 });
+
+test("the step names of Codex and Antigravity read like Claude's", () => {
+  assert.equal(
+    workTitle([step("file_change", "src/a.ts"), step("command", "npm test"), step("update_steps", "")]),
+    "Edited a.ts, ran npm test, updated tasks",
+  );
+  assert.equal(workTitle([step("run_command", "git status"), step("read_file", "b.ts")]), "Ran git status, read b.ts");
+});

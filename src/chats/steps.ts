@@ -10,8 +10,8 @@ type Kind = "read" | "edit" | "command" | "search" | "web" | "task" | "other";
 
 /** First match wins: "TodoWrite" is a task update, not an edit. */
 const KINDS: [kind: Kind, words: string[]][] = [
-  ["task", ["job", "task", "todo"]],
-  ["edit", ["edit", "write", "patch", "replace"]],
+  ["task", ["job", "task", "todo", "update_steps", "update_focus"]],
+  ["edit", ["edit", "write", "patch", "replace", "file_change"]],
   ["read", ["read", "view", "open"]],
   ["command", ["bash", "command", "shell", "exec", "run"]],
   ["search", ["grep", "search", "glob", "find", "list"]],
