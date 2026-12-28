@@ -1,8 +1,8 @@
 # T-163: Allow and retry disappears when the lead reports the task as stuck
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-24, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-24, **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
@@ -15,6 +15,7 @@ The lead's own report replaces the kind of the block, and the actions follow the
 `report_blocked` leaves a task alone that is already blocked on a permission or an approval. Its kind and reason stay, so Allow and retry stays too, and the lead is told that the owner knows.
 
 ## Changes
+Branch `fix/T-137-open-tickets`, PR #177 (`b8fbd0a`, `32fe489`).
 - `src-tauri/src/orchestrator/engine.rs` (`report_blocked`).
 - Test in `orchestrator/review_tests.rs`.
 

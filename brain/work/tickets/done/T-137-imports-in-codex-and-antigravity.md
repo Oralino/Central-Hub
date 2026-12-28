@@ -1,12 +1,12 @@
 # T-137: Rules imported with @file don't reach Codex and Antigravity
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
-When a project's `AGENTS.md` (or `GEMINI.md` for Antigravity) pulls in another file with a line like `@docs/rules.md`, Codex and Antigravity see only that line. The imported rules reach neither. The Rules row lists the file as loaded, with the size of the full text. Found while testing [T-136](../done/T-136-near-identical-rule-files.md).
+When a project's `AGENTS.md` (or `GEMINI.md` for Antigravity) pulls in another file with a line like `@docs/rules.md`, Codex and Antigravity see only that line. The imported rules reach neither. The Rules row lists the file as loaded, with the size of the full text. Found while testing [T-136](T-136-near-identical-rule-files.md).
 
 ## Cause
 The hub treated a file such as `AGENTS.md` as loaded by the CLI and sent nothing of it. Only Claude Code writes `@file` imports in. Codex and Antigravity see the bare line. Fixed on the way: Claude Code on Central API also writes imports in, and is now treated so.
@@ -15,6 +15,7 @@ The hub treated a file such as `AGENTS.md` as loaded by the CLI and sent nothing
 When Codex or Antigravity loads a rule file itself, the hub sends the files it imports as entries of their own, with nested imports written in. Left out: a file that is a rule file of its own, because it is loaded or sent already; a file outside the project; a missing file; and for subagents an import that only stands in a "main agent only" section. The Rules row now counts the text the CLI really has, and lists each import. Rejected: sending the whole file again, which would repeat its own text.
 
 ## Changes
+Branch `fix/T-137-open-tickets`, PR #177 (`b911968`, `32fe489`).
 - `src-tauri/src/rules/mod.rs` (`collect`, `imports_of`, `Loads::writes_imports_in`, deduplicating shared imports across native files and keeping non-verbatim display paths).
 - `src-tauri/src/rules/tests.rs`.
 - `src/components/ChatRulesRow.tsx` (index-qualified React key in `RulesList`).

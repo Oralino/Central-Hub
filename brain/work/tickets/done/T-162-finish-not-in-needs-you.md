@@ -1,8 +1,8 @@
 # T-162: A job that only waits for Finish isn't in Needs you
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-24, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-24, **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
@@ -15,6 +15,7 @@ Found with a real job in T-161. After QA passes, the job waits for the owner to 
 A new block kind `readyToFinish`. The core sets it when review and QA are settled, a task waits to be merged, nothing runs and the lead has ended. A lead that still works merges and finishes by itself. It shows in Needs you, counts beside Jobs and sends the notification "Job is ready to finish". It never stops Finish. The checks Home and the Jobs tab made by themselves are gone.
 
 ## Changes
+Branch `fix/T-137-open-tickets`, PR #177 (`b8fbd0a`, `32fe489`).
 - `src-tauri/src/orchestrator/` (`model.rs`, `review.rs` `finish_block`, `blocked.rs` `sync_gate`, `engine.rs` `set_lead_live`).
 - `src-tauri/src/notify/mod.rs`.
 - `src/jobs/` (`api.ts`, `display.ts`, `BlockedActions.tsx`).

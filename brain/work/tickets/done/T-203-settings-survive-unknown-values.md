@@ -1,8 +1,8 @@
 # T-203: One unknown value resets all settings
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-28 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-28 · **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
@@ -15,6 +15,7 @@ A `settings.json` holding one value an older Central doesn't know (a new theme n
 `settings.json` is recovered value by value. What this version can't read keeps its default in use, stays in the file and is written back with each save, until the owner changes that setting. Unknown keys are kept too. The file is copied to a `.bad` copy before the first save after a recovery. A cost, token or worker time limit that can't be read would mean no limit, so new build jobs are refused until the owner sets it again. A file that is no JSON object is still set aside.
 
 ## Changes
+Branch `fix/T-137-open-tickets`, PR #177 (`1f33995`, `32fe489`).
 - `src-tauri/src/store/` (new `settings_file.rs`, `mod.rs`, `io.rs`, `backgrounds.rs`, `tests.rs`).
 - `src-tauri/src/orchestrator/mod.rs` (`start_job`).
 

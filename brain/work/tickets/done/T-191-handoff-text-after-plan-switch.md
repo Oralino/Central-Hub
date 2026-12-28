@@ -1,8 +1,8 @@
 # T-191: The handoff text shows in the chat after a switch in Plan mode
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-27, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-27, **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
@@ -15,6 +15,7 @@ Confirmed in saved chats: in Plan mode Antigravity itself saves the message as `
 A `/plan` right before the hidden block is removed together with it. A message that starts with `/plan` and has no hidden block stays as typed. Old chats are right too, as the text is cleaned when it is read.
 
 ## Changes
+Branch `fix/T-137-open-tickets`, PR #177 (`ce71a69`).
 - `src-tauri/src/chats/handoff.rs` (`strip_seeded_prompt` and its test).
 
 ## Verification

@@ -1,12 +1,12 @@
 # T-138: A build job blocks when a worker doesn't commit its files
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
-In a two-task job on 2026-12-22 (Claude Code lead on Haiku, one Claude Code and one Codex worker) both workers wrote the right file and left it uncommitted. The lead saw an empty diff, the merge was refused with "review pending" although the lead had approved, and both tasks ended blocked. Found while testing [T-136](../done/T-136-near-identical-rule-files.md), which doesn't touch this code.
+In a two-task job on 2026-12-22 (Claude Code lead on Haiku, one Claude Code and one Codex worker) both workers wrote the right file and left it uncommitted. The lead saw an empty diff, the merge was refused with "review pending" although the lead had approved, and both tasks ended blocked. Found while testing [T-136](T-136-near-identical-rule-files.md), which doesn't touch this code.
 
 ## Cause
 `git` shows a new file in no diff until it is added, and Central committed a worker's files only at the merge. So the lead saw an empty diff. The merge was refused because the owner had not run or skipped the review, but the refusal did not say that only the owner can. The lead then reported the tasks as stuck, which hid Run review and Skip.
@@ -15,6 +15,7 @@ In a two-task job on 2026-12-22 (Claude Code lead on Haiku, one Claude Code and 
 Central commits a finished worker's files on the task's own branch before the task turns to review. A refused merge now says that only the owner can go on and that the lead must stop. A stuck report for a task that waits for review or QA is refused with the same words. Rejected: counting the lead's own `review_result` as the review, because the owner decided in T-098 that the owner runs or skips it.
 
 ## Changes
+Branch `fix/T-137-open-tickets`, PR #177 (`b8fbd0a`).
 - `src-tauri/src/orchestrator/engine.rs` (`commit_finished_work`, `merge_task`, `report_blocked`).
 - Tests in `orchestrator/tests.rs` and `review_tests.rs`.
 
