@@ -1,7 +1,7 @@
 # T-203: One unknown value resets all settings
 
 - **Type:** bug
-- **Status:** open
+- **Status:** in progress
 - **Opened:** 2026-12-28 · **Closed:** -
 - **GitHub Issue:** -
 

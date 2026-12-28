@@ -1,7 +1,7 @@
 # T-138: A build job blocks when a worker doesn't commit its files
 
 - **Type:** bug
-- **Status:** open
+- **Status:** in progress
 - **Opened:** 2026-12-22 · **Closed:** -
 - **GitHub Issue:** -
 

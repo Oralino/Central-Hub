@@ -1,7 +1,7 @@
 # T-166: A pull request stays "failed" when its folder is gone
 
 - **Type:** bug
-- **Status:** open
+- **Status:** in progress
 - **Opened:** 2026-12-25, **Closed:** -
 - **GitHub Issue:** -
 

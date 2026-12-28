@@ -1,7 +1,7 @@
 # T-158: Remove the middle dot from the rest of the app
 
 - **Type:** change
-- **Status:** open
+- **Status:** in progress
 - **Opened:** 2026-12-24 · **Closed:** -
 - **GitHub Issue:** -
 

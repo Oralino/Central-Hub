@@ -1,7 +1,7 @@
 # T-137: Rules imported with @file don't reach Codex and Antigravity
 
 - **Type:** bug
-- **Status:** open
+- **Status:** in progress
 - **Opened:** 2026-12-22 · **Closed:** -
 - **GitHub Issue:** -
 

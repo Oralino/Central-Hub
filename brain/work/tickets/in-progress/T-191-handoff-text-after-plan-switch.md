@@ -1,7 +1,7 @@
 # T-191: The handoff text shows in the chat after a switch in Plan mode
 
 - **Type:** bug
-- **Status:** open
+- **Status:** in progress
 - **Opened:** 2026-12-27, **Closed:** -
 - **GitHub Issue:** -
 

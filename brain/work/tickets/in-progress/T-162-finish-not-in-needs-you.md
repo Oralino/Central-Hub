@@ -1,7 +1,7 @@
 # T-162: A job that only waits for Finish isn't in Needs you
 
 - **Type:** bug
-- **Status:** open
+- **Status:** in progress
 - **Opened:** 2026-12-24, **Closed:** -
 - **GitHub Issue:** -
 

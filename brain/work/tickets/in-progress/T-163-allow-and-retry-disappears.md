@@ -1,7 +1,7 @@
 # T-163: Allow and retry disappears when the lead reports the task as stuck
 
 - **Type:** bug
-- **Status:** open
+- **Status:** in progress
 - **Opened:** 2026-12-24, **Closed:** -
 - **GitHub Issue:** -
 
