@@ -180,6 +180,32 @@ pub fn for_run(cwd: &Path, loads: Loads, who: Audience) -> RuleSet {
     }
 }
 
+/// The rules of a Claude Code chat on Central API: the project's, without the owner's global ones
+/// (T-205). Free models have little room, and the global file alone can fill half of it.
+pub fn for_central_api(cwd: &Path) -> RuleSet {
+    let settings = RulesSettings {
+        global_file: None,
+        extra: String::new(),
+        ..current()
+    };
+    let Some(place) = PLACE.get() else {
+        return RuleSet::default();
+    };
+    let mut set = collect(&settings, &place.home, cwd, Loads::Claude, Audience::Main);
+    // Claude Code's own global file: `deliver::arm_central_api` keeps it from loading.
+    set.sources.retain(|s| s.scope != "global");
+    set
+}
+
+/// The global rule files Claude Code would load by itself.
+fn claude_globals() -> Vec<String> {
+    let home = PLACE.get().map(|p| p.home.clone());
+    home.iter()
+        .flat_map(|h| Loads::Claude.own_globals().iter().map(|f| join(h, f)))
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .collect()
+}
+
 /// Gathers global then project rules. Pure apart from reading the files, so it is testable.
 pub fn collect(
     settings: &RulesSettings,
@@ -805,6 +831,14 @@ pub fn get_chat_rules(
             }) =>
         {
             Loads::Nothing
+        }
+        Tool::ClaudeCode
+            if chats
+                .backends
+                .get(&id)
+                .is_some_and(|b| b.source == "freellm") =>
+        {
+            return Ok(for_central_api(&cwd).sources);
         }
         Tool::ClaudeCode => Loads::Claude,
         Tool::Codex => Loads::Codex,

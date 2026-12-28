@@ -164,7 +164,8 @@ function Connected({
       </div>
       <p className="text-[11px] text-text-muted">
         Provider keys, limits and which models it may use are set in {NAME}. Free models may keep what you send, so
-        leave private code out.
+        leave private code out. Chats with Claude Code tools start slim, as free models have little room: with the
+        project's rules, but without your global rules, extensions, skills and team.
       </p>
     </>
   );

@@ -1278,27 +1278,34 @@ fn cli_start_with_budget(
             .push((crate::browser::mcp::RUN_ENV.into(), run_id.to_string()));
         // The owner's and the project's rules the CLI doesn't load itself (T-133). Before the
         // subagents tools are armed, so a run refused here leaves nothing open.
-        let parser = crate::rules::deliver::arm_chat(
-            tool,
-            &mut cmd,
-            parser,
-            chat_id.as_deref(),
-            local
-                .as_ref()
-                .map(|b| (b.source.as_str(), b.model.as_str())),
-        )?;
-        // The chat's team (T-130, T-144): the hub agents tools with this run's token, when chats
-        // use a team. Ended in `launch_with_reservation` with the run.
-        let parser = subagents.arm_parent(
-            tool,
-            run_id,
-            mode,
-            chat_id.clone(),
-            budget_ids,
-            team,
-            &mut cmd,
-            parser,
-        );
+        // Central API gets a slim start instead, without the team's tools (T-205).
+        let slim =
+            tool == Tool::ClaudeCode && local.as_ref().is_some_and(|b| b.source == "freellm");
+        let parser = if slim {
+            crate::rules::deliver::arm_central_api(&mut cmd, parser, chat_id.as_deref())?
+        } else {
+            let parser = crate::rules::deliver::arm_chat(
+                tool,
+                &mut cmd,
+                parser,
+                chat_id.as_deref(),
+                local
+                    .as_ref()
+                    .map(|b| (b.source.as_str(), b.model.as_str())),
+            )?;
+            // The chat's team (T-130, T-144): the hub agents tools with this run's token, when
+            // chats use a team. Ended in `launch_with_reservation` with the run.
+            subagents.arm_parent(
+                tool,
+                run_id,
+                mode,
+                chat_id.clone(),
+                budget_ids,
+                team,
+                &mut cmd,
+                parser,
+            )
+        };
         // A Claude Code chat runs with its input open, so a background task can be listed and
         // stopped on its own while the process outlives the reply (T-055). Everything else is
         // a one-shot run.

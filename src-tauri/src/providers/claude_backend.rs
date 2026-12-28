@@ -120,6 +120,9 @@ pub fn apply(
         // Auto mode asks the server to review tool calls, which a router can't: Claude Code then
         // checks them itself (FreeLLMAPI's own setup does the same).
         env.push(("CLAUDE_CODE_AUTO_MODE_SERVER".into(), "0".into()));
+        // Several free models refuse a request that asks for room for more, or count it against
+        // the day's limit (Groq takes 16,384).
+        env.push(("CLAUDE_CODE_MAX_OUTPUT_TOKENS".into(), "16000".into()));
     }
     ask_with_block_when_simple(cmd, &env);
     cmd.env = env;
