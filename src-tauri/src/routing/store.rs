@@ -15,8 +15,6 @@ use crate::store::io::JsonFile;
 
 /// A list no longer than this is on in full.
 const ALL_ON: usize = 40;
-/// In a longer list with no free models, this many are on.
-const FIRST_ON: usize = 20;
 
 fn yes() -> bool {
     true
@@ -88,16 +86,16 @@ pub fn key_target(entry: &str, key: &str) -> String {
 }
 
 /// Whether each model of `list` is on: what the owner switched, else every model of a list of 40
-/// or fewer, else the free ones, else (no free ones) the first 20.
+/// or fewer, else the free ones, else (none marked free) all. Never the first few of a list:
+/// Google lists its oldest models first, so that left the new ones off.
 pub fn models_on(switched: &BTreeMap<String, bool>, list: &[ModelInfo]) -> Vec<bool> {
     let any_free = list.iter().any(|m| m.free);
     list.iter()
-        .enumerate()
-        .map(|(i, m)| {
+        .map(|m| {
             switched
                 .get(&m.id)
                 .copied()
-                .unwrap_or(list.len() <= ALL_ON || if any_free { m.free } else { i < FIRST_ON })
+                .unwrap_or(list.len() <= ALL_ON || !any_free || m.free)
         })
         .collect()
 }
@@ -209,12 +207,12 @@ mod tests {
         let short: Vec<_> = (0..40).map(|i| model(i, false)).collect();
         assert_eq!(on(&short), 40);
         let long: Vec<_> = (0..41).map(|i| model(i, false)).collect();
-        assert_eq!(on(&long), 20);
-        assert!(!models_on(&none, &long)[20]);
+        assert_eq!(on(&long), 41, "no prices listed: nothing to choose by");
         let priced: Vec<_> = (0..41).map(|i| model(i, i % 20 == 0)).collect();
         assert_eq!(on(&priced), 3);
         let switched = BTreeMap::from([("m0".to_string(), false), ("m40".to_string(), true)]);
         let got = models_on(&switched, &long);
         assert!(!got[0] && got[40]);
+        assert!(models_on(&switched, &priced)[40]);
     }
 }

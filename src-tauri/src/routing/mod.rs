@@ -7,6 +7,7 @@ pub mod compress;
 pub mod health;
 pub mod relay;
 pub mod route;
+pub mod signatures;
 pub mod store;
 pub mod translate;
 
@@ -35,6 +36,7 @@ type Changed = Arc<dyn Fn() + Send + Sync>;
 pub struct Router {
     pub(crate) store: store::Store,
     pub(crate) health: health::Health,
+    pub(crate) signatures: signatures::Signatures,
     pub(crate) secrets: Arc<dyn CredentialStore>,
     catalog: Vec<catalog::Provider>,
     on_change: Mutex<Option<Changed>>,
@@ -62,6 +64,7 @@ impl Router {
         Arc::new(Router {
             store: store::Store::load(data_dir),
             health: health::Health::default(),
+            signatures: signatures::Signatures::default(),
             secrets,
             catalog,
             on_change: Mutex::new(None),

@@ -28,6 +28,7 @@ Its own page, a sidebar row between Extensions and Usage, laid out like Extensio
 | `health.rs` | key state, cooldowns, model lists and their cache |
 | `route.rs` | picks provider and key for a request, fallback |
 | `compress.rs` | shortens command output before it is sent; pure |
+| `signatures.rs` | what a provider attached to a tool call and wants back (Google's thought signatures) |
 | `relay.rs` | the local HTTP server |
 | `translate/messages.rs`, `translate/responses.rs` | Anthropic Messages and OpenAI Responses to and from Chat Completions; pure, no I/O |
 | `commands.rs` | the Tauri commands |
@@ -38,7 +39,7 @@ Its own page, a sidebar row between Extensions and Usage, laid out like Extensio
 ### Data
 - File: `{ entries: [{ id, enabled, fields, keys: [{ id, label, enabled }], models: { "<model>": true|false } }], auto: [{ entryId, model, enabled }] }`. `id` is the catalog id. `keys` and `auto` are in the order they are tried. No secrets in the file.
 - Keys: Credential Manager, `CentralHub:api:<entry>:<key>`.
-- `models` holds only what the owner switched. Otherwise a model is on when the provider lists 40 or fewer, or its listed price is zero; in a longer list with no zero prices, the first 20 are on.
+- `models` holds only what the owner switched. Otherwise a model is on when the provider lists 40 or fewer, or its listed price is zero; a longer list with no zero prices is on in full (was: its first 20, which left Google's newest models off, as it lists the oldest first).
 - Connecting adds one model to the end of `auto`: the first that is on, preferring one listed as tool-capable, then a zero price. Removing a provider removes its keys and its Auto rows.
 - Chat source and roster provider: `router` (`ProviderKind::Router`), model `<entry>/<model>` or `auto`.
 

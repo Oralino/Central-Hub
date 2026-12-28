@@ -38,6 +38,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 const STREAM_IDLE: Duration = Duration::from_secs(5 * 60);
 /// An answer that isn't streamed arrives only when it is complete.
 const WHOLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How much of a provider's failure is told in the sentence that names what was tried.
+const MAX_WHY: usize = 160;
 /// The longest line of a provider's stream.
 const MAX_LINE: usize = 8 * 1024 * 1024;
 
@@ -254,16 +256,18 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
                 }
                 rejected_rows.insert(c.row);
                 rejected = Some((*status, message));
-                "rejected the request"
+                "rejected the request".to_string()
             }
-            Failure::Limited(_) => "out of quota",
-            Failure::Refused(_) => "its key was refused",
-            Failure::Unavailable(_) => "failed",
+            Failure::Limited(_) => "out of quota".into(),
+            Failure::Refused(_) => "its key was refused".into(),
+            Failure::Unavailable(why) => {
+                format!("failed: {}", why.chars().take(MAX_WHY).collect::<String>())
+            }
         };
         only_rejected &= matches!(failure, Failure::Rejected(..));
         skipped.push(Skip {
             label: c.label.clone(),
-            why: why.into(),
+            why,
             retry_at: router.health.status(&c.entry_id, &c.key_id).retry_at,
         });
     }
@@ -355,6 +359,7 @@ fn attempt(
     let build = |usage| {
         let mut chat = chat_body(ask.dialect, ask.body, &c.model, stream, usage)?;
         let saved = compress::compress(&mut chat, level, window);
+        router.signatures.restore(&c.entry_id, &c.model, &mut chat);
         Ok::<_, String>((chat.to_string(), saved))
     };
     let (chat, saved) = match build(true) {
@@ -425,6 +430,7 @@ fn whole(
     if router.health.worked(&c.entry_id, &c.key_id) {
         router.changed();
     }
+    router.signatures.keep(&c.entry_id, &answer);
     let out = match ask.dialect {
         Dialect::Chat => answer,
         Dialect::Messages => messages::response_from_chat(&answer, ask.requested),
@@ -571,6 +577,7 @@ impl Streaming<'_> {
                 return false;
             }
         }
+        self.router.signatures.keep(&self.c.entry_id, &value);
         let frames = self.translator.feed(data, &value);
         self.write(frames)
     }

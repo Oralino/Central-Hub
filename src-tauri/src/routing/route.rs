@@ -203,10 +203,13 @@ pub fn classify(
     let bad_key =
         status == 400 && (lower.contains("api key not valid") || lower.contains("api_key_invalid"));
     // Some are about the model or the message (a paid or blocked model, moderation), not the key,
-    // and without a key there is none to refuse. The provider's other models still work.
+    // and without a key there is none to refuse. The provider's other models still work. One that
+    // also speaks of the sign-in itself ("Invalid token for model x") is about the key.
     let not_the_key = matches!(status, 401 | 403)
         && (key.is_none()
-            || !lower.contains("key")
+            || !["key", "token", "credential", "authentic", "unauthor"]
+                .iter()
+                .any(|w| lower.contains(w))
                 && ["model", "moderation", "flagged"]
                     .iter()
                     .any(|w| lower.contains(w)));
@@ -654,6 +657,10 @@ mod tests {
             ),
             Failure::Refused(_)
         ));
+        for said in ["Invalid token for model x", "Unauthorized to use model x"] {
+            let body = json!({"error": {"message": said}}).to_string();
+            assert!(matches!(c(401, &body), Failure::Refused(_)), "{said}");
+        }
         // Without a key there is none to refuse.
         assert!(matches!(
             classify(401, &[], b"", None),

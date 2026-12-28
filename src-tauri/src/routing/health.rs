@@ -23,7 +23,7 @@ const LIST_MAX_AGE: Duration = Duration::from_secs(600);
 /// A failed read is kept this long, so being offline doesn't ask on every call.
 const LIST_FAILED_AGE: Duration = Duration::from_secs(60);
 /// Model ids with these in them aren't chat models.
-const NOT_CHAT: [&str; 14] = [
+const NOT_CHAT: [&str; 22] = [
     "whisper",
     "embed",
     "rerank",
@@ -38,6 +38,15 @@ const NOT_CHAT: [&str; 14] = [
     "-image",
     "veo-",
     "sora-",
+    // Google's: speech in and out, pictures, worlds, and agents with an API of their own.
+    "-live",
+    "native-audio",
+    "nano-banana",
+    "genie-",
+    "computer-use",
+    "-streaming-preview",
+    "antigravity-",
+    "gemini-decision",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -352,6 +361,9 @@ fn model_info(entry: &str, m: &Value) -> Option<ModelInfo> {
     let lower = id.to_ascii_lowercase();
     let capabilities = &m["capabilities"];
     let not_chat = NOT_CHAT.iter().any(|w| lower.contains(w))
+        || lower == "aqa"
+        // Google's agent; Perplexity's `sonar-deep-research` does chat.
+        || lower.starts_with("deep-research")
         || m["active"] == false
         || capabilities["completion_chat"] == false
         || matches!(
@@ -462,19 +474,32 @@ mod tests {
             {"id":"models/gemini-3.5-flash"},
             {"id":"or/free","context_length":8000,"supported_parameters":["tools"],
              "pricing":{"prompt":"0","completion":"0"}},
+            {"id":"sonar-deep-research"},
             {"id":"mistral-s","max_context_length":32000,
              "capabilities":{"completion_chat":true,"function_calling":false}},
+            {"id":"models/gemini-3.8-live"},
+            {"id":"models/gemini-2.5-flash-native-audio-latest"},
+            {"id":"models/nano-banana-pro-preview"},
+            {"id":"models/gemini-decision-2"},
+            {"id":"models/aqa"},
+            {"id":"models/deep-research-preview-04-2026"},
             {"id":"bad id"},
             {"id":"llama-3.3"}]}"#;
         let got = parse_models("e", body).unwrap();
         let ids: Vec<&str> = got.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["llama-3.3", "gemini-3.5-flash", "or/free", "mistral-s"]
+            [
+                "llama-3.3",
+                "gemini-3.5-flash",
+                "or/free",
+                "sonar-deep-research",
+                "mistral-s"
+            ]
         );
         assert_eq!(got[0].context_window, Some(131072));
         assert!(got[2].free && got[2].tools == Some(true));
-        assert_eq!(got[3].tools, Some(false));
+        assert_eq!(got[4].tools, Some(false));
         let cloudflare = br#"{"result":[
             {"id":"uuid","name":"@cf/meta/llama","task":{"name":"Text Generation"},
              "properties":[{"property_id":"context_window","value":"24000"},

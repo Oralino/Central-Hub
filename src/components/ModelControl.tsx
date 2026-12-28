@@ -528,8 +528,9 @@ function capped<T>(rows: T[], picked: (row: T) => boolean): T[] {
   return rows.length <= MAX_ROWS ? rows : rows.filter((row, i) => i < MAX_ROWS || picked(row));
 }
 
-function MoreNote({ count }: { count: number }) {
-  return count > MAX_ROWS ? <MenuNote>{count - MAX_ROWS} more. Search to find them.</MenuNote> : null;
+/** Says how many rows `capped` left out of the menu. */
+function MoreNote({ hidden }: { hidden: number }) {
+  return hidden > 0 ? <MenuNote>{hidden} more. Search to find them.</MenuNote> : null;
 }
 
 /** Groups `router` models into the Auto entry (no group) and ordered per-provider groups. */
@@ -611,6 +612,7 @@ function LocalTab({
     : [];
   const isSelected = (s: LocalSource, m: ModelFamily) =>
     value?.source === s.id && matchModel(s.models, value.model)?.id === m.id;
+  const shownHits = capped(hits, (hit) => isSelected(hit.s, hit.m));
   const isCurrent = (s: LocalSource, m: ModelFamily) =>
     currentTarget?.source === s.id && matchModel(s.models, currentTarget.model)?.id === m.id;
   const routerConnected = (routerSource?.models.length ?? 0) > 0;
@@ -635,7 +637,7 @@ function LocalTab({
           <MenuNote>No model matches &quot;{query.trim()}&quot;.</MenuNote>
         ) : (
           <>
-            {capped(hits, (hit) => isSelected(hit.s, hit.m)).map(({ s, m }) => (
+            {shownHits.map(({ s, m }) => (
               <ModelRow
                 key={`${s.id}:${m.id}`}
                 title={m.label}
@@ -651,7 +653,7 @@ function LocalTab({
                 onSelect={() => onPickLocal(s.id, m)}
               />
             ))}
-            <MoreNote count={hits.length} />
+            <MoreNote hidden={hits.length - shownHits.length} />
           </>
         )
       ) : (
@@ -670,6 +672,7 @@ function LocalTab({
                 )}
                 {routerGroups.map((g) => {
                   const groupId: GroupId = `router:${g.id}`;
+                  const shown = capped(g.models, (m) => isSelected(routerSource, m));
                   return (
                     <ProviderGroup
                       key={groupId}
@@ -680,7 +683,7 @@ function LocalTab({
                       open={open === groupId}
                       onToggle={() => toggle(groupId)}
                     >
-                      {capped(g.models, (m) => isSelected(routerSource, m)).map((m) => (
+                      {shown.map((m) => (
                         <ModelRow
                           key={m.id}
                           title={m.label}
@@ -695,7 +698,7 @@ function LocalTab({
                           onSelect={() => onPickLocal("router", m)}
                         />
                       ))}
-                      <MoreNote count={g.models.length} />
+                      <MoreNote hidden={g.models.length - shown.length} />
                     </ProviderGroup>
                   );
                 })}
