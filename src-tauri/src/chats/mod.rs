@@ -924,6 +924,8 @@ impl ChatsState {
                     detail: None,
                     at_ms: None,
                     denied: false,
+                    failed: None,
+                    call_id: None,
                 });
             }
 

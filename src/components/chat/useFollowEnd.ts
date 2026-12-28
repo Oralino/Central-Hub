@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type Transcript } from "../../chats/api";
 import { type LiveItem } from "../../chats/liveRuns";
-import { NEWEST_FOLD_ID } from "./ChatTranscript";
 
 export function useFollowEnd({
   openChat: currentChatKey,
@@ -25,17 +24,12 @@ export function useFollowEnd({
   const prevTrayRoom = useRef(0);
   // Braces matter: newer Chromium returns a Promise from scrollIntoView, and React treats an
   // effect's return value as its cleanup.
-  // Follows the end only while the owner is there (T-116): reading up, or after "Jump to steps", the
+  // Follows the end only while the owner is there (T-116): reading up, the
   // view stays put. Sending a message or opening another chat follows the end again.
   const follow = useRef(true);
-  // While "Jump to steps" scrolls up smoothly, its first scroll events are still near the end, which
-  // would turn following back on so the next streamed word pulls the view down again (T-119). Scroll
-  // events are ignored until that scroll ends.
-  const jumping = useRef(false);
-  /** Ends the current jump's ignore window early (a second click starts a new one). */
-  const endJump = useRef<(() => void) | null>(null);
   useEffect(() => {
     follow.current = true;
+    setAway(false);
   }, [currentChatKey]);
   useEffect(() => {
     if (items[items.length - 1]?.kind === "user") follow.current = true;
@@ -46,40 +40,27 @@ export function useFollowEnd({
   useEffect(() => {
     if (follow.current && askedCount) end.current?.scrollIntoView({ block: "end" });
   }, [askedCount]);
+  /** Whether the end is out of view, which shows "Jump to latest" (T-207). */
+  const [away, setAway] = useState(false);
+  const setFollow = (on: boolean) => {
+    follow.current = on;
+    setAway(!on);
+  };
+  const measure = (box: Element) => setFollow(box.scrollHeight - box.scrollTop - box.clientHeight < 120);
   const onFeedScroll = (e: React.UIEvent) => {
     const box = e.target as HTMLElement;
-    if (jumping.current || !end.current || !box.contains(end.current)) return;
-    follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+    if (end.current && box.contains(end.current)) measure(box);
   };
-  // "Jump to steps" in the Working row: bring the running reply's fold into view (T-119: it shows only
-  // while that fold is open, which the fold reports back).
-  const [stepsRequest, setStepsRequest] = useState(0);
-  const [newestFoldOpen, setNewestFoldOpen] = useState(false);
-  useEffect(() => setStepsRequest(0), [currentChatKey]);
-  const showSteps = () => {
-    endJump.current?.();
-    follow.current = false;
-    jumping.current = true;
-    setStepsRequest((n) => n + 1);
+  /** After the owner opened or closed something: a long body pushes the end away, and then the next
+   * streamed word must not pull them down to it. */
+  const onToggleWork = () =>
     requestAnimationFrame(() => {
-      const fold = document.getElementById(NEWEST_FOLD_ID);
-      const box = fold?.closest(".overflow-y-auto");
-      const settle = () => {
-        if (endJump.current !== settle) return;
-        endJump.current = null;
-        jumping.current = false;
-        clearTimeout(timer);
-        box?.removeEventListener("scrollend", settle);
-      };
-      endJump.current = settle;
-      box?.addEventListener("scrollend", settle);
-      // No scrollend when there was nothing to scroll; never leave scroll events ignored.
-      const timer = setTimeout(settle, 1500);
-      fold?.scrollIntoView({
-        block: "start",
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-      });
+      const box = end.current?.closest(".overflow-y-auto");
+      if (box) measure(box);
     });
+  const jumpToLatest = () => {
+    setFollow(true);
+    end.current?.scrollIntoView({ block: "end" });
   };
 
   // T-097: the changed-files bar covers the bottom of the transcript and the column gets extra
@@ -102,5 +83,5 @@ export function useFollowEnd({
     follow.current = false;
   };
 
-  return { end, stopFollowing, onFeedScroll, stepsRequest, newestFoldOpen, setNewestFoldOpen, showSteps };
+  return { end, stopFollowing, onFeedScroll, onToggleWork, away, jumpToLatest };
 }

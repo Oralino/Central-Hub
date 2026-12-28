@@ -84,7 +84,7 @@ import { useComposer, type HubAction } from "./composer/useComposer";
 import { CommandCards } from "./composer/CommandCards";
 import { addCard, updateCard } from "./composer/cards";
 import { ChangedFilesDock } from "../artifacts/ChatArtifacts";
-import { WorkingIndicator } from "./ActivityTrail";
+import { WorkingIndicator } from "./WorkingIndicator";
 import { groupReplies } from "../chats/replyGroups";
 import { trimShownByLive } from "../chats/liveTranscript";
 import { adoptQuestions, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
@@ -107,6 +107,7 @@ import {
   useToast,
 } from "../ui";
 import { ChatTranscript, TranscriptBlocks, replyText } from "./chat/ChatTranscript";
+import { JumpToLatest, WorkViewSwitch } from "./chat/ChatViewControls";
 import { QueuedMessage, RunningTimer, TimedOutLines } from "./chat/ChatWaits";
 import { PermissionPicker } from "./chat/PermissionPicker";
 import { useFollowEnd } from "./chat/useFollowEnd";
@@ -673,16 +674,14 @@ export default function ChatView({
     [onOpenChat],
   );
 
-  const { end, stopFollowing, onFeedScroll, stepsRequest, newestFoldOpen, setNewestFoldOpen, showSteps } = useFollowEnd(
-    {
-      openChat: currentChatKey,
-      transcript,
-      items: live.items,
-      jobCount: chatJobs.length,
-      askedCount,
-      trayRoom,
-    },
-  );
+  const { end, stopFollowing, onFeedScroll, onToggleWork, away, jumpToLatest } = useFollowEnd({
+    openChat: currentChatKey,
+    transcript,
+    items: live.items,
+    jobCount: chatJobs.length,
+    askedCount,
+    trayRoom,
+  });
 
   const handleCancelJob = async (jobId: string) => {
     if (cancellingJobIds.has(jobId)) return;
@@ -1686,6 +1685,7 @@ ${d}`
               {toolName}
             </span>
           )}
+          {(chat || pendingKey) && <WorkViewSwitch />}
           {composer.draftNote}
           {live.run && <RunningTimer startedAt={live.run.startedAt} />}
           {jobFolder && (
@@ -1732,7 +1732,6 @@ ${d}`
                 {transcript.canContinue && " New replies show here."}
               </p>
             )}
-            {/* One fold per reply: its thoughts and progress texts; tool steps stay left out (T-026, T-062, T-097). */}
             <ChatTranscript
               blocks={blocks}
               chat={chat}
@@ -1741,8 +1740,7 @@ ${d}`
               chatId={chat.id}
               runStartedAt={live.run?.startedAt ?? null}
               onViewHandoff={setViewHandoff}
-              stepsRequest={stepsRequest}
-              onNewestFoldOpen={setNewestFoldOpen}
+              onToggleWork={onToggleWork}
               onAnswerQuestion={canAnswer ? stableAnswer : undefined}
             />
             <TeamBudgetCard
@@ -1753,18 +1751,9 @@ ${d}`
               canReset={!!contextInfo?.canReset}
               onChoose={chooseBudget}
             />
-            <QuestionCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldAnswered />
-            <ApprovalCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldDecided />
-            {live.run && (
-              <WorkingIndicator
-                startedAt={live.run.startedAt}
-                items={live.items}
-                runId={live.run.id}
-                waiting={asked}
-                onShowSteps={showSteps}
-                foldOpen={newestFoldOpen}
-              />
-            )}
+            <QuestionCards chatId={chat.id} />
+            <ApprovalCards chatId={chat.id} />
+            {live.run && <WorkingIndicator startedAt={live.run.startedAt} runId={live.run.id} waiting={asked} />}
             <TimedOutLines
               chatId={chat.id}
               retryBlocked={retryBlocked}
@@ -1783,6 +1772,7 @@ ${d}`
               />
             ))}
             <CommandCards chatKey={chatKey(chat)} />
+            {away && <JumpToLatest bottom={trayRoom} onClick={jumpToLatest} />}
             <div ref={end} />
           </FolderColumn>
         </div>
@@ -1795,21 +1785,11 @@ ${d}`
               chatId={null}
               runStartedAt={live.run?.startedAt ?? null}
               onViewHandoff={setViewHandoff}
-              stepsRequest={stepsRequest}
-              onNewestFoldOpen={setNewestFoldOpen}
+              onToggleWork={onToggleWork}
             />
-            <QuestionCards chatId={null} runStartedAt={live.run?.startedAt ?? null} foldAnswered />
-            <ApprovalCards chatId={null} runStartedAt={live.run?.startedAt ?? null} foldDecided />
-            {live.run && (
-              <WorkingIndicator
-                startedAt={live.run.startedAt}
-                items={live.items}
-                runId={live.run.id}
-                waiting={asked}
-                onShowSteps={showSteps}
-                foldOpen={newestFoldOpen}
-              />
-            )}
+            <QuestionCards chatId={null} />
+            <ApprovalCards chatId={null} />
+            {live.run && <WorkingIndicator startedAt={live.run.startedAt} runId={live.run.id} waiting={asked} />}
             <TimedOutLines
               chatId={null}
               retryBlocked="Retry once this chat has its first reply."
@@ -1817,6 +1797,7 @@ ${d}`
               onChangeTimeout={onChangeApprovalTimeout}
             />
             {queuedHere && queued && <QueuedMessage queued={queued} {...queuedActions} />}
+            {away && <JumpToLatest bottom={trayRoom} onClick={jumpToLatest} />}
             <div ref={end} />
           </div>
         </div>

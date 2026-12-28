@@ -1,22 +1,23 @@
 // Groups a chat's messages into blocks for the transcript (T-097): the owner's messages, model
-// switch markers, and one block per reply. A reply is everything between two user messages. Its
-// thoughts and every assistant text but the last fold into one row; the last text is the answer.
+// switch markers, and one block per reply. A reply is everything between two user messages, kept in the
+// order it came: what the agent said, and one group of work (steps and thoughts) between two of its
+// messages (T-207). A message is never reclassified later, so nothing the owner read moves.
 // Pure, so tests can run it without the UI. Two sources feed it: the saved history and the live
 // items of this session (which also carry the "worked" data the history doesn't hold, T-056).
 import type { Message } from "./api";
 import type { LiveItem } from "./liveRuns";
-import { formatElapsed, formatMb } from "../lib/format.ts";
 import { stripNextPrompt } from "./nextPrompt.ts";
 
-export type FoldStep =
+export type WorkItem =
   | { kind: "thought"; text: string; seconds: number | null; live: boolean }
-  | { kind: "update"; text: string }
-  /** A tool step (T-116): `running` while it is the newest thing in the running reply. */
-  | { kind: "step"; tool: string; detail: string; running: boolean; denied?: boolean };
+  /** `running` while it is the newest thing in the running reply (T-116); `failed`: its command's error (T-207). */
+  | { kind: "step"; tool: string; detail: string; running: boolean; denied?: boolean; failed?: string };
+
+export type ReplyPart =
+  { kind: "text"; text: string; modelLabel?: string; live: boolean } | { kind: "work"; items: WorkItem[] };
 
 export interface Worked {
   seconds: number;
-  summary: string;
   peakMb?: number;
 }
 
@@ -36,30 +37,22 @@ export type Block =
   | {
       kind: "reply";
       key: string;
-      /** Thoughts and progress texts, in order: what the fold holds. */
-      steps: FoldStep[];
-      /** The last text of the reply; null while the agent is still working before it. */
-      answer: { text: string; modelLabel?: string; live: boolean } | null;
+      parts: ReplyPart[];
       worked: Worked | null;
       /** The reply is being written right now. */
       running: boolean;
       notes: ReplyNote[];
     };
 
-type Piece =
-  | { kind: "thought"; text: string; seconds: number | null; live: boolean }
-  | { kind: "text"; text: string; modelLabel?: string; live: boolean }
-  | { kind: "tool"; tool: string; detail: string; denied?: boolean };
+type Piece = Extract<ReplyPart, { kind: "text" }> | WorkItem;
 
 interface Turn {
   pieces: Piece[];
   worked: Worked | null;
   notes: ReplyNote[];
-  /** Whether any live item (not history) belongs to this turn. */
-  live: boolean;
 }
 
-const emptyTurn = (): Turn => ({ pieces: [], worked: null, notes: [], live: false });
+const emptyTurn = (): Turn => ({ pieces: [], worked: null, notes: [] });
 
 /**
  * `messages` is the saved history, `items` the live items of this session, `running` whether a
@@ -97,7 +90,7 @@ export function groupReplies(
     } else if (m.role === "assistant") {
       cur().pieces.push({ kind: "text", text: m.text, modelLabel: m.modelLabel, live: false });
     } else if (m.role === "tool") {
-      cur().pieces.push({ kind: "tool", tool: m.text, detail: m.detail ?? "", ...(m.denied && { denied: true }) });
+      cur().pieces.push(step(m.text, m.detail ?? "", m));
     }
   }
 
@@ -113,17 +106,12 @@ export function groupReplies(
           steering: !!it.steer,
         });
         break;
-      case "text": {
-        const t = cur();
-        t.live = true;
-        t.pieces.push({ kind: "text", text: it.text, live: true });
+      case "text":
+        cur().pieces.push({ kind: "text", text: it.text, live: true });
         break;
-      }
       case "thinking": {
-        const t = cur();
-        t.live = true;
         const live = it.endedAt === null;
-        t.pieces.push({
+        cur().pieces.push({
           kind: "thought",
           text: it.text,
           seconds: live ? null : Math.max(1, (it.endedAt! - it.startedAt) / 1000),
@@ -132,10 +120,10 @@ export function groupReplies(
         break;
       }
       case "tool":
-        cur().pieces.push({ kind: "tool", tool: it.tool, detail: it.detail, ...(it.denied && { denied: true }) });
+        cur().pieces.push(step(it.tool, it.detail, it));
         break;
       case "worked":
-        cur().worked = { seconds: it.seconds, summary: it.summary, peakMb: it.peakMb };
+        cur().worked = { seconds: it.seconds, peakMb: it.peakMb };
         break;
       case "refused":
       case "stopped":
@@ -145,96 +133,44 @@ export function groupReplies(
         break;
     }
   }
-  // A reply that was just sent has no pieces yet: still show its (empty) running fold.
+  // A reply that was just sent has no pieces yet: still show the block, for its subagents and notes.
   if (running && !turn && blocks[blocks.length - 1]?.kind === "user") turn = emptyTurn();
   flush(true);
   return blocks;
 }
 
+const step = (tool: string, detail: string, from: { denied?: boolean; failed?: string }): Piece => ({
+  kind: "step",
+  tool,
+  detail,
+  running: false,
+  ...(from.denied && { denied: true }),
+  ...(from.failed && { failed: from.failed }),
+});
+
+/** Joins a turn's pieces into its parts. Left out: a text that is only a hidden title or suggestion line
+ * (T-186), and an ended thought with no text, which the saved history doesn't have either. */
 function replyBlock(key: string, t: Turn, running: boolean): Block {
-  const pieces = t.pieces;
-  // The last text is the answer once the reply is done; while it runs, a text that a tool step or
-  // more thinking followed was a progress message, not the answer.
-  let answerAt = -1;
-  for (let i = pieces.length - 1; i >= 0; i--) {
-    if (pieces[i].kind === "text") {
-      answerAt = i;
-      break;
+  const parts: ReplyPart[] = [];
+  t.pieces.forEach((p, i) => {
+    const newest = running && i === t.pieces.length - 1;
+    if (p.kind === "text") {
+      if (stripNextPrompt(p.text, p.live && running).trim()) parts.push({ ...p, live: p.live && newest });
+      return;
     }
-  }
-  // While the reply runs, a text followed by something else is still progress.
-  if (running && answerAt !== pieces.length - 1) answerAt = -1;
-  const steps: FoldStep[] = [];
-  // A text with a chart, a question or a picture is never just progress (T-121): it joins the
-  // answer, in order, so it shows whichever model wrote it before another step.
-  const parts: Extract<Piece, { kind: "text" }>[] = [];
-  pieces.forEach((p, i) => {
-    if (p.kind === "thought") steps.push({ kind: "thought", text: p.text, seconds: p.seconds, live: p.live });
-    else if (p.kind === "tool")
-      steps.push({
-        kind: "step",
-        tool: p.tool,
-        detail: p.detail,
-        running: running && i === pieces.length - 1,
-        ...(p.denied && { denied: true }),
-      });
-    else if (p.kind === "text") {
-      if (i === answerAt || hasRichContent(p.text)) parts.push(p);
-      else {
-        // The first text of a new chat may be only its hidden title line (T-186).
-        const text = stripNextPrompt(p.text, p.live && running);
-        if (text.trim()) steps.push({ kind: "update", text });
-      }
-    }
+    if (p.kind === "thought" && !p.live && !p.text.trim()) return;
+    const item = p.kind === "step" && newest ? { ...p, running: true } : p;
+    const last = parts[parts.length - 1];
+    if (last?.kind === "work") last.items.push(item);
+    else parts.push({ kind: "work", items: [item] });
   });
-  const last = parts[parts.length - 1];
-  const answer: Extract<Block, { kind: "reply" }>["answer"] = last
-    ? {
-        text: parts.map((p) => (p === last ? p.text : stripNextPrompt(p.text))).join("\n\n"),
-        modelLabel: last.modelLabel,
-        live: last.live,
-      }
-    : null;
-  return { kind: "reply", key, steps, answer, worked: t.worked, running, notes: t.notes };
+  return { kind: "reply", key, parts, worked: t.worked, running, notes: t.notes };
 }
 
-/** A chart, question or Mermaid fence, a bare question line, or a Markdown picture: content the
- * owner must see. */
-export function hasRichContent(text: string): boolean {
-  const clean = stripNextPrompt(text);
-  return (
-    /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:```|~~~)(chart|question|mermaid)\b/m.test(clean) ||
-    /^[ \t]*\{(?=[^\n]*"questions?"\s*:)(?=[^\n]*"options"\s*:\s*\[[^\]]*\S[^\]]*\])[^\n]*\}[ \t]*$/m.test(clean) ||
-    /!\[[^\]]*\]\([^)\s]+\)/.test(clean)
-  );
-}
-
-/** Whether a reply has a fold row at all: something to fold, a worked line, or live work. */
-export function hasFold(b: Extract<Block, { kind: "reply" }>, decided = 0): boolean {
-  return b.steps.length > 0 || b.worked !== null || decided > 0 || (b.running && b.answer === null);
-}
-
-/**
- * The fold's header, built only from what is known: "Worked for 3m 12s, Thought 11s, Ran 12
- * commands, 3 updates" for a reply that has its worked data, "Thought 11s, 3 updates" for one
- * loaded from history.
- */
-export function foldTitle(b: Extract<Block, { kind: "reply" }>): string {
-  const parts: string[] = [];
-  if (b.worked) parts.push(`Worked for ${formatElapsed(b.worked.seconds)}`);
-  const thoughts = b.steps.filter((s) => s.kind === "thought");
-  if (thoughts.length) {
-    const secs = thoughts.reduce((n, s) => n + (s.kind === "thought" ? (s.seconds ?? 0) : 0), 0);
-    parts.push(secs > 0 ? `Thought ${formatElapsed(secs)}` : "Thought");
-  }
-  if (b.worked?.summary) parts.push(b.worked.summary);
-  // A saved reply has no worked line: say how many steps it took (T-116).
-  const stepCount = b.steps.filter((s) => s.kind === "step").length;
-  if (!b.worked && stepCount) parts.push(`${stepCount} ${stepCount === 1 ? "step" : "steps"}`);
-  const updates = b.steps.filter((s) => s.kind === "update").length;
-  if (updates) parts.push(`${updates} ${updates === 1 ? "update" : "updates"}`);
-  if (b.worked?.peakMb) parts.push(`peak ${formatMb(b.worked.peakMb)} RAM`);
-  return parts.join(", ");
+/** The part that is the reply's answer: its last text, once the reply is done and ended on it. -1 while
+ * it runs, and for a reply that stopped in the middle of its work. */
+export function answerIndex(b: Extract<Block, { kind: "reply" }>): number {
+  return !b.running && b.parts[b.parts.length - 1]?.kind === "text" ? b.parts.length - 1 : -1;
 }
 
 /**

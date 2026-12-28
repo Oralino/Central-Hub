@@ -145,7 +145,7 @@ pub struct Message {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thought_seconds: Option<u64>,
     /// For a `Tool` step, what it worked on (a file, a command), when the transcript keeps it:
-    /// listed in the reply's fold (T-116).
+    /// listed in the reply's work line (T-207).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// When a `User` message was sent, ms since the Unix epoch, when the history keeps it: the
@@ -156,6 +156,12 @@ pub struct Message {
     /// (T-140).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub denied: bool,
+    /// The error of a `Tool` step whose command failed, when the history keeps it (T-207).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+    /// A `Tool` step's call id, so its result can be matched while the history is read (T-207).
+    #[serde(skip)]
+    pub call_id: Option<String>,
 }
 
 impl Message {
@@ -171,6 +177,8 @@ impl Message {
             detail: None,
             at_ms: None,
             denied: false,
+            failed: None,
+            call_id: None,
         }
     }
 

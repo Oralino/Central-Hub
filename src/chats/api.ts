@@ -129,6 +129,8 @@ export interface Message {
   detail?: string;
   /** A tool step the owner did not allow (T-140). */
   denied?: boolean;
+  /** The error of a tool step whose command failed: its exit code, then the end of its output (T-207). */
+  failed?: string;
   /** When a user message was sent (ms), when the history keeps it (T-149). */
   atMs?: number;
 }
@@ -337,6 +339,8 @@ export type ProviderEvent =
   // The model began a thinking block, before any of its text (T-116).
   | { kind: "thinking_started" }
   | { kind: "tool_use"; tool: string; detail: string }
+  // A command that failed; marks the step with the same tool and detail (T-207).
+  | { kind: "tool_failed"; tool: string; detail: string; error: string }
   | { kind: "refused"; tool: string; detail: string }
   | ({ kind: "usage" } & Usage)
   | { kind: "billing"; api_key: boolean }

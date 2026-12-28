@@ -274,6 +274,11 @@ fn approx_event_bytes(ev: &ProviderEvent) -> usize {
         ProviderEvent::ToolUse { tool, detail } | ProviderEvent::Refused { tool, detail } => {
             tool.len() + detail.len() + 32
         }
+        ProviderEvent::ToolFailed {
+            tool,
+            detail,
+            error,
+        } => tool.len() + detail.len() + error.len() + 32,
         ProviderEvent::Notice { text } => text.len() + 32,
         ProviderEvent::Steered { id, text, .. } => id.len() + text.len() + 48,
         ProviderEvent::SteerRead { id } => id.len() + 32,
@@ -387,6 +392,7 @@ impl LiveRunState {
                 self.push_bounded(event.clone());
             }
             ProviderEvent::Refused { .. }
+            | ProviderEvent::ToolFailed { .. }
             | ProviderEvent::Notice { .. }
             | ProviderEvent::Steered { .. } => {
                 self.push_bounded(event.clone());

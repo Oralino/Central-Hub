@@ -3,7 +3,6 @@
 // useLiveChat; events arrive on the "chat-event" stream from src-tauri/src/chats/runs.rs.
 import { useSyncExternalStore } from "react";
 import { api } from "./client";
-import { summarizeSteps } from "../components/ActivityTrail";
 import { splitAttached } from "../components/composer/attachedText";
 import { chatPeakMb } from "../ram/useRam";
 import { pauseFollowUps, queueFollowUpFirst } from "./followUps";
@@ -34,9 +33,9 @@ export type LiveItem =
   | { kind: "user"; text: string; atMs?: number; steer?: { ref: number; id: string | null } }
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string; startedAt: number; endedAt: number | null }
-  | { kind: "tool"; tool: string; detail: string; at?: number; denied?: boolean }
+  | { kind: "tool"; tool: string; detail: string; at?: number; denied?: boolean; failed?: string }
   | { kind: "refused"; tool: string; detail: string }
-  | { kind: "worked"; seconds: number; summary: string; peakMb?: number; at?: number }
+  | { kind: "worked"; seconds: number; peakMb?: number; at?: number }
   /** `spared`: the background tasks kept running (only the answer was interrupted, T-127). */
   | { kind: "stopped"; spared?: boolean }
   | { kind: "notice"; text: string }
@@ -290,6 +289,16 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
           steps: [...(c.steps ?? []), step].slice(-MAX_STEPS),
         };
       }
+      // The newest step with this tool and detail: the same command may have run before (T-207).
+      case "tool_failed": {
+        for (let i = items.length - 1; i >= 0; i--) {
+          const it = items[i];
+          if (it.kind !== "tool" || it.tool !== ev.tool || it.detail !== ev.detail) continue;
+          items[i] = { ...it, failed: ev.error };
+          break;
+        }
+        return { ...c, items };
+      }
       case "refused": {
         const at = deniedStep(items, ev.tool, ev.detail);
         const step = items[at];
@@ -316,12 +325,13 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
         if (run) run.outputTokens = Math.max(run.outputTokens, ev.output_tokens);
         return { ...c, run };
       case "done": {
-        // T-056: leave a "Worked for 45s · Ran 2 commands" line when the reply had tool steps or ran a while.
+        // T-056: how long it took, when the reply had tool steps or ran a while.
         const seconds = run ? (Date.now() - run.startedAt) / 1000 : 0;
-        const summary = summarizeSteps(items);
+        const lastUser = items.map((i) => i.kind).lastIndexOf("user");
+        const worked = items.slice(lastUser + 1).some((i) => i.kind === "tool");
         // T-063: with the highest RAM its processes used, when it had any.
         const peakMb = run?.id ? (chatPeakMb(run.id) ?? undefined) : undefined;
-        if (run && (summary || seconds >= 5)) items.push({ kind: "worked", seconds, summary, peakMb, at: Date.now() });
+        if (run && (worked || seconds >= 5)) items.push({ kind: "worked", seconds, peakMb, at: Date.now() });
         return { ...c, items, run: null, doneCount: c.doneCount + 1 };
       }
       // A failed reply's foreground subagents ended with it; a stopped one ended every subagent,

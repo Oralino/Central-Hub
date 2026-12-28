@@ -335,6 +335,42 @@ fn transcript_keeps_prompts_text_and_tool_names_and_joins_assistant_blocks() {
 }
 
 #[test]
+fn a_failed_command_keeps_its_error_and_a_refused_step_does_not() {
+    let h = home();
+    let step = |id: &str| {
+        assistant(
+            CWD,
+            serde_json::json!([{"type":"tool_use","id":id,"name":"Bash","input":{"command":"npm test"}}]),
+        )
+    };
+    let result = |id: &str, failed: bool, text: &str| {
+        serde_json::json!({"type":"user","cwd":CWD,"message":{"content":[
+            {"type":"tool_result","tool_use_id":id,"is_error":failed,"content":text}]}})
+        .to_string()
+    };
+    let p = session(
+        h.path(),
+        "p",
+        "a1",
+        &[
+            user(CWD, "go"),
+            step("t1"),
+            step("t2"),
+            step("t3"),
+            result("t2", true, "This command requires approval"),
+            result("t1", true, "Exit code 1\n1 of 43 failed"),
+            result("t3", false, "Exit code 1 is what it prints"),
+        ],
+    );
+    let (msgs, _) = read_transcript(&p).unwrap();
+    let failed: Vec<Option<&str>> = msgs.iter().map(|m| m.failed.as_deref()).collect();
+    assert_eq!(
+        failed,
+        [None, Some("Exit code 1\n1 of 43 failed"), None, None]
+    );
+}
+
+#[test]
 fn a_further_page_brings_back_older_messages() {
     let h = home();
     let lines: Vec<String> = (0..(claude::TRANSCRIPT_KEEP + 5))

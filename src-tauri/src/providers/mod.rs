@@ -221,6 +221,14 @@ pub enum ProviderEvent {
         tool: String,
         detail: String,
     },
+    /// A command that ran and failed (T-207): the step with the same tool and detail. `error` is
+    /// `claude_cli::command_failure`'s text. Only Claude Code sends it, because only its history
+    /// says the same, so the failure still shows after a reload.
+    ToolFailed {
+        tool: String,
+        detail: String,
+        error: String,
+    },
     /// A step the agent wanted but its permission mode refused (T-010).
     Refused {
         tool: String,

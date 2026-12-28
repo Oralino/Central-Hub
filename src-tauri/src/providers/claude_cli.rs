@@ -597,6 +597,31 @@ pub struct Parser {
     /// subagent's task ends with a `task_notification` naming that call: the exact end signal,
     /// where `bg_listed` has to match on the description.
     task_ids: std::collections::HashMap<String, String>,
+    /// Tool and detail of the steps still without a result, by tool-call id (T-207).
+    open_steps: std::collections::HashMap<String, (String, String)>,
+}
+
+/// The error of a `tool_result` block when a command ran and failed, else None (T-207): its
+/// "Exit code 1" line and the end of its output. Claude Code also marks refused steps and wrong
+/// tool input as errors; those don't start with an exit code. Called by `Parser` for a live reply
+/// and by `chats::claude` for a saved one.
+pub fn command_failure(block: &Value) -> Option<String> {
+    const TAIL_CHARS: usize = 1000;
+    if block["is_error"] != true {
+        return None;
+    }
+    let text = block["content"]
+        .as_str()
+        .or_else(|| block["content"][0]["text"].as_str())?;
+    if !text.starts_with("Exit code ") {
+        return None;
+    }
+    let (code, output) = text.split_once('\n').unwrap_or((text, ""));
+    let output = output.trim();
+    let skip = output.chars().count().saturating_sub(TAIL_CHARS);
+    let tail: String = output.chars().skip(skip).collect();
+    let cut = if skip > 0 { "…" } else { "" };
+    Some(format!("{code}\n{cut}{tail}").trim_end().to_string())
 }
 
 impl Parser {
@@ -690,9 +715,14 @@ impl Parser {
                         out.extend(self.spawn_subagent(id, &b["input"]));
                     }
                     tasks_changed |= self.tasks.apply(tool, &b["input"]);
+                    let detail = tool_detail(&b["input"]);
+                    if let Some(id) = b["id"].as_str() {
+                        self.open_steps
+                            .insert(id.to_string(), (tool.to_string(), detail.clone()));
+                    }
                     out.push(ProviderEvent::ToolUse {
                         tool: tool.to_string(),
-                        detail: tool_detail(&b["input"]),
+                        detail,
                     });
                 }
                 if tasks_changed {
@@ -710,7 +740,7 @@ impl Parser {
                 .map(|id| ProviderEvent::SteerRead { id: id.to_string() })
                 .into_iter()
                 .collect(),
-            Some("user") => self.subagent_results(&v),
+            Some("user") => self.tool_results(&v),
             Some("result") => {
                 // The empty result that answers a resume notice isn't the reply (T-055).
                 if self.skip_empty_result
@@ -903,10 +933,11 @@ impl Parser {
         })
     }
 
-    /// A `user` line of the main agent carries tool results: an `Agent` call's result ends its
+    /// A `user` line of the main agent carries tool results. A failed command marks its step
+    /// (T-207). An `Agent` call's result ends its
     /// subagent (done, or failed on an error). A background subagent's result only says it
     /// started, so it stays running until it leaves the background list (T-087).
-    fn subagent_results(&mut self, v: &Value) -> Vec<ProviderEvent> {
+    fn tool_results(&mut self, v: &Value) -> Vec<ProviderEvent> {
         let mut out = Vec::new();
         for b in v["message"]["content"]
             .as_array()
@@ -917,6 +948,15 @@ impl Parser {
             let Some(id) = b["tool_use_id"].as_str() else {
                 continue;
             };
+            if let Some((tool, detail)) = self.open_steps.remove(id)
+                && let Some(error) = command_failure(b)
+            {
+                out.push(ProviderEvent::ToolFailed {
+                    tool,
+                    detail,
+                    error,
+                });
+            }
             let failed = b["is_error"] == true;
             out.extend(self.change_subagent(id, |s| {
                 s.status = if failed {
@@ -1528,6 +1568,34 @@ not json at all
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_failed_command_is_reported_once_with_the_end_of_its_output() {
+        let mut p = Parser::default();
+        p.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}"#);
+        let long = format!("Exit code 2\n{}END", "x".repeat(5000));
+        let line = json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"t1","is_error":true,"content":long}]}})
+        .to_string();
+        let ev = p.line(&line);
+        let [
+            ProviderEvent::ToolFailed {
+                tool,
+                detail,
+                error,
+            },
+        ] = ev.as_slice()
+        else {
+            panic!("{ev:?}");
+        };
+        assert_eq!((tool.as_str(), detail.as_str()), ("Bash", "npm test"));
+        assert!(error.starts_with("Exit code 2\n…x") && error.ends_with("END"));
+        assert!(error.chars().count() < 1100);
+        assert!(p.line(&line).is_empty(), "a result counts once");
+        // Refused steps and wrong input are errors too, but no command ran.
+        let refused = json!({"is_error": true, "content": "This command requires approval"});
+        assert_eq!(command_failure(&refused), None);
     }
 
     #[test]

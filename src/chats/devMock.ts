@@ -628,6 +628,9 @@ export const sendChatMessage = (tool: ChatTool, id: string, prompt: string, mode
     ...THINKING.split(" ").map((w): ProviderEvent => ({ kind: "thinking_delta", text: w + " " })),
     { kind: "tool_use", tool: "Read", detail: "src\\components\\ChatView.tsx" },
     ...words.map((w): ProviderEvent => ({ kind: "text_delta", text: w + " " })),
+    { kind: "tool_use", tool: "Bash", detail: "npm test" },
+    { kind: "tool_failed", tool: "Bash", detail: "npm test", error: "Exit code 1\n1 of 43 failed" },
+    { kind: "text_delta", text: "One test fails. I am checking the types next." },
     { kind: "tool_use", tool: "Bash", detail: "npm run typecheck" },
     ...(mode === "ask" ? [{ kind: "refused", tool: "Bash", detail: "npm run typecheck" } as ProviderEvent] : []),
     // A prompt with "background" leaves a command and a subagent running (T-055).

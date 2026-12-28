@@ -1,6 +1,6 @@
 // Permission requests as cards in the conversation (T-089), where the agent asked, instead of a
-// pop-up window: a card for each request waiting in this chat, and a quiet line for each one
-// already answered while the reply runs. Same choices and rules as the old dialog: safe choice first
+// pop-up window: a card for each request waiting in this chat, and one row for the
+// answered ones of a running reply (DecidedGroup). Same choices and rules as the old dialog: safe choice first
 // (focus starts on Deny or Keep planning), Allow for this chat shows the exact rule it saves, and
 // N, Y, A and S answer when no text box has focus. Only the oldest card takes keys.
 import { useEffect, useRef, useState } from "react";
@@ -23,25 +23,12 @@ export function useDecided(chatId: string | null, runStartedAt: number | null): 
   return runStartedAt !== null ? decisions.filter((d) => isMine(d.request, chatId) && d.at >= runStartedAt) : [];
 }
 
-/** `chatId` null is a chat with no id yet (its first reply). `runStartedAt`: when the reply in progress began (null when none);
- * the quiet lines of answered requests show only for it, because afterwards the saved chat shows them.
- * `foldDecided`: leave the answered ones out, because the reply's fold lists them (T-097). */
-export function ApprovalCards({
-  chatId,
-  runStartedAt,
-  foldDecided = false,
-}: {
-  chatId: string | null;
-  runStartedAt: number | null;
-  foldDecided?: boolean;
-}) {
+/** The requests waiting in this chat. `chatId` null is a chat with no id yet (its first reply). */
+export function ApprovalCards({ chatId }: { chatId: string | null }) {
   const { pending } = useApprovals();
   const waiting = pending.filter((r) => isMine(r, chatId));
-  const done = useDecided(chatId, runStartedAt);
-  if (waiting.length === 0 && (foldDecided || done.length === 0)) return null;
   return (
     <>
-      {!foldDecided && done.map((d) => <DecidedLine key={d.request.id} record={d} />)}
       {waiting.map((r, i) => (
         <PendingCard key={r.id} request={r} first={i === 0} more={waiting.length - 1 - i} />
       ))}
@@ -50,7 +37,7 @@ export function ApprovalCards({
 }
 
 /** One compact row for the answered requests of a running reply ("Allowed 12 commands"), which opens
- * to the single lines. Sits inside the reply's fold (T-097). */
+ * to the single lines. Sits at the end of the reply (T-207). */
 export function DecidedGroup({ records }: { records: DecisionRecord[] }) {
   const [open, setOpen] = useState(false);
   if (records.length === 0) return null;

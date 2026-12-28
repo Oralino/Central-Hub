@@ -5,7 +5,7 @@ import { formatElapsed } from "../lib/format";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
 import { Button, Icon, PanelBlock, StatusDot, type IconName } from "../ui";
-import { currentActivity, liveThought, stepLine } from "./ActivityTrail";
+import { currentActivity, liveThought, stepLine } from "../chats/steps";
 
 /** Steps shown before "All N steps". */
 const SHOWN = 3;

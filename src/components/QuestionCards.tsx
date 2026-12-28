@@ -19,33 +19,10 @@ export function useAnsweredQuestions(chatId: string | null, runStartedAt: number
     : questions.filter((q) => isMine(q.request, chatId) && q.request.createdAtMs >= runStartedAt);
 }
 
-/** `chatId` null shows the questions of a chat that has no id yet (its first reply). `runStartedAt`: when the
- * reply in progress began (null when none); the quiet lines of its answered questions show only then. `foldAnswered`: leave the
- * answered ones out, because the reply's fold lists them (T-116). */
-export function QuestionCards({
-  chatId,
-  runStartedAt,
-  foldAnswered = false,
-}: {
-  chatId: string | null;
-  runStartedAt: number | null;
-  foldAnswered?: boolean;
-}) {
+/** The questions waiting in this chat. `chatId` null is a chat that has no id yet (its first reply). */
+export function QuestionCards({ chatId }: { chatId: string | null }) {
   const { pending } = useApprovals();
-  const waiting = pending.filter((r) => isMine(r, chatId));
-  const answered = useAnsweredQuestions(chatId, runStartedAt);
-  const done = foldAnswered ? [] : answered;
-  if (waiting.length === 0 && done.length === 0) return null;
-  return (
-    <>
-      {done.map((q) => (
-        <AnsweredQuestion key={q.request.id} record={q} />
-      ))}
-      {waiting.map((r) => (
-        <Pending key={r.id} request={r} />
-      ))}
-    </>
-  );
+  return pending.filter((r) => isMine(r, chatId)).map((r) => <Pending key={r.id} request={r} />);
 }
 
 function Pending({ request }: { request: ApprovalRequest }) {
@@ -84,7 +61,7 @@ function Pending({ request }: { request: ApprovalRequest }) {
 }
 
 /** One compact row for the questions answered during a running reply ("Answered 2 questions"), which
- * opens to the questions and answers. Sits inside the reply's fold, like the answered permissions (T-116). */
+ * opens to the questions and answers. Sits at the end of the reply, like the answered permissions (T-207). */
 export function AnsweredGroup({ records }: { records: QuestionRecord[] }) {
   const [open, setOpen] = useState(false);
   if (records.length === 0) return null;
