@@ -289,11 +289,12 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
           steps: [...(c.steps ?? []), step].slice(-MAX_STEPS),
         };
       }
-      // The newest step with this tool and detail: the same command may have run before (T-207).
+      // The newest step with this tool and detail that has not failed yet: the same command may have run
+      // before (T-207).
       case "tool_failed": {
         for (let i = items.length - 1; i >= 0; i--) {
           const it = items[i];
-          if (it.kind !== "tool" || it.tool !== ev.tool || it.detail !== ev.detail) continue;
+          if (it.kind !== "tool" || it.failed || it.tool !== ev.tool || it.detail !== ev.detail) continue;
           items[i] = { ...it, failed: ev.error };
           break;
         }

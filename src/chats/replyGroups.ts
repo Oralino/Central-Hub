@@ -59,7 +59,7 @@ const emptyTurn = (): Turn => ({ pieces: [], worked: null, notes: [] });
  * reply is in progress. Live items that start with no user message of their own (the "worked"
  * item kept after a history reload) join the last reply of the history. `firstKey` numbers the
  * first block: it goes down when older messages are loaded above (T-185), so the blocks already
- * shown keep their keys and their folds.
+ * shown keep their keys and their opened lines.
  */
 export function groupReplies(
   messages: readonly Message[],

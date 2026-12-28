@@ -1666,7 +1666,7 @@ ${d}`
         />
       )}
       <ReadingLayer rootRef={feedRef} resetKey={currentChatKey} />
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
+      <header className="@container flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
         <div data-phone="title" className="flex min-w-0 flex-col">
           <span className="truncate text-title text-text">
             {chat ? chat.title : blank ? "Cleared chat" : "New chat"}
@@ -1680,7 +1680,7 @@ ${d}`
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2.5">
           {chat && (
-            <span className="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface-card pr-2.5 pl-1 text-[12px] text-text-secondary">
+            <span className="hidden h-7 items-center gap-2 rounded-md border border-line bg-surface-card pr-2.5 pl-1 text-[12px] text-text-secondary @2xl:inline-flex">
               <ProviderMark provider={chat.tool} size="sm" />
               {toolName}
             </span>
@@ -1688,8 +1688,8 @@ ${d}`
           {(chat || pendingKey) && <WorkViewSwitch />}
           {composer.draftNote}
           {jobFolder && (
-            <Button size="sm" icon="jobs" onClick={() => setJobDialogOpen(true)}>
-              Start build job
+            <Button size="sm" icon="jobs" aria-label="Start build job" onClick={() => setJobDialogOpen(true)}>
+              <span className="hidden @2xl:inline">Start build job</span>
             </Button>
           )}
         </div>

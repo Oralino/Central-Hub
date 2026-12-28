@@ -27,12 +27,17 @@ export function useFollowEnd({
   // Follows the end only while the owner is there (T-116): reading up, the
   // view stays put. Sending a message or opening another chat follows the end again.
   const follow = useRef(true);
+  /** Whether the end is out of view, which shows "Jump to latest" (T-207). */
+  const [away, setAway] = useState(false);
+  const setFollow = (on: boolean) => {
+    follow.current = on;
+    setAway(!on);
+  };
   useEffect(() => {
-    follow.current = true;
-    setAway(false);
+    setFollow(true);
   }, [currentChatKey]);
   useEffect(() => {
-    if (items[items.length - 1]?.kind === "user") follow.current = true;
+    if (items[items.length - 1]?.kind === "user") setFollow(true);
     if (follow.current) end.current?.scrollIntoView({ block: "end" });
   }, [transcript, items, jobCount]);
   // A request's card adds no live item, so follow the end here too, or its buttons stay under the
@@ -40,12 +45,6 @@ export function useFollowEnd({
   useEffect(() => {
     if (follow.current && askedCount) end.current?.scrollIntoView({ block: "end" });
   }, [askedCount]);
-  /** Whether the end is out of view, which shows "Jump to latest" (T-207). */
-  const [away, setAway] = useState(false);
-  const setFollow = (on: boolean) => {
-    follow.current = on;
-    setAway(!on);
-  };
   const measure = (box: Element) => setFollow(box.scrollHeight - box.scrollTop - box.clientHeight < 120);
   const onFeedScroll = (e: React.UIEvent) => {
     const box = e.target as HTMLElement;
@@ -53,11 +52,13 @@ export function useFollowEnd({
   };
   /** After the owner opened or closed something: a long body pushes the end away, and then the next
    * streamed word must not pull them down to it. */
-  const onToggleWork = () =>
+  const onToggleWork = () => {
+    follow.current = false; // until it is measured, once drawn
     requestAnimationFrame(() => {
       const box = end.current?.closest(".overflow-y-auto");
       if (box) measure(box);
     });
+  };
   const jumpToLatest = () => {
     setFollow(true);
     end.current?.scrollIntoView({ block: "end" });
@@ -79,9 +80,7 @@ export function useFollowEnd({
   }, [trayRoom]);
 
   /** Older messages are about to arrive above: leave the view where it is (T-185). */
-  const stopFollowing = () => {
-    follow.current = false;
-  };
+  const stopFollowing = () => setFollow(false);
 
   return { end, stopFollowing, onFeedScroll, onToggleWork, away, jumpToLatest };
 }

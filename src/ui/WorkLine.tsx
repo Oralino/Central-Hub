@@ -61,7 +61,9 @@ export function WorkLine({ items, onToggle }: { items: WorkItem[]; onToggle?: ()
         className="my-1 ml-[5px] flex flex-col gap-1.5 border-l border-line-strong pl-3.5"
       >
         {open &&
-          items.map((i, n) => (i.kind === "step" ? <StepRow key={n} step={i} /> : <ThoughtRow key={n} thought={i} />))}
+          items.map((i, n) =>
+            i.kind === "step" ? <StepRow key={n} step={i} onToggle={onToggle} /> : <ThoughtRow key={n} thought={i} />,
+          )}
       </div>
     </div>
   );
@@ -114,7 +116,7 @@ function Failure({ step }: { step: Step }) {
 
 /** One step: icon or spinner, verb, and up to two lines of what it worked on; a longer command, or a
  * failed one's output, opens in place. */
-function StepRow({ step }: { step: Step }) {
+function StepRow({ step, onToggle }: { step: Step; onToggle?: () => void }) {
   const [open, setOpen] = useState(false);
   const codeId = useId();
   const row = stepRow(step);
@@ -136,7 +138,10 @@ function StepRow({ step }: { step: Step }) {
       {more && (
         <button
           type="button"
-          onClick={() => setOpen((o) => !o)}
+          onClick={() => {
+            setOpen(!open);
+            onToggle?.();
+          }}
           aria-expanded={open}
           aria-controls={codeId}
           className="shrink-0 rounded-xs text-[11px] leading-5 text-text-muted transition-colors duration-[120ms] hover:text-text-secondary"

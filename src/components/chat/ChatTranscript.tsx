@@ -17,7 +17,7 @@ import { ReplyQuestion } from "../../files/QuestionFence";
 import { cleanEmbeds, fenceBareQuestions } from "../../files/directives";
 import { isBareQuestion, lastQuestionSource } from "../../files/questions";
 import { ReplyWithFiles } from "../../files/ReplyFiles";
-import { Button, Icon, WorkLine, useToast, type IconName } from "../../ui";
+import { Button, Icon, WorkLine, useToast } from "../../ui";
 
 // Memoised (T-185): a streaming reply redraws the chat for every chunk, and a long one has
 // hundreds of finished messages that must not be drawn again.
@@ -79,27 +79,21 @@ const Reply = memo(function Reply({ text, live, earlier }: { text: string; live:
   );
 });
 
-function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; refused?: boolean }) {
-  return (
-    <div
-      className={`flex min-w-0 items-center gap-2 font-mono text-[12px] ${refused ? "text-warning" : "text-text-muted"}`}
-    >
-      <Icon name={refused ? "alert" : toolIcon(tool)} size={13} className="shrink-0" />
-      <span className={`shrink-0 ${refused ? "" : "text-text-secondary"}`}>{refused ? `Refused: ${tool}` : tool}</span>
-      {detail && (
-        <span className="min-w-0 truncate" title={detail}>
-          {detail}
-        </span>
-      )}
-    </div>
-  );
-}
-
 /** A refusal, stop, failure or cost limit notice of a reply: these stay in the chat because the owner may need to act. */
 function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
   switch (item.kind) {
     case "refused":
-      return <ToolLine tool={item.tool} detail={item.detail} refused />;
+      return (
+        <div className="flex min-w-0 items-center gap-2 font-mono text-[12px] text-warning">
+          <Icon name="alert" size={13} className="shrink-0" />
+          <span className="shrink-0">Refused: {item.tool}</span>
+          {item.detail && (
+            <span className="min-w-0 truncate" title={item.detail}>
+              {item.detail}
+            </span>
+          )}
+        </div>
+      );
     case "notice":
       return <p className="text-[13px] text-warning">{item.text}</p>;
     case "stopped":
@@ -314,13 +308,15 @@ function DoneRow({
     steps > 0 && `${steps} ${steps === 1 ? "step" : "steps"}`,
     block.worked?.peakMb && `peak ${formatMb(block.worked.peakMb)} RAM`,
     modelLabel,
-  ];
+  ].filter(Boolean);
   return (
     <div className="flex min-h-7 flex-wrap items-center gap-x-1 text-[12px] text-text-muted">
-      <span className="mr-1.5 flex items-center gap-2 tabular-nums">
-        <Icon name="check" size={13} className="shrink-0" />
-        {facts.filter(Boolean).join(", ")}
-      </span>
+      {facts.length > 0 && (
+        <span className="mr-1.5 flex items-center gap-2 tabular-nums">
+          <Icon name="check" size={13} className="shrink-0" />
+          {facts.join(", ")}
+        </span>
+      )}
       {onAnswerOnly && (
         <Button
           variant="ghost"
@@ -352,19 +348,4 @@ function DoneRow({
       )}
     </div>
   );
-}
-
-// Icon for a tool call line, by the tool's name (Read, Edit, Bash, start_job ...).
-// Picks an icon for a tool from the words providers use in its name; first match wins.
-const TOOL_ICONS: [words: string[], icon: IconName][] = [
-  [["read", "view", "edit", "write"], "file"],
-  [["grep", "search", "glob", "find"], "search"],
-  [["bash", "command", "shell"], "terminal"],
-  [["job", "task"], "jobs"],
-  [["web", "fetch"], "cloud"],
-];
-
-function toolIcon(tool: string): IconName {
-  const name = tool.toLowerCase();
-  return TOOL_ICONS.find(([words]) => words.some((w) => name.includes(w)))?.[1] ?? "tool";
 }
