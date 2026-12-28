@@ -42,4 +42,5 @@ Branch `feat/T-207-messages-stay-put`.
 - Codex (GPT-6-Luna), Antigravity (Gemini Neon) and a local model on Strata, through Claude Code and as a plain chat: live replies in a scratch folder, watched in the phone app (setup in [T-208](T-208-phone-chat-position.md)). Every message was sampled every 30 ms from sending until after the reply was saved: none moved. All three marked the failed command, live and saved.
 - 30 saved Codex and Antigravity chats: Antigravity's now show 2,056 step details, 708 thoughts and 141 failed commands.
 - Not tested: Ollama itself (it did not start on this PC), answering a live approval or question card.
+- Steps opening to thoughts: clicked in the phone app and on the desktop, on the owner's own chat. Review by Gemini Hydrogen: one finding (a live thought without text yet), fixed with a unit test only.
 - After slimming down: 240 frontend and 1224 Rust tests and all checks. The owner's own long chat looked at on the desktop and in the phone app, with a line and a step opened, and all three views. Live replies of Claude Code, Codex and Antigravity watched in the phone app to their end, sampled every 25 ms: no message moved.

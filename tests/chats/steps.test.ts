@@ -90,4 +90,7 @@ test("a step opens to the thinking after it, and steps that ran together share i
   assert.deepEqual(of(5), ["found it"]);
   assert.deepEqual(thoughtsOf([thought("one"), thought("two"), step("Bash", "a")], 2).length, 2);
   assert.deepEqual(thoughtsOf([step("Bash", "a")], 0), []);
+  // Still thinking, no text yet: that thought, not the one before the step.
+  const now: WorkItem = { kind: "thought", text: "", seconds: null, live: true };
+  assert.deepEqual(thoughtsOf([thought("plan"), step("Bash", "a"), now], 1), [now]);
 });

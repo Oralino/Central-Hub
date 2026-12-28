@@ -110,13 +110,14 @@ type Thought = Extract<WorkItem, { kind: "thought" }>;
 
 /** The thoughts a step of a work line opens to: what the agent made of it, which is the thinking right
  * after it. Steps that ran together share the one after them; steps with none after them get the
- * thinking before them. Thoughts without text are left out. Called by WorkLine. */
+ * thinking before them. Ended thoughts without text are left out. Called by WorkLine. */
 export function thoughtsOf(items: readonly WorkItem[], at: number): Thought[] {
   const run = (from: number, by: 1 | -1) => {
     let i = from + by;
     while (items[i]?.kind === "step") i += by;
     const found: Thought[] = [];
-    for (let it = items[i]; it?.kind === "thought"; it = items[(i += by)]) if (it.text.trim()) found.push(it);
+    for (let it = items[i]; it?.kind === "thought"; it = items[(i += by)])
+      if (it.live || it.text.trim()) found.push(it);
     return by === 1 ? found : found.reverse();
   };
   const after = run(at, 1);
