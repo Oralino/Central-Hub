@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- Mockup: Settings, API providers, and the model menu's group (T-193). Sample data only. Provider letters stand in for the official logos. -->
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>API providers: mockup</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: GM; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; } p, h1 { margin: 0; font-size: inherit; font-weight: inherit; }
+  body { margin: 0; padding: 24px; background: var(--surface-sunk); color: var(--text); font: 13px/20px G, "Segoe UI", sans-serif; display: grid; grid-template-columns: 820px 600px; gap: 24px; width: 1492px; align-items: start; }
+  .cap { color: var(--text-muted); margin-bottom: 8px; }
+  .win { border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface-overlay); overflow: hidden; }
+  .set { display: grid; grid-template-columns: 168px 1fr; height: 800px; }
+  nav { background: var(--surface-sunk); border-right: 1px solid var(--line); padding: 14px 8px; display: grid; gap: 1px; align-content: start; color: var(--text-tertiary); }
+  nav b { font-weight: 600; color: var(--text); padding: 0 8px 10px; font-size: 15px; } nav span { height: 30px; display: flex; align-items: center; padding: 0 8px; border-radius: 7px; } nav .on { background: var(--surface-raised); color: var(--text); }
+  main { padding: 18px 20px; display: grid; gap: 14px; align-content: start; }
+  h1 { font: 600 15px/22px G; } .mut { color: var(--text-muted); font-size: 12px; line-height: 17px; } .mono { font-family: GM, monospace; font-size: 12px; }
+  .row { display: flex; align-items: center; gap: 10px; } .grow { flex: 1; min-width: 0; }
+  .sec { display: flex; align-items: center; gap: 10px; font: 500 11px/14px G; letter-spacing: .04em; text-transform: uppercase; color: var(--text-tertiary); } .sec::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .sw { width: 34px; height: 20px; border-radius: 20px; background: var(--line-strong); position: relative; flex: none; } .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-tertiary); } .sw.on { background: var(--primary); } .sw.on::after { left: 16px; background: var(--on-primary); } .sw.s { transform: scale(.82); }
+  .btn { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface-raised); font-weight: 500; display: inline-flex; align-items: center; white-space: nowrap; } .btn.p { background: var(--primary); color: var(--on-primary); border-color: var(--primary); } .btn.s { height: 28px; padding: 0 10px; font-size: 12px; } .btn.g { background: none; border-color: transparent; color: var(--text-secondary); padding: 0 8px; }
+  .in { height: 32px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-sunk); padding: 0 10px; display: flex; align-items: center; color: var(--text-muted); } .in.v { color: var(--text); }
+  .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 8px; padding: 2px; gap: 2px; } .seg span { height: 26px; padding: 0 10px; border-radius: 6px; display: flex; align-items: center; color: var(--text-tertiary); font-size: 12px; } .seg .on { background: var(--surface-raised); color: var(--text); }
+  .it { border-top: 1px solid var(--line); padding: 10px 0; } .it:first-child { border-top: 0; } .off { opacity: .55; }
+  .mk { width: 24px; height: 24px; border-radius: 6px; background: var(--surface-raised); border: 1px solid var(--line); display: grid; place-items: center; font: 600 11px G; color: var(--text-secondary); flex: none; }
+  .grip { color: var(--text-muted); letter-spacing: -2px; } .st { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); white-space: nowrap; } .st i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); } .ok i { background: var(--success); } .wa i { background: var(--warning); } .er i { background: var(--danger); }
+  .tag { font: 500 11px/18px G; padding: 0 6px; border-radius: 5px; background: var(--surface-raised); color: var(--text-tertiary); }
+  .keys { margin: 10px 0 2px 58px; background: var(--surface-sunk); border: 1px solid var(--line); border-radius: 10px; padding: 2px 12px; } .keys .row { height: 40px; border-top: 1px solid var(--line); } .keys .row:first-child { border-top: 0; }
+  .col { display: grid; gap: 24px; } .pad { padding: 16px 18px; display: grid; gap: 12px; } label { display: grid; gap: 5px; color: var(--text-secondary); font-size: 12px; }
+  .m { height: 32px; padding: 0 10px; border-radius: 7px; display: flex; align-items: center; gap: 10px; } .m.on { background: var(--surface-raised); }
+</style>
+</head>
+<body></body>
+<script>
+  const nav = `<nav><b>Settings</b>${["General", "Appearance", "Rules", "Build-job workers", "Job limits", "Model switching", "Providers", "API providers", "Tools", "Phones"].map((s) => `<span class="${s === "API providers" ? "on" : ""}">${s}</span>`).join("")}</nav>`;
+  const st = (c, t) => `<span class="st ${c}"><i></i>${t}</span>`;
+  const row = (mk, n, tag, s, on, open = "") => `<div class="it ${on ? "" : "off"}"><div class="row"><span class="grip">⋮⋮</span><span class="sw ${on ? "on" : ""}"></span><span class="mk">${mk}</span><span>${n}</span>${tag ? `<span class="tag">${tag}</span>` : ""}<span class="grow"></span>${s}<span class="mut">•••</span><span class="mut">${open ? "⌄" : "›"}</span></div>${open}</div>`;
+  const key = (l, k, s, on = true) => `<div class="row"><span class="sw s ${on ? "on" : ""}"></span><span>${l}</span><span class="mono mut">${k}</span><span class="grow"></span>${s}<span class="btn s g">Edit</span></div>`;
+  const list = `<div class="row"><div class="grow"><h1>API providers</h1><p class="mut">Add your own keys and use their models in chats, jobs and teams. Keys are kept in Windows Credential Manager.</p></div><span class="btn p">Add provider</span></div>
+  <div class="row"><span class="in" style="width:200px">Find a provider or key</span><span class="seg"><span class="on">All</span><span>Working</span><span>Problems</span><span>Off</span></span><span class="grow"></span><span class="mut">8 providers, 9 keys</span></div>
+  <p class="mut">Auto tries them from top to bottom and moves on when one runs out. Drag to change the order.</p>
+  <div>${row("G", "Google AI Studio", "", st("ok", "Working, 14 models"), 1, `<div class="keys">${key("Personal", "••••3pdA", st("ok", "Checked 7:04 PM"))}${key("Second project", "••••k9Zt", st("wa", "Limit reached, back at 8:15 PM"))}<div class="row"><span class="btn s g" style="margin-left:-8px">Add key</span><span class="btn s g">Check now</span><span class="grow"></span><span class="btn s g">See models</span></div></div>`)}
+  ${row("G", "Groq", "", st("ok", "Working, 11 models"), 1)}
+  ${row("O", "OpenRouter", "", st("ok", "Working, 496 models"), 1)}
+  ${row("C", "Cerebras", "", st("er", "Key refused, edit it to try again"), 1)}
+  ${row("N", "NVIDIA NIM", "", st("wa", "Limit reached, back at 7:12 PM"), 1)}
+  ${row("F", "FreeLLMAPI", "Router on this PC", st("ok", "Working, 212 models"), 1)}
+  ${row("H", "Home server", "Custom", st("ok", "Working, 3 models"), 1)}
+  ${row("Z", "Z.ai", "", st("", "Off"), 0)}</div>`;
+  const pick = (mk, n, s, tag) => `<div class="it" style="padding:8px 0"><div class="row"><span class="mk">${mk}</span><div class="grow"><span>${n}</span></div>${tag ? `<span class="tag">${tag}</span>` : ""}<span class="mut">${s}</span></div></div>`;
+  const add = `<div class="pad"><h1>Add provider</h1><div class="row"><span class="in grow">Search 94 providers</span><span class="seg"><span class="on">All</span><span>Free tier</span><span>No key</span></span></div>
+  <div class="row" style="background:var(--success-tint);border-radius:8px;padding:8px 12px"><span class="grow">OmniRoute is running on this PC</span><span class="btn s">Add it</span></div>
+  <div>${pick("G", "Groq", "Added", "Free tier")}${pick("M", "Mistral", "›")}${pick("S", "SambaNova", "›", "Free tier")}${pick("D", "DeepSeek", "›")}</div>
+  <div class="row"><span class="btn s">Use a custom address</span><span class="grow"></span><span class="mut">Any address that works like OpenAI's</span></div></div>`;
+  const form = `<div class="pad"><div class="row"><span class="mk">S</span><h1 class="grow">SambaNova</h1><span class="btn s g">Get a key ↗</span></div><label>API key<span class="in v mono">••••••••••••••••••••</span></label>
+  <div class="row">${st("ok", "The key works: 9 models found")}<span class="grow"></span><span class="btn">Cancel</span><span class="btn p">Add provider</span></div></div>`;
+  const menu = `<div class="pad" style="gap:4px;padding:10px"><span class="in" style="margin-bottom:6px">Search models</span>
+  <div class="m on"><span class="mk">A</span><span class="grow">Auto</span><span class="mut">first provider with quota left</span></div>
+  <p class="sec" style="margin:8px 10px 4px">Google AI Studio</p><div class="m"><span class="grow mono">gemini-3.5-flash</span><span class="mut">1M</span></div><div class="m"><span class="grow mono">gemma-4-27b-it</span><span class="mut">128K</span></div>
+  <p class="sec" style="margin:8px 10px 4px">Groq</p><div class="m"><span class="grow mono">openai/gpt-oss-120b</span><span class="mut">131K</span></div><div class="m"><span class="mut">Show 10 more</span></div></div>`;
+  const s = (c, b, w = "") => `<section><p class="cap">${c}</p><div class="win ${w}">${b}</div></section>`;
+  document.body.innerHTML = s("1. Settings, API providers", nav + `<main>${list}</main>`, "set") + `<div class="col">${s("2. Add provider: pick one", add)}${s("3. Add provider: paste the key", form)}${s("4. Model menu, API tab", menu)}</div>`;
+</script>
+</html>
