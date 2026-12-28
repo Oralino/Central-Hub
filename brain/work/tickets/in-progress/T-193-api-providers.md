@@ -9,7 +9,7 @@
 The owner adds keys for API providers (Groq, Google AI Studio, OpenRouter and many more) in Central, switches providers, keys and models on and off, and uses the models in chats, rosters, build jobs and subagents. An Auto model moves on to the next one when a provider is out of quota. No second app needed.
 
 ## Decision
-- **Central routes itself** (owner, 2026-12-27). Size goal: match FreeLLMAPI's list of chat providers.
+- **Central routes itself** (owner, 2026-12-27). Size goal: match list of chat providers.
 - **Out of scope for now** (owner, 2026-12-27): connecting OmniRoute, FreeLLMAPI or a custom address as a row. Keep the design open for it: an entry only needs an address. The existing FreeLLMAPI connection is switched off (owner, same day): not offered in the model menu, Settings, rosters or jobs, and never probed. Its code, the saved key and old chats stay; replying in such a chat asks for another model. One constant turns it back on.
 - **Own implementation.**
 - **No risk warnings in the UI** (owner).
@@ -18,7 +18,7 @@ The owner adds keys for API providers (Groq, Google AI Studio, OpenRouter and ma
 - Rejected: passing keys to Claude Code directly (most providers don't speak its format).
 
 ### Screen (approved by the owner 2026-12-27)
-Its own page, a sidebar row between Extensions and Usage, laid out like Extensions. [Provider added](../../../design/mockups/api-providers-added.png), [not added](../../../design/mockups/api-providers-new.png), [Auto order](../../../design/mockups/api-providers-auto.png), [model menu](../../../design/mockups/api-providers-menu.png). Leave out what the mockups show of FreeLLMAPI and the Custom address button.
+Its own page, a sidebar row between Extensions and Usage, laid out like Extensions. [Provider added](../../../design/mockups/api-providers-added.png), [not added](../../../design/mockups/api-providers-new.png), [Auto order](../../../design/mockups/api-providers-auto.png), [model menu](../../../design/mockups/api-providers-menu.png). Leave out what the mockups show of FreeLLMAPI outsourced connection and the Custom address button.
 
 ### Modules (`src-tauri/src/routing/`)
 | File | Owns |
@@ -62,7 +62,7 @@ Its own page, a sidebar row between Extensions and Usage, laid out like Extensio
 
 ### Prompt compression (owner, 2026-12-27)
 The relay runs `compress::compress` on the Chat Completions body, after translation. Levels: Off, Standard (default), Strong.
-- Only tool results change; the owner's words, system prompts, the model's text and files that were read stay exact, because an edit needs the exact text. Rejected from OmniRoute: rewriting prompts to drop filler words, turning context into images, and shortening by age on every turn.
+- Only tool results change; the owner's words, system prompts, the model's text and files that were read stay exact, because an edit needs the exact text. Rejected from research: rewriting prompts to drop filler words, turning context into images, and shortening by age on every turn.
 - Standard: colour codes, redrawn progress lines, repeated lines, runs of passing tests, and a repeat of an earlier output (becomes a pointer to it). Every cut leaves a note for the model.
 - Strong adds: the middle of command output over 220 lines, except lines that report problems; and, once the chat fills 3/4 of the model's window, the oldest results.
 - The same output always shrinks the same way, so providers' prompt caches keep working; only the 3/4 step changes old messages, in one big step.
@@ -70,7 +70,7 @@ The relay runs `compress::compress` on the Chat Completions body, after translat
 
 ### Quota tracking (owner, 2026-12-27)
 The page's [Quota tab](../../../design/mockups/api-providers-quota.png) shows what was used and what is left; Auto skips a model that has reached a limit.
-- **Limits are learned, never guessed** (owner: Auto must know by itself): from the rate-limit headers of normal answers, from the text or details of a refusal (Google, Groq and OpenAI name the limit there), and from OpenRouter's `GET /key`. A learned daily limit is saved, so Auto moves on before the provider refuses. It is forgotten after 7 days without being seen again, by Check now, or when an answer proves it wrong. An own limit is optional. No built-in list of limits: OmniRoute's own docs show how such numbers go stale.
+- **Limits are learned, never guessed** (owner: Auto must know by itself): from the rate-limit headers of normal answers, from the text or details of a refusal (Google, Groq and OpenAI name the limit there), and from OpenRouter's `GET /key`. A learned daily limit is saved, so Auto moves on before the provider refuses. It is forgotten after 7 days without being seen again, by Check now, or when an answer proves it wrong. An own limit is optional. No built-in list of limits.
 - Usage is counted per key, model and hour in `<app data>/api-usage.json` for 31 days: requests and tokens (from the answer's `usage`, else about 4 characters a token). A provider's day starts at midnight UTC, Google's at midnight Pacific time.
 - A 429, 402 or 5xx rests only that model on that key, not the whole key; a refused key is still the whole key. Google's daily quota rests it until its midnight, although Google says "retry in 34 s".
 - Counted limits only make Auto skip. A model the owner picked by name is still asked.
