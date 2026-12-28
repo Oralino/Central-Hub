@@ -7,7 +7,9 @@
     {"provider": "groq", "source": "https://console.groq.com/docs/rate-limits", "model": "qwen/qwen3.8-27b", "requests": 100, "tokens": 200000},
     {"provider": "sambanova", "source": "https://docs.sambanova.ai/docs/en/models/rate-limits", "model": "gpt-oss-120b", "requests": 20, "tokens": 200000},
     {"provider": "sambanova", "source": "https://docs.sambanova.ai/docs/en/models/rate-limits", "model": "gemma-4-31B-it", "requests": 20, "tokens": 200000},
-    {"provider": "cohere", "source": "https://docs.cohere.com/docs/rate-limits", "period": "month", "requests": 1000}
+    {"provider": "cohere", "source": "https://docs.cohere.com/docs/rate-limits", "period": "month", "requests": 1000},
+    {"provider": "requesty", "source": "https://www.requesty.ai/pricing", "requests": 200},
+    {"provider": "routeway", "source": "https://routeway.ai/pricing", "requests": 200}
   ],
   "neurons": {
     "provider": "cloudflare",

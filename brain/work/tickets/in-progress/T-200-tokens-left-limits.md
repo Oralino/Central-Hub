@@ -15,7 +15,7 @@ Four changes to the tokens left on the Quota tab (T-195), asked for by the owner
 ## Decision
 - Numbers come from the providers' own pages (`quota/published.json`). [OmniRoute's free tier list](https://github.com/cheaper-inference/OmniRoute/blob/release/v3.8.57/docs/reference/FREE_TIERS.md) was used only as a pointer; no code or numbers copied.
 - Cloudflare: 10,000 neurons a day become tokens by its price per model, with a quarter of a chat counted as written by the model. Always an estimate.
-- Cohere: 1,000 calls a month for the whole key.
+- Cohere: 1,000 calls a month for the whole key. Requesty and Routeway: 200 requests a day for the whole key, from their pricing pages.
 - Requests and tokens both limited: the smaller of the two, for today, this month and a full month. Tokens per request are the owner's average once there are 5 requests of 100 tokens or more, else 1,000. So an unused SambaNova or Groq model shows less than its token limit.
 - Only shown: what Central API skips is unchanged.
 - Flags: SambaNova marked free, Public AI and LLM7 not. NaVy left (its site refuses automated reading) and Morph left unmarked.
@@ -24,7 +24,7 @@ Four changes to the tokens left on the Quota tab (T-195), asked for by the owner
 Branch `feat/T-193-routers`, [PR 173](https://github.com/Oralino/Central-Hub/pull/173). `quota/budget.rs`, `quota/published.json`, `routing/catalog.json`, `src/providers/` (`QuotaBudget.tsx`, `display.ts`, `api.ts`, `devMock.ts`), `tests/providers/display.test.ts`. The card also names each provider with models of unknown limit. Mockup: [full month](../../../design/mockups/central-api-quota-full-month.png).
 
 ## Verification
-- `cargo test` 1,296, clippy with warnings as errors, fmt, `npm test` 247, typecheck, lint, format check: all passed.
+- `cargo test` 1,297, clippy with warnings as errors, fmt, `npm test` 247, typecheck, lint, format check: all passed.
 - Dev app with the owner's real providers: the Quota tab in Today and This month, and a narrow (820 px) window. Model names were cut off in two columns, so two columns now start on a wider window.
 - Reviewer (Gemini Hydrogen): two findings, both fixed and re-checked (an owner's daily limit replaced Cohere's monthly one; the Cloudflare note could go missing).
 - Not tested: light theme, keyboard pass, several keys on one provider in the app, the phone, a real limit running out, the packaged app.

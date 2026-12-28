@@ -789,6 +789,16 @@ mod tests {
     }
 
     #[test]
+    fn a_daily_request_limit_of_the_key_is_counted_as_short_chats() {
+        for provider in ["requesty", "routeway"] {
+            let (_dir, q) = quota();
+            let row = q.budget(&[source(provider, &["a", "b"], &[])], NOW).rows[0].clone();
+            assert_eq!(row.covers, Covers::Key);
+            assert_eq!((row.today.left, row.full_month), (200_000, 6_000_000));
+        }
+    }
+
+    #[test]
     fn two_keys_add_up() {
         let (_dir, q) = quota();
         let mut cohere = source("cohere", &["a"], &[]);
