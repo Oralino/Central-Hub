@@ -93,7 +93,7 @@ fn sandbox(mode: PermissionMode) -> &'static str {
 /// The command Codex ran, without the shell it wraps every command in on Windows
 /// (`"C:\\...\\powershell.exe" -Command 'ping -n 4 127.0.0.1'`), so the chat names the command
 /// itself (T-116). Only a wrapper at the very start is taken off; other commands pass through.
-fn unwrap_shell(cmd: &str) -> String {
+pub fn unwrap_shell(cmd: &str) -> String {
     let trimmed = cmd.trim();
     let lower = trimmed.to_ascii_lowercase();
     // The shell program, quoted or not, then its "run this" flag.
@@ -144,6 +144,24 @@ fn unwrap_shell(cmd: &str) -> String {
         };
     }
     trimmed.to_string()
+}
+
+/// The error of a command item that ran and failed, else None (T-207). The live item and the one in
+/// a session file name their fields differently. -1 is a command Codex ended itself, such as when
+/// the owner stops the reply. Called by `Parser::item` and `chats::codex`.
+pub fn command_failure(item: &Value, code: &str, output: &str) -> Option<String> {
+    let code = item[code].as_i64().filter(|c| *c != 0 && *c != -1)?;
+    (item["status"] == "failed")
+        .then(|| super::exit_failure(code, item[output].as_str().unwrap_or_default()))
+}
+
+/// The files of one file change on one line. Called by `Parser::item` and `chats::codex`.
+pub fn files_detail(paths: &[&str]) -> String {
+    let mut detail = shorten(paths.first().copied().unwrap_or_default(), 80);
+    if paths.len() > 1 {
+        detail.push_str(&format!(" +{} more", paths.len() - 1));
+    }
+    detail
 }
 
 /// An item the chat shows as a step (see `Parser::item`): after it Codex decides what to do next.
@@ -655,21 +673,22 @@ impl Parser {
                         detail,
                     }];
                 }
-                self.tool_once(id, "command", detail)
+                let mut out = self.tool_once(id, "command", detail.clone());
+                if completed
+                    && let Some(error) = command_failure(item, "exitCode", "aggregatedOutput")
+                {
+                    out.push(ProviderEvent::ToolFailed {
+                        tool: "command".into(),
+                        detail,
+                        error,
+                    });
+                }
+                out
             }
             Some("fileChange") => {
                 let changes = item["changes"].as_array().map_or(&[][..], |c| c.as_slice());
-                let mut detail = shorten(
-                    changes
-                        .first()
-                        .and_then(|c| c["path"].as_str())
-                        .unwrap_or_default(),
-                    80,
-                );
-                if changes.len() > 1 {
-                    detail.push_str(&format!(" +{} more", changes.len() - 1));
-                }
-                self.tool_once(id, "file_change", detail)
+                let paths: Vec<&str> = changes.iter().filter_map(|c| c["path"].as_str()).collect();
+                self.tool_once(id, "file_change", files_detail(&paths))
             }
             Some("mcpToolCall") => {
                 let tool = item["tool"]
@@ -913,6 +932,7 @@ impl Parser {
         vec![ProviderEvent::ToolUse {
             tool: tool.into(),
             detail,
+            summary: None,
         }]
     }
 
@@ -1219,6 +1239,29 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_failed_is_marked_and_one_codex_ended_is_not() {
+        let mut p = running(Open::New, "t", "u", PermissionMode::Ask);
+        let mut line = |id: &str, status: &str, code: i64| {
+            let done = json!({ "method": "item/completed", "params": { "threadId": "t", "item": {
+                "type": "commandExecution", "id": id, "command": "bash -lc 'npm test'",
+                "status": status, "exitCode": code, "aggregatedOutput": "1 of 43 failed\n" } } });
+            shown(p.line(&done.to_string()))
+        };
+        let failed = ProviderEvent::ToolFailed {
+            tool: "command".into(),
+            detail: "npm test".into(),
+            error: "Exit code 1\n1 of 43 failed".into(),
+        };
+        assert!(line("a", "failed", 1).contains(&failed));
+        for ev in [line("b", "completed", 0), line("c", "failed", -1)] {
+            assert!(
+                !ev.iter()
+                    .any(|e| matches!(e, ProviderEvent::ToolFailed { .. }))
+            );
+        }
+    }
+
+    #[test]
     fn a_command_is_named_without_the_shell_around_it() {
         assert_eq!(
             unwrap_shell(
@@ -1293,8 +1336,7 @@ mod tests {
             p.line(r#"{"method":"item/started","params":{"threadId":"t-res-1","item":{"type":"commandExecution","id":"c1","command":"ping -n 6 127.0.0.1","status":"inProgress"}}}"#),
             vec![ProviderEvent::ToolUse {
                 tool: "command".into(),
-                detail: "ping -n 6 127.0.0.1".into()
-            }]
+                detail: "ping -n 6 127.0.0.1".into(), summary: None }]
         );
         assert_eq!(
             p.line(r#"{"method":"item/completed","params":{"threadId":"t-res-1","item":{"type":"commandExecution","id":"c1","command":"ping -n 6 127.0.0.1","status":"completed"}}}"#),

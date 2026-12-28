@@ -164,7 +164,8 @@ export type ProviderEvent =
   | { kind: "text_delta"; text: string }
   | { kind: "thinking_delta"; text: string }
   | { kind: "thinking_started" }
-  | { kind: "tool_use"; tool: string; detail: string }
+  | { kind: "tool_use"; tool: string; detail: string; summary?: string }
+  | { kind: "tool_failed"; tool: string; detail: string; error: string }
   | { kind: "refused"; tool: string; detail: string }
   | { kind: "usage"; input_tokens: number; output_tokens: number; cache_read_tokens: number }
   | { kind: "billing"; api_key: boolean }
@@ -257,6 +258,7 @@ export function describeProviderEvent(ev: ProviderEvent): { text: string; error?
       return { text: "cancelled", error: true };
     case "notice":
       return { text: ev.text };
+    case "tool_failed":
     case "usage":
     case "billing":
     case "cost":

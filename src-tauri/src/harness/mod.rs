@@ -409,6 +409,7 @@ pub fn run_tool_loop(
                         let _ = tx.send(ProviderEvent::ToolUse {
                             tool: call.name.clone(),
                             detail: detail.clone(),
+                            summary: None,
                         });
 
                         let outcome = if config.read_only && call.name == "write_file" {

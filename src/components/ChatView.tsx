@@ -84,7 +84,7 @@ import { useComposer, type HubAction } from "./composer/useComposer";
 import { CommandCards } from "./composer/CommandCards";
 import { addCard, updateCard } from "./composer/cards";
 import { ChangedFilesDock } from "../artifacts/ChatArtifacts";
-import { WorkingIndicator } from "./ActivityTrail";
+import { WorkingIndicator } from "./WorkingIndicator";
 import { groupReplies } from "../chats/replyGroups";
 import { trimShownByLive } from "../chats/liveTranscript";
 import { adoptQuestions, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
@@ -107,7 +107,8 @@ import {
   useToast,
 } from "../ui";
 import { ChatTranscript, TranscriptBlocks, replyText } from "./chat/ChatTranscript";
-import { QueuedMessage, RunningTimer, TimedOutLines } from "./chat/ChatWaits";
+import { JumpToLatest, WorkViewSwitch } from "./chat/ChatViewControls";
+import { QueuedMessage, TimedOutLines } from "./chat/ChatWaits";
 import { PermissionPicker } from "./chat/PermissionPicker";
 import { useFollowEnd } from "./chat/useFollowEnd";
 
@@ -673,16 +674,13 @@ export default function ChatView({
     [onOpenChat],
   );
 
-  const { end, stopFollowing, onFeedScroll, stepsRequest, newestFoldOpen, setNewestFoldOpen, showSteps } = useFollowEnd(
-    {
-      openChat: currentChatKey,
-      transcript,
-      items: live.items,
-      jobCount: chatJobs.length,
-      askedCount,
-      trayRoom,
-    },
-  );
+  const { end, stopFollowing, feedEvents, away, jumpToLatest } = useFollowEnd({
+    openChat: currentChatKey,
+    transcript,
+    items: live.items,
+    jobCount: chatJobs.length,
+    askedCount,
+  });
 
   const handleCancelJob = async (jobId: string) => {
     if (cancellingJobIds.has(jobId)) return;
@@ -1538,6 +1536,8 @@ ${d}`
   const shownTasks = taskSource && taskSource.length > 0 ? taskSource : null;
   // A finished list leaves its pinned spot for the reply that did the work (T-149).
   const tasksFinished = !!chat && !running && !!shownTasks && shownTasks.every((t) => t.status === "completed");
+  /** The task list shows above the message box until it is finished, then in its reply. */
+  const tasksPinned = !!shownTasks && !tasksFinished;
   const onTasksRef = useRef(onTasksChange);
   onTasksRef.current = onTasksChange;
   useEffect(() => {
@@ -1654,7 +1654,7 @@ ${d}`
   });
 
   return (
-    <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg" onScrollCapture={onFeedScroll}>
+    <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg" {...feedEvents}>
       {find.open && (
         <FindBar
           className="absolute top-16 right-5 z-20"
@@ -1667,7 +1667,7 @@ ${d}`
         />
       )}
       <ReadingLayer rootRef={feedRef} resetKey={currentChatKey} />
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
+      <header className="@container flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
         <div data-phone="title" className="flex min-w-0 flex-col">
           <span className="truncate text-title text-text">
             {chat ? chat.title : blank ? "Cleared chat" : "New chat"}
@@ -1681,16 +1681,16 @@ ${d}`
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2.5">
           {chat && (
-            <span className="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface-card pr-2.5 pl-1 text-[12px] text-text-secondary">
+            <span className="hidden h-7 items-center gap-2 rounded-md border border-line bg-surface-card pr-2.5 pl-1 text-[12px] text-text-secondary @2xl:inline-flex">
               <ProviderMark provider={chat.tool} size="sm" />
               {toolName}
             </span>
           )}
+          {(chat || pendingKey) && <WorkViewSwitch />}
           {composer.draftNote}
-          {live.run && <RunningTimer startedAt={live.run.startedAt} />}
           {jobFolder && (
-            <Button size="sm" icon="jobs" onClick={() => setJobDialogOpen(true)}>
-              Start build job
+            <Button size="sm" icon="jobs" aria-label="Start build job" onClick={() => setJobDialogOpen(true)}>
+              <span className="hidden @2xl:inline">Start build job</span>
             </Button>
           )}
         </div>
@@ -1698,7 +1698,7 @@ ${d}`
 
       {chat ? (
         <div
-          className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-6"
+          className="hub-chat-text min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 pt-6 pb-6"
           // Room for the changed-files bar, so it never covers the end of the transcript.
           style={trayRoom ? { paddingBottom: trayRoom + 24 } : undefined}
         >
@@ -1732,7 +1732,6 @@ ${d}`
                 {transcript.canContinue && " New replies show here."}
               </p>
             )}
-            {/* One fold per reply: its thoughts and progress texts; tool steps stay left out (T-026, T-062, T-097). */}
             <ChatTranscript
               blocks={blocks}
               chat={chat}
@@ -1741,8 +1740,6 @@ ${d}`
               chatId={chat.id}
               runStartedAt={live.run?.startedAt ?? null}
               onViewHandoff={setViewHandoff}
-              stepsRequest={stepsRequest}
-              onNewestFoldOpen={setNewestFoldOpen}
               onAnswerQuestion={canAnswer ? stableAnswer : undefined}
             />
             <TeamBudgetCard
@@ -1753,18 +1750,9 @@ ${d}`
               canReset={!!contextInfo?.canReset}
               onChoose={chooseBudget}
             />
-            <QuestionCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldAnswered />
-            <ApprovalCards chatId={chat.id} runStartedAt={live.run?.startedAt ?? null} foldDecided />
-            {live.run && (
-              <WorkingIndicator
-                startedAt={live.run.startedAt}
-                items={live.items}
-                runId={live.run.id}
-                waiting={asked}
-                onShowSteps={showSteps}
-                foldOpen={newestFoldOpen}
-              />
-            )}
+            <QuestionCards chatId={chat.id} />
+            <ApprovalCards chatId={chat.id} />
+            {live.run && <WorkingIndicator startedAt={live.run.startedAt} runId={live.run.id} waiting={asked} />}
             <TimedOutLines
               chatId={chat.id}
               retryBlocked={retryBlocked}
@@ -1783,11 +1771,12 @@ ${d}`
               />
             ))}
             <CommandCards chatKey={chatKey(chat)} />
+            {away && <JumpToLatest bottom={trayRoom} onClick={jumpToLatest} />}
             <div ref={end} />
           </FolderColumn>
         </div>
       ) : pendingKey || queuedHere ? (
-        <div className="hub-chat-text min-h-0 flex-1 overflow-y-auto px-6 py-6">
+        <div className="hub-chat-text min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-6">
           <div className="hub-chat-column mx-auto flex flex-col gap-4" aria-live="polite">
             <TranscriptBlocks
               blocks={blocks}
@@ -1795,21 +1784,10 @@ ${d}`
               chatId={null}
               runStartedAt={live.run?.startedAt ?? null}
               onViewHandoff={setViewHandoff}
-              stepsRequest={stepsRequest}
-              onNewestFoldOpen={setNewestFoldOpen}
             />
-            <QuestionCards chatId={null} runStartedAt={live.run?.startedAt ?? null} foldAnswered />
-            <ApprovalCards chatId={null} runStartedAt={live.run?.startedAt ?? null} foldDecided />
-            {live.run && (
-              <WorkingIndicator
-                startedAt={live.run.startedAt}
-                items={live.items}
-                runId={live.run.id}
-                waiting={asked}
-                onShowSteps={showSteps}
-                foldOpen={newestFoldOpen}
-              />
-            )}
+            <QuestionCards chatId={null} />
+            <ApprovalCards chatId={null} />
+            {live.run && <WorkingIndicator startedAt={live.run.startedAt} runId={live.run.id} waiting={asked} />}
             <TimedOutLines
               chatId={null}
               retryBlocked="Retry once this chat has its first reply."
@@ -1817,6 +1795,7 @@ ${d}`
               onChangeTimeout={onChangeApprovalTimeout}
             />
             {queuedHere && queued && <QueuedMessage queued={queued} {...queuedActions} />}
+            {away && <JumpToLatest bottom={trayRoom} onClick={jumpToLatest} />}
             <div ref={end} />
           </div>
         </div>
@@ -1851,7 +1830,9 @@ ${d}`
       )}
 
       <div className="mx-auto w-full max-w-[840px] px-6 pb-5">
-        {shownTasks && !tasksFinished && <ChatTasks tasks={shownTasks} running={running} />}
+        {tasksPinned && shownTasks && (
+          <ChatTasks key={currentChatKey} tasks={shownTasks} running={running} chatKey={currentChatKey} />
+        )}
         {calloutVisible && chat && (
           <Callout tone="warning" className="mb-2">
             <div className="space-y-2">
@@ -1959,6 +1940,7 @@ ${d}`
           running={running}
           onDraft={(t) => setDraft((d) => (d ? `${d}\n\n${t}` : t))}
           onRoomChange={setTrayRoom}
+          below={tasksPinned || (calloutVisible && !!chat) || !!note}
         >
           {!running && transcript && !transcript.canContinue && transcript.tool === "antigravity" ? (
             <div

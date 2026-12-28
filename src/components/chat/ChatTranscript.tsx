@@ -1,6 +1,6 @@
 // What a chat shows of its messages: the owner's bubbles, model switch markers and each reply with its
-// fold, answer and notes. Used by ChatView.
-import { memo, useMemo, type ReactNode } from "react";
+// messages, work lines and notes. Used by ChatView.
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { stripHubNote, stripNextPrompt } from "../../chats/nextPrompt";
 import { DecidedGroup, useDecided } from "../../approvals/ApprovalCards";
 import { AnsweredGroup, useAnsweredQuestions } from "../QuestionCards";
@@ -9,15 +9,15 @@ import { useChatSubagents } from "../SubagentList";
 import { type ChatRef } from "../../chats/api";
 import { useLiveChat, type PastTasks } from "../../chats/liveRuns";
 import { splitAttached } from "../composer/attachedText";
-import { foldTitle, hasFold, placeInReplies, type Block, type ReplyNote } from "../../chats/replyGroups";
-import { foldStepLine } from "../ActivityTrail";
+import { answerIndex, placeInReplies, type Block, type ReplyNote } from "../../chats/replyGroups";
+import { formatElapsed, formatMb } from "../../lib/format";
 import { useChatFolder } from "../../files/folderContext";
 import { StreamingReply } from "../../files/MarkdownBlocks";
 import { ReplyQuestion } from "../../files/QuestionFence";
 import { cleanEmbeds, fenceBareQuestions } from "../../files/directives";
 import { isBareQuestion, lastQuestionSource } from "../../files/questions";
 import { ReplyWithFiles } from "../../files/ReplyFiles";
-import { Button, Icon, ReplyFold, type FoldItem, type IconName } from "../../ui";
+import { Button, Icon, WorkLine, useToast } from "../../ui";
 
 // Memoised (T-185): a streaming reply redraws the chat for every chunk, and a long one has
 // hundreds of finished messages that must not be drawn again.
@@ -64,8 +64,8 @@ export const replyText = (text: string) => fenceBareQuestions(cleanEmbeds(text),
 
 // Memoised (T-185): a streaming reply redraws the chat for every chunk, and a long one has
 // hundreds of finished messages that must not be drawn again.
-/** An agent's reply, rendered as Markdown (T-026) in the serif voice. */
-const Reply = memo(function Reply({ text, live = false }: { text: string; live?: boolean }) {
+/** One message of an agent, rendered as Markdown (T-026) in the serif voice. */
+const Reply = memo(function Reply({ text, live }: { text: string; live: boolean }) {
   const root = useChatFolder();
   return (
     <StreamingReply.Provider value={live}>
@@ -78,27 +78,21 @@ const Reply = memo(function Reply({ text, live = false }: { text: string; live?:
   );
 });
 
-function ToolLine({ tool, detail, refused }: { tool: string; detail?: string; refused?: boolean }) {
-  return (
-    <div
-      className={`flex min-w-0 items-center gap-2 font-mono text-[12px] ${refused ? "text-warning" : "text-text-muted"}`}
-    >
-      <Icon name={refused ? "alert" : toolIcon(tool)} size={13} className="shrink-0" />
-      <span className={`shrink-0 ${refused ? "" : "text-text-secondary"}`}>{refused ? `Refused: ${tool}` : tool}</span>
-      {detail && (
-        <span className="min-w-0 truncate" title={detail}>
-          {detail}
-        </span>
-      )}
-    </div>
-  );
-}
-
 /** A refusal, stop, failure or cost limit notice of a reply: these stay in the chat because the owner may need to act. */
 function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
   switch (item.kind) {
     case "refused":
-      return <ToolLine tool={item.tool} detail={item.detail} refused />;
+      return (
+        <div className="flex min-w-0 items-center gap-2 font-mono text-[12px] text-warning">
+          <Icon name="alert" size={13} className="shrink-0" />
+          <span className="shrink-0">Refused: {item.tool}</span>
+          {item.detail && (
+            <span className="min-w-0 truncate" title={item.detail}>
+              {item.detail}
+            </span>
+          )}
+        </div>
+      );
     case "notice":
       return <p className="text-[13px] text-warning">{item.text}</p>;
     case "stopped":
@@ -118,9 +112,6 @@ function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
       );
   }
 }
-
-/** The newest reply's fold, which "Jump to steps" scrolls to (T-116, T-119). */
-export const NEWEST_FOLD_ID = "reply-fold-newest";
 
 /** A saved chat's transcript, with each reply's subagents and finished task lists (T-149). Called
  * by ChatView; the new-chat view uses TranscriptBlocks directly. */
@@ -154,8 +145,6 @@ export function TranscriptBlocks({
   chatId,
   runStartedAt,
   onViewHandoff,
-  stepsRequest,
-  onNewestFoldOpen,
   onAnswerQuestion,
 }: {
   blocks: Block[];
@@ -165,10 +154,6 @@ export function TranscriptBlocks({
   chatId: string | null;
   runStartedAt: number | null;
   onViewHandoff: (h: { text: string; tokens?: number }) => void;
-  /** Bumped by "Jump to steps" in the Working row: opens the newest reply's fold. */
-  stepsRequest: number;
-  /** Told whether the newest reply's fold is open (T-119). */
-  onNewestFoldOpen: (open: boolean) => void;
   /** Sends a question card's answer (T-121); absent when the chat can't take a message. */
   onAnswerQuestion?: (text: string) => Promise<void>;
 }) {
@@ -185,8 +170,8 @@ export function TranscriptBlocks({
           <UserBubble key={b.key} text={b.text} steering={b.steering} />
         ) : b.kind === "switch" ? (
           <div key={b.key} className="my-1 flex items-center gap-2.5 text-[11px] text-text-muted">
-            <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
-            <span className="shrink-0">{b.message.text}</span>
+            <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-line-strong" />
+            <span className="min-w-0 text-center">{b.message.text}</span>
             {b.message.handoffText && (
               <Button
                 variant="ghost"
@@ -196,7 +181,7 @@ export function TranscriptBlocks({
                 View handoff
               </Button>
             )}
-            <span aria-hidden="true" className="h-px flex-1 bg-line-strong" />
+            <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-line-strong" />
           </div>
         ) : (
           <ReplyView
@@ -205,10 +190,7 @@ export function TranscriptBlocks({
             toolName={toolName}
             chatId={chatId}
             runStartedAt={runStartedAt}
-            newest={b.key === newestKey}
             work={workFor?.(b.key)}
-            stepsRequest={b.key === newestKey ? stepsRequest : 0}
-            onFoldOpen={b.key === newestKey ? onNewestFoldOpen : undefined}
             questionAnswer={answerAfter(i)}
             onAnswerQuestion={b.key === newestKey ? onAnswerQuestion : undefined}
           />
@@ -218,17 +200,15 @@ export function TranscriptBlocks({
   );
 }
 
-/** One reply: its fold (thoughts, progress texts, answered approvals and questions), then the answer, then
- * any refusal or failure. The newest reply's fold stays open once it is done (T-116). */
+/** One reply, in the order it came: the agent's messages, a WorkLine for the work between them, then its
+ * subagents, notes and one last row (T-207). New things are only ever added below, so nothing the owner
+ * reads moves; once it is done, "Show only the answer" hides what came before it. */
 function ReplyView({
   block,
   toolName,
   chatId,
   runStartedAt,
-  newest,
   work,
-  stepsRequest,
-  onFoldOpen,
   questionAnswer,
   onAnswerQuestion,
 }: {
@@ -236,78 +216,122 @@ function ReplyView({
   toolName: string;
   chatId: string | null;
   runStartedAt: number | null;
-  newest: boolean;
   /** Its subagents and finished task list (T-149). */
   work: ReactNode;
-  stepsRequest: number;
-  onFoldOpen?: (open: boolean) => void;
   /** The owner's message after this reply, which answers a question card in it (T-121). */
   questionAnswer: string | null;
   onAnswerQuestion?: (text: string) => Promise<void>;
 }) {
-  const answerText = block.answer?.text ?? "";
-  const liveAnswer = Boolean(block.answer?.live && block.running);
+  const { parts, running } = block;
+  const answer = answerIndex(block);
+  const [answerOnly, setAnswerOnly] = useState(false);
+  const texts = parts.filter((p) => p.kind === "text");
+  const allText = texts.map((t) => replyText(stripNextPrompt(t.text, t.live))).join("\n\n");
   const question = useMemo(
-    () => ({
-      answer: questionAnswer,
-      onAnswer: onAnswerQuestion,
-      last: lastQuestionSource(replyText(stripNextPrompt(answerText, liveAnswer))),
-    }),
-    [questionAnswer, onAnswerQuestion, answerText, liveAnswer],
+    () => ({ answer: questionAnswer, onAnswer: onAnswerQuestion, last: lastQuestionSource(allText) }),
+    [questionAnswer, onAnswerQuestion, allText],
   );
-  const decided = useDecided(chatId, block.running ? runStartedAt : null);
-  const answered = useAnsweredQuestions(chatId, block.running ? runStartedAt : null);
-  const extra =
-    decided.length > 0 || answered.length > 0 ? (
-      <>
-        {answered.length > 0 && <AnsweredGroup records={answered} />}
-        {decided.length > 0 && <DecidedGroup records={decided} />}
-      </>
-    ) : undefined;
+  const decided = useDecided(chatId, running ? runStartedAt : null);
+  const answered = useAnsweredQuestions(chatId, running ? runStartedAt : null);
+  const modelLabel = texts[texts.length - 1]?.modelLabel;
+  const hidden = answerOnly && answer > 0;
+  // Its note already says how it ended.
+  const cutOff = block.notes.some((n) => n.kind === "stopped" || n.kind === "failed");
   return (
-    <>
-      {hasFold(block, decided.length + answered.length) && (
-        <ReplyFold
-          id={newest ? NEWEST_FOLD_ID : undefined}
-          title={foldTitle(block)}
-          items={block.steps.map((s): FoldItem => {
-            if (s.kind !== "step") return s;
-            return { kind: "step", running: s.running, ...foldStepLine(s.tool, s.detail, s.running, s.denied) };
-          })}
-          running={block.running}
-          defaultOpen={newest}
-          openRequest={stepsRequest}
-          extra={extra}
-          onOpenChange={onFoldOpen}
-        />
+    <ReplyQuestion.Provider value={question}>
+      {parts.map((p, i) =>
+        hidden && i !== answer ? null : p.kind === "work" ? (
+          <WorkLine key={i} items={p.items} attached={parts[i - 1]?.kind === "text"} />
+        ) : (
+          <Reply key={i} text={p.text} live={p.live} />
+        ),
       )}
+      {answered.length > 0 && <AnsweredGroup records={answered} />}
+      {decided.length > 0 && <DecidedGroup records={decided} />}
       {work}
-      {block.answer && (
-        <div className="flex flex-col gap-0.5">
-          {block.answer.modelLabel && <span className="text-[11px] text-text-muted">{block.answer.modelLabel}</span>}
-          <ReplyQuestion.Provider value={question}>
-            <Reply text={block.answer.text} live={block.answer.live && block.running} />
-          </ReplyQuestion.Provider>
-        </div>
-      )}
       {block.notes.map((n, i) => (
         <NoteLine key={i} item={n} toolName={toolName} />
       ))}
-    </>
+      {!running && !cutOff && (block.worked || modelLabel || parts.some((p) => p.kind === "work")) && (
+        <DoneRow
+          block={block}
+          modelLabel={modelLabel}
+          answer={answer >= 0 ? (parts[answer] as { text: string }).text : null}
+          answerOnly={hidden}
+          onAnswerOnly={answer > 0 ? setAnswerOnly : undefined}
+        />
+      )}
+    </ReplyQuestion.Provider>
   );
 }
 
-// Icon for a tool call line, by the tool's name (Read, Edit, Bash, start_job ...).
-// Picks an icon for a tool from the words providers use in its name; first match wins.
-const TOOL_ICONS: [words: string[], icon: IconName][] = [
-  [["read", "view", "edit", "write"], "file"],
-  [["grep", "search", "glob", "find"], "search"],
-  [["bash", "command", "shell"], "terminal"],
-  [["job", "task"], "jobs"],
-  [["web", "fetch"], "cloud"],
-];
-
-function toolIcon(tool: string): IconName {
-  const name = tool.toLowerCase();
-  return TOOL_ICONS.find(([words]) => words.some((w) => name.includes(w)))?.[1] ?? "tool";
+/** "Done in 2m 2s, 9 steps", which takes the place of the Working row when a reply ends (T-207). A reply
+ * read from history has no time. */
+function DoneRow({
+  block,
+  modelLabel,
+  answer,
+  answerOnly,
+  onAnswerOnly,
+}: {
+  block: Extract<Block, { kind: "reply" }>;
+  /** Which model wrote it, in a chat that switched models (T-046). Known only once the reply is saved, so
+   * it shows here: above the reply it would push the text down. */
+  modelLabel?: string;
+  answer: string | null;
+  answerOnly: boolean;
+  /** Absent when there is nothing but the answer. */
+  onAnswerOnly?: (only: boolean) => void;
+}) {
+  const toast = useToast();
+  const [copied, setCopied] = useState(false);
+  const steps = block.parts.reduce(
+    (n, p) => n + (p.kind === "work" ? p.items.filter((i) => i.kind === "step").length : 0),
+    0,
+  );
+  const facts = [
+    block.worked ? `Done in ${formatElapsed(block.worked.seconds)}` : steps > 0 && "Done",
+    steps > 0 && `${steps} ${steps === 1 ? "step" : "steps"}`,
+    block.worked?.peakMb && `peak ${formatMb(block.worked.peakMb)} RAM`,
+    modelLabel,
+  ].filter(Boolean);
+  return (
+    <div className="flex min-h-7 flex-wrap items-center gap-x-1 text-[12px] text-text-muted">
+      {facts.length > 0 && (
+        <span className="mr-1.5 flex items-center gap-2 tabular-nums">
+          <Icon name="check" size={13} className="shrink-0" />
+          {facts.join(", ")}
+        </span>
+      )}
+      {onAnswerOnly && (
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={answerOnly ? "chev-d" : "chev-u"}
+          aria-expanded={!answerOnly}
+          onClick={() => onAnswerOnly(!answerOnly)}
+        >
+          {answerOnly ? "Show the work" : "Show only the answer"}
+        </Button>
+      )}
+      {answer !== null && (
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={copied ? "check" : "copy"}
+          onClick={() =>
+            void navigator.clipboard.writeText(stripNextPrompt(answer).trim()).then(
+              () => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              },
+              () => toast.show({ tone: "danger", message: "Couldn't copy: Windows didn't allow the clipboard write." }),
+            )
+          }
+        >
+          {copied ? "Copied" : "Copy answer"}
+        </Button>
+      )}
+    </div>
+  );
 }

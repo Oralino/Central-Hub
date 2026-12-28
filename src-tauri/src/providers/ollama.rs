@@ -570,7 +570,11 @@ impl OllamaChatParser {
                 let func = &call["function"];
                 let tool = func["name"].as_str().unwrap_or("tool").to_string();
                 let detail = tool_detail(&func["arguments"]);
-                out.push(ProviderEvent::ToolUse { tool, detail });
+                out.push(ProviderEvent::ToolUse {
+                    tool,
+                    detail,
+                    summary: None,
+                });
             }
         }
         // Thinking models (qwen3, deepseek-r1, gpt-oss) stream their reasoning here (T-062).
@@ -747,6 +751,7 @@ mod tests {
                 ProviderEvent::ToolUse {
                     tool: "read_file".into(),
                     detail: "README.md".into(),
+                    summary: None
                 },
                 ProviderEvent::TextDelta { text: "Hi ".into() },
                 ProviderEvent::TextDelta {

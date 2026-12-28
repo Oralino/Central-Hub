@@ -1,21 +1,34 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { PlanTask } from "../chats/api";
+import { savedTasksOpen, saveTasksOpen } from "../chats/tasksOpen";
 import { Button, Icon, Spinner } from "../ui";
 
 /**
  * Claude Code's task list (T-048), pinned between the chat and the composer while it is
- * unfinished: open while a reply runs, one line when it ends. A finished list moves into its reply
- * (T-149). Rendered by ChatView from live `tasks` events, or from the transcript when a chat opens.
+ * unfinished: open while a reply runs, one line when it ends, until the owner opens or closes it, which
+ * then stays that way in this chat (T-208). A finished list moves into its reply (T-149). Rendered by ChatView from live `tasks` events, or from the transcript when a chat opens.
  */
-export function ChatTasks({ tasks, running }: { tasks: PlanTask[]; running: boolean }) {
-  const [open, setOpen] = useState(running);
-  // Opens when a reply starts working through the list, folds when it ends.
-  useEffect(() => setOpen(running), [running]);
+export function ChatTasks({
+  tasks,
+  running,
+  chatKey,
+}: {
+  tasks: PlanTask[];
+  running: boolean;
+  /** Tool and id; null for a chat that has no id yet. */
+  chatKey: string | null;
+}) {
+  const [choice, setChoice] = useState(() => (chatKey ? savedTasksOpen(chatKey) : null));
+  const open = choice ?? running;
+  const toggle = () => {
+    setChoice(!open);
+    if (chatKey) saveTasksOpen(chatKey, !open);
+  };
   const done = tasks.filter((t) => t.status === "completed").length;
   const allDone = done === tasks.length;
   return (
     <div className="mb-2 rounded-xl border border-line-strong px-3 py-1.5">
-      <Button variant="ghost" size="sm" className="w-full" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <Button variant="ghost" size="sm" className="w-full" aria-expanded={open} onClick={toggle}>
         <span className="flex w-full items-center gap-2">
           <Icon name={allDone ? "check" : "jobs"} size={14} className={allDone ? "text-success" : "text-text"} />
           <span className="text-[13px] text-text">Tasks</span>

@@ -1,0 +1,440 @@
+<!doctype html>
+<!-- Interactive mockup: how a reply shows its messages, steps and thinking. "Today" copies the rules in
+     src/chats/replyGroups.ts and src/ui/ReplyFold.tsx; "New" is the proposal. Both play the same made-up reply.
+     Every frame is drawn from one number, the time T, so the slider can go to any moment. Mockup only. -->
+<html lang="en" class="dark charcoal">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Chat messages redesign</title>
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="../brand/tokens.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,600&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --sans: Geist, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --mono: "Geist Mono", "Cascadia Mono", Consolas, monospace;
+    --voice: Newsreader, Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--surface-sunk); color: var(--text); font: 13px/1.5 var(--sans); display: flex; flex-direction: column; min-height: 560px; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+  button:focus-visible, input:focus-visible { outline: none; box-shadow: var(--shadow-focus); border-radius: 4px; }
+  p { margin: 0; }
+  svg { flex-shrink: 0; display: block; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  /* Mockup controls */
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .top h1 { font-size: 14px; font-weight: 600; margin: 0 auto 0 0; }
+  .seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-card); }
+  .seg button { padding: 3px 10px; border-radius: 6px; font-size: 12px; color: var(--text-tertiary); white-space: nowrap; }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); }
+  .player { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; border-top: 1px solid var(--line); }
+  .player input { flex: 1 1 160px; accent-color: var(--text-tertiary); min-width: 100px; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+  .btn:hover { background: var(--surface-raised); color: var(--text); }
+  .btn.main { background: var(--primary); color: var(--on-primary); border-color: transparent; min-width: 84px; justify-content: center; }
+  .caption { flex-basis: 100%; min-height: 20px; font-size: 13px; color: var(--text-secondary); }
+
+  .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 12px; padding: 12px 16px; }
+  .panes[data-view="new"], .panes[data-view="old"] { grid-template-columns: minmax(0,1fr); }
+  .panes[data-view="new"] .pane[data-pane="old"], .panes[data-view="old"] .pane[data-pane="new"] { display: none; }
+  .pane { position: relative; display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); overflow: hidden; }
+  .phead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 14px; border-bottom: 1px solid var(--line); min-height: 47px; }
+  .phead b { font-weight: 600; }
+  .tally { font-size: 12px; color: var(--text-muted); display: inline-flex; align-items: center; gap: 5px; }
+  .tally.bad { color: var(--warning); }
+  .phead .seg { margin-left: auto; }
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 24px 20px; overflow-anchor: none; }
+  .col { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  .scroll::-webkit-scrollbar { width: 8px; } .scroll::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 4px; }
+  .composer { margin: 0 24px 16px; }
+  .composer > div { max-width: 760px; margin: 0 auto; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-card); padding: 10px 12px; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; }
+
+  .user { align-self: flex-end; max-width: 80%; background: var(--surface-card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; font-size: 14px; }
+  .voice { font: 17px/1.6 var(--voice); color: var(--text); overflow-wrap: anywhere; }
+  .voice p + p, .voice ul, .voice ul + p { margin-top: 10px; }
+  /* Once the answer is there, the messages before it dim a little. Colour only, so nothing moves. */
+  .voice.earlier { color: var(--text-tertiary); }
+  .voice ul { padding-left: 20px; margin-bottom: 0; }
+  .voice code { font: 13px var(--mono); background: var(--surface-raised); border-radius: 4px; padding: 1px 5px; }
+  .spin { width: 12px; height: 12px; border-radius: 50%; border: 1.6px solid var(--line-strong); border-top-color: var(--accent); animation: sp .8s linear infinite; flex-shrink: 0; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .chev { transition: transform .12s; } .open > .chev, .chev.r { transform: rotate(90deg); }
+  .grow { flex: 1; min-width: 0; }
+  .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* New: one line of steps between messages. Same height running, finished and closed. */
+  .new.col { gap: 14px; }
+  .strip { display: flex; flex-direction: column; min-width: 0; }
+  .line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 8px; margin: 0 -8px; width: calc(100% + 16px); border-radius: 6px; font-size: 13px; color: var(--text-tertiary); }
+  .line:hover { background: var(--surface-raised); color: var(--text-secondary); }
+  .line .meta { margin-left: auto; padding-left: 12px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+  .line.think .cut i { color: var(--text-muted); }
+  .fail { display: flex; align-items: center; gap: 8px; min-height: 26px; font-size: 13px; color: var(--danger); }
+  .rows { margin: 4px 0 4px 5px; padding-left: 14px; border-left: 1px solid var(--line-strong); display: flex; flex-direction: column; gap: 2px; }
+  .row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 26px; padding: 2px 6px; border-radius: 6px; font-size: 12px; color: var(--text-tertiary); min-width: 0; }
+  button.row:hover { background: var(--surface-raised); }
+  .row code { font: 12px var(--mono); color: var(--text-secondary); }
+  .row .res { margin-left: auto; padding-left: 10px; font: 11px var(--mono); color: var(--text-muted); white-space: nowrap; }
+  .row .res.bad { color: var(--danger); }
+  .thinktext { font-size: 13px; font-style: italic; color: var(--text-muted); padding: 0 6px 6px 26px; }
+  .out { margin: 2px 0 6px 26px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-sunk); font: 12px/1.6 var(--mono); color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .out .add { color: var(--success); } .out .del { color: var(--danger); }
+  .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 28px; font-size: 12px; color: var(--text-muted); }
+  .foot .link { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 6px; color: var(--text-tertiary); }
+  .foot .link:hover { background: var(--surface-raised); color: var(--text); }
+  .jump { position: absolute; left: 50%; transform: translateX(-50%); bottom: 76px; display: none; background: var(--surface-overlay); box-shadow: var(--shadow-overlay); }
+  .jump.on { display: inline-flex; } .jump:hover { background: var(--surface-overlay); }
+
+  /* Today: the reply fold of src/ui/ReplyFold.tsx */
+  .fold { display: flex; flex-direction: column; gap: 6px; max-width: 680px; }
+  .fhead { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; font-size: 12px; color: var(--text-tertiary); }
+  .stick { position: sticky; top: -24px; background: var(--bg); padding: 6px 0; margin: -6px 0; border-bottom: 1px solid var(--line); z-index: 2; }
+  .fbody { margin-left: 5px; border-left: 1px solid var(--line-strong); padding-left: 14px; display: flex; flex-direction: column; gap: 8px; line-height: 1.6; }
+  .sec { display: flex; align-items: flex-start; gap: 6px; width: 100%; color: var(--text-secondary); }
+  .sec > svg { margin-top: 4px; color: var(--text-muted); }
+  .sec .n { font: 11px/20px var(--mono); color: var(--text-muted); white-space: nowrap; padding-left: 8px; display: inline-flex; gap: 6px; align-items: center; }
+  .fbody .tl { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-tertiary); }
+  .fbody .tt { color: var(--text-muted); }
+  .lone { color: var(--text-secondary); }
+  .osteps { margin-left: 5px; border-left: 1px solid var(--line); padding-left: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .work { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
+  .work > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .work .peek { display: flex; flex-direction: column-reverse; align-items: flex-start; max-height: 40px; overflow: hidden; margin-left: 5px; border-left: 1px solid var(--line-strong); padding-left: 14px; font-size: 13px; line-height: 20px; }
+
+  @media (max-width: 860px) {
+    body { height: auto; }
+    .panes[data-view="both"] { grid-template-columns: minmax(0,1fr); }
+    .panes { flex: none; } .pane { height: 600px; }
+    .scroll { padding: 20px 16px; } .composer { margin: 0 16px 14px; }
+    .player { position: sticky; bottom: 0; background: var(--surface-sunk); z-index: 5; }
+  }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } .chev { transition: none; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Chat messages redesign</h1>
+  <div class="seg" id="view" role="group" aria-label="What to show">
+    <button data-v="new">New</button><button data-v="old">Today</button><button data-v="both">Side by side</button>
+  </div>
+  <div class="seg" id="theme" role="group" aria-label="Theme">
+    <button data-v="dark charcoal">Charcoal</button><button data-v="dark">Dark</button><button data-v="dark warm">Warm</button><button data-v="">Light</button>
+  </div>
+</div>
+
+<div class="panes" id="panes">
+  <section class="pane" data-pane="old" aria-label="Today">
+    <div class="phead"><b>Today</b><span class="tally" id="tallyOld"></span></div>
+    <div class="scroll" id="scrollOld"><div class="col" id="old"></div></div>
+    <button class="btn jump" data-jump="Old"></button>
+    <div class="composer"><div>Message<span id="sendOld"></span></div></div>
+  </section>
+  <section class="pane" data-pane="new" aria-label="New">
+    <div class="phead"><b>New</b><span class="tally" id="tallyNew"></span>
+      <div class="seg" id="level" role="group" aria-label="How much of the work to show">
+        <button data-v="messages">Messages</button><button data-v="steps">Steps</button><button data-v="all">Everything</button>
+      </div>
+    </div>
+    <div class="scroll" id="scrollNew"><div class="col new" id="new"></div></div>
+    <button class="btn jump" data-jump="New"></button>
+    <div class="composer"><div>Message<span id="sendNew"></span></div></div>
+  </section>
+</div>
+
+<div class="player">
+  <button class="btn main" id="play"></button>
+  <button class="btn" id="restart">Restart</button>
+  <button class="btn" id="next">Next moment</button>
+  <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Moment in the reply" />
+  <div class="seg" id="speed" role="group" aria-label="Speed"><button data-v="1">1x</button><button data-v="2">2x</button><button data-v="4">4x</button></div>
+  <p class="caption" id="caption" aria-live="polite"></p>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+/* Icons: brain/design/brand/icons */
+const PATHS = {
+  file: '<path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18"/>',
+  terminal: '<path d="M4 5h16v14H4zM8 10l2.5 2L8 14M13 14.5h3"/>',
+  search: '<path d="M10.5 17.5a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4.5-4.5"/>',
+  sparkle: '<path d="M12 3.5c.6 4.3 2.2 6.7 6.5 7.500-4.3.8-5.9 3.200-6.5 7.500-.6-4.300-2.200-6.700-6.500-7.500 4.300-.8 5.900-3.200 6.500-7.500z"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  chev: '<path d="M9.5 6l6 6-6 6"/>',
+  up: '<path d="M6 14.5l6-6 6 6"/>',
+  down: '<path d="M6 9.5l6 6 6-6"/>',
+  alert: '<path d="M12 4 21 19.5H3zM12 10v4"/><path d="M12 17h.01" stroke-width="3"/>',
+  edit: '<path d="M4.5 19.5l1-4L16 5a2.1 2.1 0 0 1 3 3L8.500 18.500zM14 7l3 3"/>',
+  copy: '<path d="M9 9h10v10H9zM5 15V5h10"/>',
+  play: '<path d="M8 5.500v13l10.500-6.500z"/>',
+  pause: '<path d="M8.500 5.500v13M15.500 5.500v13"/>',
+  stop: '<path d="M7.500 7.500h9v9h-9z"/>',
+  send: '<path d="M12 19V5.500M6.500 11 12 5.500 17.500 11"/>',
+};
+const icon = (n, size = 14, cls = "") => `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[n]}</svg>`;
+const SPIN = '<span class="spin" aria-hidden="true"></span>';
+
+/* The made-up reply. d: seconds it takes in the mockup. */
+const KIND = {
+  search: { icon: "search", now: "Searching for", past: "Searched for", noun: ["search", "searches"] },
+  read: { icon: "file", now: "Reading", past: "Read", noun: ["file", "files"] },
+  edit: { icon: "edit", now: "Editing", past: "Edited", noun: ["edit", "edits"] },
+  run: { icon: "terminal", now: "Running", past: "Ran", noun: ["command", "commands"] },
+};
+const think = (d, secs, text) => ({ k: "thought", d, secs, text });
+const say = (d, text) => ({ k: "msg", d, text });
+const step = (d, kind, what, res, out, fail) => ({ k: "step", d, kind, what, res, out, fail });
+const LIVE = [
+  think(3, 6, "The number on the badge has to be counted somewhere. If it is stored when the app starts, nothing would lower it later. I should find who writes it before I guess."),
+  say(3.4, "I'll find out where the badge gets its number, then check what happens to it after an update."),
+  step(1.4, "search", "updateBadge", "3 files", "src/Badge.tsx\nsrc/useUpdates.ts\nsrc/store.ts"),
+  step(1.4, "read", "Badge.tsx", "48 lines", "export function Badge() {\n  const { count } = useUpdates();\n  return count > 0 ? <span>{count}</span> : null;\n}"),
+  step(1.4, "read", "useUpdates.ts", "112 lines", "useEffect(() => {\n  setCount(readUpdates().length);\n}, []);"),
+  step(1.2, "read", "store.ts", "87 lines", "export function readUpdates() { ... }"),
+  think(3, 9, "The effect has an empty dependency list, so it runs once. After an update the store changes but the count does not. A test should prove that first."),
+  say(4, "Found it. The number is read once when the app starts, so it never goes down after an update. I'll write a test that shows the problem before I change anything."),
+  step(1.8, "edit", "useUpdates.test.ts", "+24 -0", '+ test("the badge clears after an update", () => {\n+   finishUpdate("shop");\n+   expect(badge()).toBe(null);\n+ });'),
+  step(2.4, "run", "npm test", "1 failed", "FAIL  the badge clears after an update\n  expected: null\n  received: 1\n\n42 passed, 1 failed", "1 of 43 tests"),
+  say(3.4, "The new test fails, which confirms the cause. Now the fix: count again each time an update finishes."),
+  think(2.4, 5, "Listening for the finished event is simpler than polling, and the store already sends one."),
+  step(1.8, "edit", "useUpdates.ts", "+9 -3", "- }, []);\n+   return onUpdateFinished(() => setCount(readUpdates().length));\n+ }, []);"),
+  step(2.4, "run", "npm test", "43 passed", "43 passed, 0 failed"),
+  step(1.8, "run", "npm run typecheck", "no errors", "No errors"),
+  say(6, "The badge now clears as soon as an update finishes.\n\nIt was counted only once, when the app started. It is now counted again after every update.\n\n- `useUpdates.ts` listens for finished updates\n- `useUpdates.test.ts` has a new test for this\n\nAll 43 tests pass."),
+];
+const PAST = [
+  say(1, "I'll look at how the other settings are saved so this one works the same way."),
+  step(1, "read", "Settings.tsx", "140 lines", "function Settings() { ... }"),
+  step(1, "edit", "Settings.tsx", "+18 -2", '+ <Switch label="Show badge" />'),
+  say(1, "The switch is in. I'm running the tests before I call it done."),
+  step(1, "run", "npm test", "42 passed", "42 passed, 0 failed"),
+  say(1, "Settings now has a **Show badge** switch. It is on by default and is remembered after a restart."),
+];
+const schedule = (evs) => { let t = 0; return evs.map((e, i) => { const s = { ...e, i, s: t, e: t + e.d }; t += e.d; return s; }); };
+const E = schedule(LIVE), H = schedule(PAST), END = E[E.length - 1].e;
+const CLOCK = 3; // seconds shown for each second played
+
+/* State */
+let T = 0, playing = true, speed = 1, level = "steps", view = innerWidth >= 1100 ? "both" : "new", copied = "";
+const opened = new Map();   // step lines the reader opened or closed by hand
+const rowsOpen = new Set(); // single steps showing their output
+const hidden = new Set();   // replies whose work the reader hid
+const oldFold = new Map(), oldSecs = new Set();
+
+const started = (evs, t) => evs.filter((e) => t >= e.s && (e.s > 0 || t > 0));
+const partial = (e, t) => {
+  if (t >= e.e) return e.text;
+  const words = e.text.split(/(?<=\s)/);
+  return words.slice(0, Math.max(1, Math.ceil(words.length * Math.min(1, (t - e.s) / (e.d * 0.9))))).join("");
+};
+const md = (s) => {
+  const inline = (x) => esc(x).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  return s.split("\n\n").map((b) => b.startsWith("- ") ? `<ul>${b.split("\n").map((l) => `<li>${inline(l.replace(/^- ?/, ""))}</li>`).join("")}</ul>` : `<p>${inline(b)}</p>`).join("");
+};
+const clock = (t) => { const s = Math.floor(t * CLOCK); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const dur = (t) => { const s = Math.round(t * CLOCK); return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`; };
+const count = (n, w) => `${n} ${n === 1 ? w[0] : w[1]}`;
+
+/* ---------- New ---------- */
+/** "Read Badge.tsx, useUpdates.ts and 1 more, ran npm test": names, not only counts. */
+function names(steps) {
+  const by = new Map();
+  for (const s of steps) by.set(s.kind, [...(by.get(s.kind) ?? []), s.what]);
+  const text = [...by].map(([k, w]) => `${KIND[k].past.toLowerCase()} ${w.length > 2 ? `${w.slice(0, 2).join(", ")} and ${w.length - 2} more` : w.join(" and ")}`).join(", ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+function stripHtml(id, items, t) {
+  const last = items[items.length - 1], live = t < last.e, steps = items.filter((e) => e.k === "step");
+  const thoughts = items.filter((e) => e.k === "thought"), secs = thoughts.reduce((n, e) => n + e.secs, 0);
+  const open = opened.get(id) ?? level === "all";
+  const fails = steps.filter((s) => s.fail && t >= s.e);
+  const failHtml = open ? "" : fails.map((s) => `<div class="fail">${icon("alert", 13)}<span class="cut">${esc(s.what)} failed: ${esc(s.fail)}</span></div>`).join("");
+  if (level === "messages" && !live && !opened.get(id)) return failHtml ? `<div class="strip">${failHtml}</div>` : "";
+  let lead, text, cls = "";
+  if (live && last.k === "thought") {
+    lead = SPIN; cls = "think";
+    // The newest sentence of the thought, on the same single line.
+    const sofar = partial(last, t).trim().split(/(?<=[.?!])\s+/).pop();
+    text = `Thinking: <i>${esc(sofar)}</i>`;
+  } else if (live) { lead = SPIN; text = `${KIND[last.kind].now} <span class="mono">${esc(last.what)}</span>`; }
+  else if (!steps.length) { lead = icon("sparkle", 13); text = `Thought for ${secs}s`; }
+  else { lead = icon("check", 13); text = esc(names(steps)); }
+  const meta = [steps.length ? count(steps.length, ["step", "steps"]) : "", secs && steps.length && !(live && last.k === "thought") ? `thought ${secs}s` : ""].filter(Boolean).join(", ");
+  const rows = !open ? "" : `<div class="rows">${items.map((e) => {
+    const on = t < e.e, key = `${id}:${e.i}`;
+    if (e.k === "thought") return `<div class="row">${on ? SPIN : icon("sparkle", 13)}<span>${on ? "Thinking" : `Thought for ${e.secs}s`}</span></div><p class="thinktext">${esc(partial(e, t))}</p>`;
+    const k = KIND[e.kind], show = rowsOpen.has(key) && !on;
+    const out = e.out.split("\n").map((l) => (l[0] === "+" ? `<span class="add">${esc(l)}</span>` : l[0] === "-" ? `<span class="del">${esc(l)}</span>` : esc(l))).join("\n");
+    return `<button class="row" data-row="${key}" data-f="row:${key}" ${on ? "disabled" : `aria-expanded="${show}"`}>${on ? SPIN : icon(e.fail ? "alert" : k.icon, 13)}<span>${on ? k.now : k.past}</span><code class="cut">${esc(e.what)}</code><span class="res ${e.fail && !on ? "bad" : ""}">${on ? "" : esc(e.res)}</span>${on ? "" : icon("chev", 12, `chev${show ? " r" : ""}`)}</button>${show ? `<div class="out">${out}</div>` : ""}`;
+  }).join("")}</div>`;
+  return `<div class="strip"><button class="line ${cls} ${open ? "open" : ""}" data-strip="${id}" data-f="strip:${id}" aria-expanded="${open}">${lead}<span class="cut">${text}</span><span class="meta">${meta}</span>${icon("chev", 12, "chev")}</button>${failHtml}${rows}</div>`;
+}
+function newReply(id, evs, t) {
+  const on = started(evs, t), end = evs[evs.length - 1].e, done = t >= end, out = [];
+  const tucked = done && hidden.has(id);
+  const answer = done ? on[on.length - 1] : null;
+  for (let i = 0; i < on.length; ) {
+    if (on[i].k === "msg") {
+      if (!tucked || on[i] === answer) out.push([`${id}m${on[i].i}`, `<div class="voice${done && on[i] !== answer ? " earlier" : ""}">${md(partial(on[i], t))}</div>`]);
+      i++;
+    } else {
+      let j = i; while (j < on.length && on[j].k !== "msg") j++;
+      const html = tucked ? "" : stripHtml(`${id}g${on[i].i}`, on.slice(i, j), t);
+      if (html) out.push([`${id}g${on[i].i}`, html]);
+      i = j;
+    }
+  }
+  const n = on.filter((e) => e.k === "step").length;
+  // The working row turns into the done row in place, so finishing moves nothing.
+  if (done) out.push([`${id}foot`, `<div class="foot">${icon("check", 13)}<span>Done in ${dur(end)}, ${count(n, ["step", "steps"])}</span><button class="link" data-hide="${id}" data-f="hide:${id}">${icon(tucked ? "down" : "up", 13)}${tucked ? "Show the work" : "Show only the answer"}</button><button class="link" data-copy="${id}" data-f="copy:${id}">${icon(copied === id ? "check" : "copy", 13)}${copied === id ? "Copied" : "Copy"}</button></div>`]);
+  else out.push([`${id}foot`, `<div class="foot" role="status">${SPIN}<span>Working</span><span class="mono">${clock(t)}</span></div>`]);
+  return out;
+}
+
+/* ---------- Today ---------- */
+const nouns = (steps) => { const m = new Map(); for (const s of steps) m.set(s.kind, (m.get(s.kind) ?? 0) + 1); return [...m].map(([k, n]) => count(n, KIND[k].noun)).join(", "); };
+function oldReply(id, evs, t, newest) {
+  const on = started(evs, t), end = evs[evs.length - 1].e, running = t < end, last = on[on.length - 1], out = [];
+  // replyGroups.ts: while running, a text is only "the answer" until anything follows it.
+  const answer = last?.k === "msg" ? last : null;
+  const items = on.filter((e) => e !== answer && !(e.k === "thought" && t < e.e));
+  if (items.length || running) {
+    const open = items.length > 0 && (oldFold.get(id) ?? (running || newest));
+    const secs = [{ head: null, steps: [] }];
+    for (const e of items) e.k === "step" ? secs[secs.length - 1].steps.push(e) : secs.push({ head: e, steps: [] });
+    const row = (s) => `<div class="sec">${t < s.e ? SPIN : icon(KIND[s.kind].icon, 12)}<span style="font-size:12px">${t < s.e ? KIND[s.kind].now : KIND[s.kind].past} <span class="mono" style="font-size:11px">${esc(s.what)}</span></span></div>`;
+    const body = secs.map((s, n) => {
+      if (!s.head) return s.steps.map(row).join("");
+      const key = `${id}:${n}`, so = oldSecs.has(key), h = s.head;
+      const label = h.k === "thought" ? `<span class="tl">${icon("sparkle", 12)}Thought for ${h.secs}s</span><span class="tt">${esc(h.text)}</span>` : esc(h.text);
+      if (!s.steps.length) return `<div class="lone">${label}</div>`;
+      return `<button class="sec ${so ? "open" : ""}" data-osec="${key}" data-f="osec:${key}" aria-expanded="${so}">${icon("chev", 12, "chev")}<span class="grow">${label}</span>${so ? "" : `<span class="n">${s.steps.some((x) => t < x.e) ? SPIN : ""}${nouns(s.steps)}</span>`}</button>${so ? `<div class="osteps">${s.steps.map(row).join("")}</div>` : ""}`;
+    }).join("");
+    const th = items.filter((e) => e.k === "thought").reduce((n, e) => n + e.secs, 0), up = items.filter((e) => e.k === "msg").length;
+    const title = running ? "Steps so far" : [`Worked for ${dur(end)}`, th ? `Thought ${th}s` : "", nouns(items.filter((e) => e.k === "step")), up ? count(up, ["update", "updates"]) : ""].filter(Boolean).join(", ");
+    if (items.length) out.push([`${id}fold`, `<div class="fold"><div class="${open ? "stick" : ""}"><button class="fhead ${open ? "open" : ""}" data-ofold="${id}" data-open="${open}" data-f="ofold:${id}" aria-expanded="${open}">${running ? "" : icon("check", 12)}<span class="cut">${title}</span>${icon("chev", 12, "chev")}</button></div>${open ? `<div class="fbody">${body}</div>` : ""}</div>`]);
+  }
+  if (answer) out.push([`${id}answer`, `<div class="voice">${md(partial(answer, t))}</div>`]);
+  if (running) {
+    const thinking = last?.k === "thought", act = last?.k === "step" ? `<span class="mono cut" style="font-size:11px">${KIND[last.kind].now} ${esc(last.what)}</span>` : "";
+    out.push([`${id}work`, `<div class="work" role="status"><div>${SPIN}<span>${thinking ? "Thinking…" : "Working…"}</span><span class="mono" style="font-size:11px">${clock(t)}</span>${act}</div>${thinking ? `<div class="peek"><div>${esc(partial(last, t))}</div></div>` : ""}</div>`]);
+  }
+  return out;
+}
+
+/* ---------- Drawing: only blocks whose HTML changed are replaced, and focus is kept ---------- */
+function paint(root, blocks) {
+  const focus = root.contains(document.activeElement) ? document.activeElement.dataset.f : null;
+  const have = new Map([...root.children].map((el) => [el.dataset.key, el]));
+  let at = root.firstElementChild;
+  for (const [key, html] of blocks) {
+    let el = have.get(key);
+    if (!el) { el = document.createElement("div"); el.dataset.key = key; el.style.minWidth = 0; if (key.startsWith("u")) el.style.display = "contents"; }
+    have.delete(key);
+    if (el._html !== html) { el.innerHTML = html; el._html = html; }
+    if (el !== at) root.insertBefore(el, at); else at = at.nextElementSibling;
+  }
+  for (const el of have.values()) el.remove();
+  if (focus && document.activeElement?.dataset?.f !== focus) root.querySelector(`[data-f="${focus}"]`)?.focus({ preventScroll: true });
+}
+const follow = { Old: true, New: true };
+const user = (k, text) => [k, `<div class="user">${esc(text)}</div>`];
+const ASK1 = "Add a setting to turn the update badge off", ASK2 = "The update badge stays after I update. Find out why and fix it.";
+
+function caption(t) {
+  const on = started(E, t), last = on[on.length - 1];
+  if (!last) return "Press Play. Both sides get exactly the same reply.";
+  if (t >= END) return "Finished. New keeps every message where you read it and dims the earlier ones. One button leaves only the answer. Today, only the answer stays full size.";
+  const before = on.some((e, i) => e.k === "msg" && i < on.length - 1);
+  if (last.k === "msg") return last.i === E.length - 1 ? "The answer is being written." : "The agent tells you something. It is full size on both sides.";
+  if (last.k === "thought") return before ? "It is thinking. New: one quiet line, never styled like a message. Today: your last message has moved into the steps list." : "It is thinking. New: one quiet line, never styled like a message.";
+  if (last.fail) return "A command that fails stays visible in New, even while the steps are closed.";
+  return "It is working. New: the message stays put and a single line names the step. Today: the message has shrunk and moved into the steps list.";
+}
+function render() {
+  const inner = { Old: $("old"), New: $("new") };
+  paint(inner.Old, [user("u1", ASK1), ...oldReply("h", H, H[H.length - 1].e, false), user("u2", ASK2), ...oldReply("r", E, T, true)]);
+  paint(inner.New, [user("u1", ASK1), ...newReply("h", H, H[H.length - 1].e), user("u2", ASK2), ...newReply("r", E, T)]);
+  const on = started(E, T), moved = on.filter((e, i) => e.k === "msg" && i < on.length - 1).length;
+  $("tallyOld").className = `tally${moved ? " bad" : ""}`;
+  $("tallyOld").innerHTML = moved ? `${icon("alert", 13)}${count(moved, ["message", "messages"])} moved into the steps` : "";
+  $("tallyNew").innerHTML = moved ? `${icon("check", 13)}Nothing moved` : "";
+  const send = T < END && T > 0 ? icon("stop", 16) : icon("send", 16);
+  for (const p of ["Old", "New"]) {
+    if ($(`send${p}`).innerHTML !== send) $(`send${p}`).innerHTML = send;
+    const box = $(`scroll${p}`);
+    if (follow[p]) box.scrollTop = box.scrollHeight;
+    document.querySelector(`[data-jump="${p}"]`).classList.toggle("on", !follow[p]);
+  }
+  if ($("caption").textContent !== caption(T)) $("caption").textContent = caption(T);
+  $("seek").value = Math.round((T / END) * 1000);
+  const label = playing ? `${icon("pause", 14)}Pause` : `${icon("play", 14)}${T >= END ? "Replay" : "Play"}`;
+  if ($("play")._h !== label) $("play").innerHTML = $("play")._h = label;
+  $("panes").dataset.view = view;
+  for (const [id, v] of [["view", view], ["level", level], ["speed", String(speed)], ["theme", document.documentElement.className]])
+    for (const b of $(id).children) b.setAttribute("aria-pressed", String(b.dataset.v === v));
+}
+
+/* ---------- Input ---------- */
+const flip = (set, k) => (set.has(k) ? set.delete(k) : set.add(k));
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  const d = b.dataset, group = b.parentElement.id;
+  // Opening something to read it stops the chat from following the end.
+  const pane = b.closest("#new") ? "New" : b.closest("#old") ? "Old" : null;
+  if (pane && (d.strip || d.row || d.osec || d.ofold || d.hide)) follow[pane] = false;
+  if (d.strip) opened.set(d.strip, b.getAttribute("aria-expanded") !== "true");
+  else if (d.row) flip(rowsOpen, d.row);
+  else if (d.hide) flip(hidden, d.hide);
+  else if (d.copy) { copied = d.copy; setTimeout(() => { copied = ""; render(); }, 1500); }
+  else if (d.ofold) oldFold.set(d.ofold, d.open !== "true");
+  else if (d.osec) flip(oldSecs, d.osec);
+  else if (d.jump) follow[d.jump] = true;
+  else if (group === "view") { view = d.v; follow.Old = follow.New = true; }
+  else if (group === "level") { level = d.v; opened.clear(); }
+  else if (group === "speed") speed = Number(d.v);
+  else if (group === "theme") document.documentElement.className = d.v;
+  else if (b.id === "play") { if (T >= END) reset(); playing = !playing; }
+  else if (b.id === "restart") { reset(); playing = true; }
+  else if (b.id === "next") { playing = false; const n = E.find((x) => x.e - 0.05 > T + 0.01); T = n ? n.e - 0.05 : END; follow.Old = follow.New = true; }
+  render();
+  if (pane) atEnd(pane);
+});
+function reset() { T = 0; opened.clear(); rowsOpen.clear(); hidden.clear(); oldFold.clear(); oldSecs.clear(); follow.Old = follow.New = true; }
+$("seek").addEventListener("input", (e) => { playing = false; T = (Number(e.target.value) / 1000) * END; follow.Old = follow.New = true; render(); });
+function atEnd(p) {
+  const x = $(`scroll${p}`);
+  follow[p] = x.scrollHeight - x.scrollTop - x.clientHeight < 8;
+  document.querySelector(`[data-jump="${p}"]`).classList.toggle("on", !follow[p]);
+}
+for (const p of ["Old", "New"]) {
+  $(`scroll${p}`).addEventListener("scroll", () => atEnd(p));
+  document.querySelector(`[data-jump="${p}"]`).innerHTML = `${icon("down", 13)}Jump to latest`;
+}
+
+/* #t=12&view=new&level=all&theme=light opens a fixed moment, for screenshots. */
+const q = new URLSearchParams(location.hash.slice(1));
+if (q.has("t")) { T = Math.min(END, Number(q.get("t"))); playing = false; }
+if (q.has("view")) view = q.get("view");
+if (q.has("level")) level = q.get("level");
+if (q.has("theme")) document.documentElement.className = q.get("theme") === "light" ? "" : `dark ${q.get("theme")}`.replace("dark dark", "dark");
+
+let prev = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
+  if (playing) { T = Math.min(END, T + dt * speed); if (T >= END) playing = false; render(); }
+  requestAnimationFrame(frame);
+}
+render();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

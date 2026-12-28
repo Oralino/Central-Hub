@@ -753,8 +753,10 @@ fn read_transcript_inner(
         let now = line_time(&buf);
         let since = last_time;
         last_time = now.or(last_time);
-        // Tool results are often huge and never shown: skip them before parsing.
-        if is_user && contains(&buf, b"\"tool_result\"") {
+        // Tool results are often huge and only a failed command's is shown (T-207): skip the
+        // others before parsing.
+        let is_result = is_user && contains(&buf, b"\"tool_result\"");
+        if is_result && !contains(&buf, b"\"is_error\":true") {
             continue;
         }
         let Ok(line) = serde_json::from_slice::<Line>(&buf) else {
@@ -764,6 +766,20 @@ fn read_transcript_inner(
             continue;
         }
         match line.kind.as_deref() {
+            Some("user") if is_result => {
+                let parts = line.message.as_ref().and_then(|m| m["content"].as_array());
+                for part in parts.into_iter().flatten() {
+                    if let Some(id) = part["tool_use_id"].as_str()
+                        && let Some(error) = crate::providers::claude_cli::command_failure(part)
+                        && let Some(step) = out
+                            .iter_mut()
+                            .rev()
+                            .find(|m| m.call_id.as_deref() == Some(id))
+                    {
+                        step.failed = Some(error);
+                    }
+                }
+            }
             Some("user") => {
                 if let Some(text) = prompt_text(&line) {
                     let mut m = Message::new(Role::User, text);
@@ -804,7 +820,10 @@ fn read_transcript_inner(
                                 .get("input")
                                 .map(crate::providers::tool_detail)
                                 .unwrap_or_default();
-                            push(&mut out, Message::tool(name, detail));
+                            let mut m = Message::tool(name, detail);
+                            m.summary = part.get("input").and_then(crate::providers::step_summary);
+                            m.call_id = part.get("id").and_then(Value::as_str).map(str::to_string);
+                            push(&mut out, m);
                         }
                         // Empty unless Claude Code ran with thinking summaries on.
                         Some("thinking") => {

@@ -73,3 +73,14 @@ test("T-128: an unread steer never anchors the cut", () => {
   const live: LiveItem[] = [{ kind: "user", text: "status?", steer: { ref: 1, id: null } }];
   assert.deepEqual(texts(trimShownByLive(t, live)), texts(t));
 });
+
+test("T-208: two texts in a row match the history, which joins them with its own line breaks", () => {
+  const t = tr([user("one"), asst("ok"), user("go"), asst("Waiting for it.\n\nIt has finished."), tool("run_command")]);
+  const live: LiveItem[] = [
+    liveUser("go"),
+    { kind: "text", text: "Waiting for it." },
+    { kind: "thinking", text: "", startedAt: 0, endedAt: 1 },
+    { kind: "text", text: "\n\nIt has finished." },
+  ];
+  assert.deepEqual(texts(trimShownByLive(t, live)), ["user:one", "assistant:ok"]);
+});

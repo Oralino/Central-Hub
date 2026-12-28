@@ -149,20 +149,3 @@ function WaitingTimer({ since, model }: { since: number; model: string }) {
     </span>
   );
 }
-
-/** Running dot and elapsed time beside the tool chip while a reply runs. */
-export function RunningTimer({ startedAt }: { startedAt: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const s = Math.max(0, Math.floor((now - startedAt) / 1000));
-  return (
-    <span role="status">
-      <Badge tone="accent" dot="running" mono>
-        Running {Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}
-      </Badge>
-    </span>
-  );
-}

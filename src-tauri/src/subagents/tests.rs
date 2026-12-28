@@ -342,6 +342,7 @@ fn done(text: &str) -> Vec<ProviderEvent> {
         ProviderEvent::ToolUse {
             tool: "Read".into(),
             detail: "src/a.ts".into(),
+            summary: None,
         },
         ProviderEvent::TextDelta {
             text: "Found ".into(),
@@ -1122,6 +1123,7 @@ fn quota_failure_sets_cooldown_keeps_partial_worktree_and_supports_continue_from
             ProviderEvent::ToolUse {
                 tool: "Edit".into(),
                 detail: "src/a.ts".into(),
+                summary: None,
             },
             ProviderEvent::TextDelta {
                 text: "Updated the parser, still need tests.".into(),
@@ -1252,6 +1254,7 @@ fn context_limit_failure_auto_builds_handoff_and_resets_subagent_session() {
             ProviderEvent::ToolUse {
                 tool: "Edit".into(),
                 detail: "src/a.ts".into(),
+                summary: None,
             },
             ProviderEvent::TextDelta {
                 text: "Halfway through refactoring.".into(),

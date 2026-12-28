@@ -145,9 +145,12 @@ pub struct Message {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thought_seconds: Option<u64>,
     /// For a `Tool` step, what it worked on (a file, a command), when the transcript keeps it:
-    /// listed in the reply's fold (T-116).
+    /// listed in the reply's work line (T-207).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// What a `Tool` step is for in the agent's own words (`providers::step_summary`, T-207).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     /// When a `User` message was sent, ms since the Unix epoch, when the history keeps it: the
     /// chat view places each subagent card in the reply it was started in (T-149).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -156,6 +159,16 @@ pub struct Message {
     /// (T-140).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub denied: bool,
+    /// The error of a `Tool` step whose command failed, when the history keeps it (T-207).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+    /// Not counted in a switched thread's segment positions: a message its reader didn't show when
+    /// older threads were saved (T-207). See `chats::segment_range`.
+    #[serde(skip)]
+    pub uncounted: bool,
+    /// A `Tool` step's call id, so its result can be matched while the history is read (T-207).
+    #[serde(skip)]
+    pub call_id: Option<String>,
 }
 
 impl Message {
@@ -169,8 +182,12 @@ impl Message {
             handoff_tokens: None,
             thought_seconds: None,
             detail: None,
+            summary: None,
             at_ms: None,
             denied: false,
+            failed: None,
+            uncounted: false,
+            call_id: None,
         }
     }
 

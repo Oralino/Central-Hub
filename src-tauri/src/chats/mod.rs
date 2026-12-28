@@ -922,8 +922,12 @@ impl ChatsState {
                     handoff_tokens: seg.handoff_tokens,
                     thought_seconds: None,
                     detail: None,
+                    summary: None,
                     at_ms: None,
                     denied: false,
+                    failed: None,
+                    uncounted: false,
+                    call_id: None,
                 });
             }
 
@@ -1620,13 +1624,18 @@ pub async fn delete_chat(app: tauri::AppHandle, tool: Tool, id: String) -> Resul
     .await
 }
 
-/// Segment coordinates (`start_index`, `left_at_count`) count messages other than
-/// `Thinking` ones, which came later (T-062), so threads saved before stay put.
-fn counted_len(raw: &[Message]) -> usize {
-    raw.iter().filter(|m| m.role != Role::Thinking).count()
+/// Segment coordinates (`start_index`, `left_at_count`) leave out `Thinking` messages (T-062) and
+/// `uncounted` ones (T-207), which readers show only since later, so threads saved before stay put.
+fn is_counted(m: &Message) -> bool {
+    m.role != Role::Thinking && !m.uncounted
 }
 
-/// The `raw` positions a segment covers. A `Thinking` message goes with the message after it.
+fn counted_len(raw: &[Message]) -> usize {
+    raw.iter().filter(|m| is_counted(m)).count()
+}
+
+/// The `raw` positions a segment covers. A `Thinking` message goes with the message after it, an
+/// uncounted one with the message before it.
 fn segment_range(raw: &[Message], start: usize, left_at: Option<usize>) -> (usize, usize) {
     let pos = |k: usize| {
         if k == 0 {
@@ -1634,10 +1643,12 @@ fn segment_range(raw: &[Message], start: usize, left_at: Option<usize>) -> (usiz
         }
         let mut seen = 0;
         for (i, m) in raw.iter().enumerate() {
-            if m.role != Role::Thinking {
+            if is_counted(m) {
                 seen += 1;
                 if seen == k {
-                    return i + 1;
+                    let after = raw[i + 1..].iter().take_while(|m| !is_counted(m));
+                    let extra = after.enumerate().filter(|(_, m)| m.uncounted).last();
+                    return i + 1 + extra.map_or(0, |(n, _)| n + 1);
                 }
             }
         }

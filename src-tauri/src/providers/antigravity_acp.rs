@@ -222,6 +222,8 @@ pub struct Parser {
     odd_stop: Option<String>,
     steers: Option<Arc<Mutex<SteerState>>>,
     seen_tools: HashSet<String>,
+    /// Commands already reported as failed, by call id (T-207).
+    failed_tools: HashSet<String>,
     /// "Thinking…" from the prompt's start and after its steps: at a low thinking level
     /// Antigravity often sends no thought at all (probe, 2026-12-15) (T-116).
     quiet: super::QuietThinking,
@@ -369,6 +371,7 @@ impl Parser {
             odd_stop: None,
             steers: None,
             seen_tools: HashSet::new(),
+            failed_tools: HashSet::new(),
             quiet: super::QuietThinking::default(),
             tasks: super::tasks::TaskBoard::default(),
             subagents: Vec::new(),
@@ -909,8 +912,24 @@ impl Parser {
                 ProviderEvent::ToolUse {
                     tool: name.to_string(),
                     detail: tool_detail(args),
+                    summary: super::step_summary(args),
                 },
             );
+        }
+        // A command that ran and failed ends as `completed`, with its exit code (agy 1.6.2, T-207).
+        if let Some(code) = u["rawOutput"]["exit_code"].as_i64().filter(|c| *c != 0)
+            && self.failed_tools.insert(id.clone())
+        {
+            let output = u["rawOutput"]["output"].as_str().unwrap_or_default();
+            // Antigravity's own lines come first; the saved history keeps the output without them.
+            let output = output
+                .split_once("Command output:\n")
+                .map_or("", |(_, o)| o);
+            out.push(ProviderEvent::ToolFailed {
+                tool: name.to_string(),
+                detail: tool_detail(args),
+                error: super::exit_failure(code, output),
+            });
         }
         // The last running step ended: Antigravity works out its next one (T-116).
         match u["status"].as_str() {
@@ -1172,6 +1191,32 @@ mod tests {
             ]
         );
         assert!(p.line(INIT_OK).is_empty(), "nothing after the end");
+    }
+
+    /// As `agy` 1.6.2 reports it: the step completed, its exit code says it failed (T-207).
+    #[test]
+    fn a_command_that_ends_with_an_exit_code_is_marked_failed_once() {
+        let mut p = opened(Open::New, "s-fail", PermissionMode::Ask);
+        let line = |code: i32, id: &str| {
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-fail","update":{
+                "sessionUpdate":"tool_call_update","toolCallId":id,"name":"run_command","status":"completed",
+                "args":{"CommandLine":"npm test"},
+                "rawOutput":{"exit_code":code,"output":format!("Command exited with code {code}.\n\nCommand output:\n1 of 43 failed\r\n")}}}})
+            .to_string()
+        };
+        let failed = ProviderEvent::ToolFailed {
+            tool: "run_command".into(),
+            detail: "npm test".into(),
+            error: "Exit code 1\n1 of 43 failed".into(),
+        };
+        assert!(p.line(&line(1, "c1")).contains(&failed));
+        assert!(!p.line(&line(1, "c1")).contains(&failed), "once per call");
+        let fine = p.line(&line(0, "c2"));
+        assert!(
+            !fine
+                .iter()
+                .any(|e| matches!(e, ProviderEvent::ToolFailed { .. }))
+        );
     }
 
     #[test]

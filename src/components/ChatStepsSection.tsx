@@ -5,7 +5,7 @@ import { formatElapsed } from "../lib/format";
 import { formatDuration } from "../lib/time";
 import { useNow } from "../lib/useNow";
 import { Button, Icon, PanelBlock, StatusDot, type IconName } from "../ui";
-import { currentActivity, liveThought, stepLine } from "./ActivityTrail";
+import { currentActivity, liveThought, stepLine } from "../chats/steps";
 
 /** Steps shown before "All N steps". */
 const SHOWN = 3;
@@ -55,7 +55,7 @@ const StepsRow = memo(function StepsRow({
   workedSeconds,
   workedAt,
 }: {
-  steps: { tool: string; detail: string; at: number; denied?: boolean }[] | undefined;
+  steps: { tool: string; detail: string; summary?: string; at: number; denied?: boolean }[] | undefined;
   running: boolean;
   startedAt: number | null;
   activityIcon: IconName | null;
@@ -102,7 +102,7 @@ const StepsRow = memo(function StepsRow({
         <ul ref={box} aria-label="Tool calls" className="flex max-h-56 flex-col gap-1.5 overflow-y-auto text-[12px]">
           {steps.slice(from).map((s, i) => {
             const current = running && !!activityIcon && from + i === steps.length - 1;
-            const line = stepLine(s.tool, s.detail, s.denied ? "denied" : current ? "running" : undefined);
+            const line = stepLine(s, s.denied ? "denied" : current ? "running" : undefined);
             return (
               <li key={from + i} className="flex min-w-0 items-center gap-2 whitespace-nowrap">
                 <Icon

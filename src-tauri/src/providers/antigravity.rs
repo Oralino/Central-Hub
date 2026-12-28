@@ -403,6 +403,7 @@ impl Parser {
                         ProviderEvent::ToolUse {
                             tool: tool.to_string(),
                             detail: tool_detail(&s["tool_info"]["parameters"]),
+                            summary: None,
                         },
                     );
                 }
@@ -578,7 +579,8 @@ mod tests {
                 }),
                 ProviderEvent::ToolUse {
                     tool: "run_command".into(),
-                    detail: "Get-ChildItem -Force".into()
+                    detail: "Get-ChildItem -Force".into(),
+                    summary: None
                 },
                 ProviderEvent::TextDelta { text: "PO".into() },
                 ProviderEvent::TextDelta { text: "NG".into() },

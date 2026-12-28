@@ -6,8 +6,7 @@ const user = (key: string, atMs?: number): Block => ({ kind: "user", key, text: 
 const reply = (key: string): Block => ({
   kind: "reply",
   key,
-  steps: [],
-  answer: null,
+  parts: [],
   worked: null,
   running: false,
   notes: [],

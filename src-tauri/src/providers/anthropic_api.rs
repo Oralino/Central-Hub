@@ -331,6 +331,7 @@ impl AnthropicSseParser {
         vec![ProviderEvent::ToolUse {
             tool: tool.name,
             detail: tool_detail(&input),
+            summary: None,
         }]
     }
 
@@ -365,6 +366,7 @@ impl AnthropicSseParser {
                 out.push(ProviderEvent::ToolUse {
                     tool: tool.name,
                     detail: tool_detail(&input),
+                    summary: None,
                 });
             }
         }
@@ -495,6 +497,7 @@ data: {\"type\":\"message_stop\"}
                 ProviderEvent::ToolUse {
                     tool: "read_file".into(),
                     detail: "src/lib.rs".into(),
+                    summary: None
                 },
                 ProviderEvent::TextDelta {
                     text: "All ".into(),

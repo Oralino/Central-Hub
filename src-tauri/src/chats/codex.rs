@@ -288,6 +288,59 @@ fn tool_call_detail(p: &Value) -> String {
     crate::providers::tool_detail(&args)
 }
 
+/// A finished step as Codex saves it (T-207): a command, a file change or an MCP call, named as the
+/// live reply names it (`codex_app_server::Parser::item`), with a failed command's error. None for
+/// any other line. Called by `read_inner`.
+fn saved_step(v: &Value) -> Option<Message> {
+    use crate::providers::{clip, codex_app_server as live, tool_detail};
+    if v["type"] != "event_msg" || v["payload"]["type"] != "item_completed" {
+        return None;
+    }
+    let item = &v["payload"]["item"];
+    match item["type"].as_str()? {
+        "CommandExecution" => {
+            // ["powershell.exe", "-Command", "npm test"]: the last part is the command itself.
+            let command = match &item["command"] {
+                Value::Array(parts) => parts.last().and_then(Value::as_str).unwrap_or_default(),
+                other => other.as_str().unwrap_or_default(),
+            };
+            let mut m = Message::tool("command", clip(&live::unwrap_shell(command)));
+            m.failed = live::command_failure(item, "exit_code", "aggregated_output");
+            m.denied = item["status"] == "declined";
+            Some(m)
+        }
+        "FileChange" => {
+            let changes = item["changes"].as_object()?;
+            let paths: Vec<&str> = changes.keys().map(String::as_str).collect();
+            Some(Message::tool("file_change", live::files_detail(&paths)))
+        }
+        "McpToolCall" => {
+            let tool = item["tool"].as_str().or_else(|| item["server"].as_str())?;
+            Some(Message::tool(tool, tool_detail(&item["arguments"])))
+        }
+        _ => None,
+    }
+}
+
+/// A thought with its summary text, `None` for any other line and for a thought Codex gave no
+/// summary of (T-207). Called by `read_inner`.
+fn saved_thought(v: &Value) -> Option<Message> {
+    let p = &v["payload"];
+    if v["type"] != "event_msg" || p["type"] != "item_completed" || p["item"]["type"] != "Reasoning"
+    {
+        return None;
+    }
+    let parts = p["item"]["summary_text"].as_array()?;
+    let text: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
+    let text = text.join("\n\n");
+    let mut m = Message::new(Role::Thinking, text.trim());
+    m.thought_seconds = p["completed_at_ms"]
+        .as_u64()
+        .zip(p["started_at_ms"].as_u64())
+        .map(|(end, start)| end.saturating_sub(start).div_ceil(1000));
+    (!m.text.is_empty()).then_some(m)
+}
+
 /// The command a Codex `exec` script runs (`cmd:'...'`, `cmd:"..."` or a backtick string), with
 /// its line breaks, or None.
 fn script_command(script: &str) -> Option<String> {
@@ -368,6 +421,9 @@ fn read_inner(
     let mut out: VecDeque<Message> = VecDeque::new();
     let mut hidden = 0;
     let mut model = None;
+    // The last tool call, until a step it ran takes its place. One call is a script that can run
+    // several commands, and a call's name ("exec") says less than they do.
+    let mut open_call: Option<String> = None;
     loop {
         match next_line(&mut reader, &mut line) {
             Ok(None) | Err(_) => break,
@@ -395,7 +451,24 @@ fn read_inner(
         } else if let Some(t) = message_text(&v, "AgentMessage") {
             Message::new(Role::Assistant, t.trim())
         } else if let Some(name) = tool_name(&v) {
-            Message::tool(name, tool_call_detail(&v["payload"]))
+            let mut m = Message::tool(name, tool_call_detail(&v["payload"]));
+            m.call_id = v["payload"]["call_id"].as_str().map(str::to_string);
+            open_call = m.call_id.clone();
+            m
+        } else if let Some(mut step) = saved_step(&v) {
+            let call = open_call.take().and_then(|id| {
+                out.iter_mut()
+                    .rev()
+                    .find(|m| m.call_id.as_deref() == Some(id.as_str()))
+            });
+            if let Some(call) = call {
+                *call = step;
+                continue;
+            }
+            step.uncounted = true;
+            step
+        } else if let Some(thought) = saved_thought(&v) {
+            thought
         } else {
             continue;
         };
@@ -875,6 +948,74 @@ mod tests {
                 (Role::Assistant, "Done."),
             ]
         );
+    }
+
+    /// A script's commands show one by one, as the live reply shows them, but count as the one call
+    /// they were when older threads were saved (T-207).
+    #[test]
+    fn the_commands_of_a_call_take_its_place_with_their_errors_and_thoughts() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let item = |i: Value| {
+            json!({"type":"event_msg","payload":{"type":"item_completed","item":i,
+                "started_at_ms":1000,"completed_at_ms":3500}})
+        };
+        let call = |id: &str| {
+            json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec",
+                "call_id":id,"input":"Promise.all(...)"}})
+        };
+        let command = |cmd: &str, code: i64| {
+            item(
+                json!({"type":"CommandExecution","command":["powershell.exe","-Command",cmd],
+                "status": if code == 0 { "completed" } else { "failed" },
+                "exit_code":code,"aggregated_output":"boom\n"}),
+            )
+        };
+        let body = [
+            item(json!({"type":"UserMessage","content":[{"text":"go"}]})),
+            item(json!({"type":"Reasoning","summary_text":["**Checking**"]})),
+            item(json!({"type":"Reasoning","summary_text":[]})),
+            call("c1"),
+            command("npm test", 1),
+            command("git status", 0),
+            json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1"}}),
+            call("c2"),
+            item(json!({"type":"FileChange","changes":{"C:\\w\\a.ts":{"type":"add"}}})),
+            item(json!({"type":"AgentMessage","content":[{"text":"Done."}]})),
+        ]
+        .map(|v| v.to_string())
+        .join("\n");
+        let p = write(dir.path(), "01a27714-6d11-72b2-a874-f5765c5ebdd7", &body);
+        let (msgs, _) = read_transcript_full(&p).unwrap();
+        let got: Vec<_> = msgs
+            .iter()
+            .map(|m| {
+                (
+                    m.text.as_str(),
+                    m.detail.as_deref(),
+                    m.failed.as_deref(),
+                    m.uncounted,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("go", None, None, false),
+                ("**Checking**", None, None, false),
+                (
+                    "command",
+                    Some("npm test"),
+                    Some("Exit code 1\nboom"),
+                    false
+                ),
+                ("command", Some("git status"), None, true),
+                ("file_change", Some("C:\\w\\a.ts"), None, false),
+                ("Done.", None, None, false),
+            ]
+        );
+        assert_eq!(msgs[1].role, Role::Thinking);
+        assert_eq!(msgs[1].thought_seconds, Some(3));
     }
 
     #[test]

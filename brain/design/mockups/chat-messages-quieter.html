@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- Mockup (T-207 follow-up): the owner's real reply, as the chat draws it now and as proposed. Lines open on click. -->
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quieter chat</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: Geist; font-weight: 100 900; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); }
+  @font-face { font-family: "Geist Mono"; font-weight: 100 900; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); }
+  @font-face { font-family: Newsreader; src: url(../../../node_modules/@fontsource/newsreader/files/newsreader-latin-400-normal.woff2); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-sunk); color: var(--text); font: 13px/1.5 Geist, "Segoe UI", sans-serif; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; align-items: start; }
+  section { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); padding: 0 24px 24px; min-width: 0; }
+  h1 { font-size: 13px; font-weight: 600; margin: 0 -24px 20px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+  button:focus-visible { outline: none; box-shadow: var(--shadow-focus); border-radius: 4px; }
+  p { margin: 0; font: 16px/1.6 Newsreader, Georgia, serif; }
+  ul { list-style: none; margin: 4px 0 2px 3px; padding: 0 0 0 12px; border-left: 1px solid var(--line-strong); font-size: 12px; color: var(--text-tertiary); }
+  li { padding: 2px 0; } li.bad::after { content: " (failed: exit code 1)"; color: var(--danger); }
+  .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .now { display: flex; flex-direction: column; gap: 16px; }
+  .now p { color: var(--text-tertiary); } .now p.answer { color: var(--text); }
+  .now .line { display: flex; gap: 8px; width: 100%; min-height: 28px; align-items: center; color: var(--text-tertiary); }
+  .now .meta { margin-left: auto; flex-shrink: 0; font-size: 12px; color: var(--text-muted); }
+  .now .fail { display: flex; gap: 8px; color: var(--danger); margin-top: -12px; }
+  .new { display: flex; flex-direction: column; gap: 14px; }
+  .new .line { font-size: 12px; line-height: 20px; margin-top: 2px; color: var(--text-muted); }
+  .new .line:hover { color: var(--text-secondary); }
+  .new .line i { font-style: normal; display: inline-block; transition: transform .12s; margin-left: 4px; }
+  [aria-expanded="true"] i { transform: rotate(90deg); }
+  .spin { display: inline-block; width: 11px; height: 11px; vertical-align: -1px; margin-right: 6px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: s .8s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <section><h1>Now</h1><div class="now" id="now"></div></section>
+  <section><h1>Proposed</h1><div class="new" id="new"></div></section>
+</main>
+<script>
+// text, today's title, today's counts, proposed line, what opening it lists ("!" = failed)
+const R = [
+  ["I'll start with your screenshot, the ticket and the code that feeds the chat for each tool.", "Read 1798492427286-pasted-image-27229.jpg, ran git status -sb | head; git diff --stat main...H… and 20 more", "33 steps, thought 41s", "33 steps",
+    ["Show branch state, ticket and file layout", "Read the Rust diff and the reply grouping code", "Read the phone shell and scroll code", "Read the chat view and find the files tab", "29 more"]],
+  ["Codex and Antigravity both save exit codes, and Antigravity also saves its thoughts, so my earlier claim that they don't was wrong. I'm checking the details before relying on that.", "Ran cat >> /tmp/ag.py <<'E' E sed -i '/^st=collecti… and 4 more", "5 steps, thought 22s", "5 steps, 1 failed",
+    ["Check Antigravity exit codes across all saved chats", "Check how message positions are counted", "!Check the order of Codex calls and command results", "Finish the Codex order check and read its live item schema", "Read the Antigravity handshake for a probe"], "cat > /tmp/cx3.py <<'E'"],
+  ["Codex's live messages carry the exit code too. I still need to see what a live Antigravity step reports, so I'll run one short Antigravity session in a scratch folder.", "Ran mkdir -p ~/central-scratch/agy-probe && cd ~/ce… and 6 more", "7 steps, thought 34s", "7 steps",
+    ["Record one live Antigravity reply with a failing command", "Look for helpers and how saved thoughts are handled", "Measure how large Antigravity step data gets", "Read existing tests and window rules", "3 more"]],
+  ["The data is clear, so I'm building it now: failed commands for Codex and Antigravity (live and saved), plus the steps and thoughts their saved history was dropping.", "Ran cat > /tmp/ed.py <<'E' import sys def sub(f,pai… and 2 more", "3 steps, thought 34s", "3 steps",
+    ["Add saved and live failures, steps and thoughts for Codex and Antigravity", "Add tests and run the chat and provider tests", "Read dock styles and how the phone app is served in dev"]],
+  ["Codex and Antigravity now pass their tests. For the phone bugs, I'll reproduce the scroll jump before changing anything.", "Updated tasks, ran (npx vite --port 1420 --strictPort > /tmp/vite.… and 9 more", "11 steps, thought 53s", null, []],
+];
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const list = (l) => `<ul hidden>${l.map((x) => (x[0] === "!" ? `<li class="bad">${esc(x.slice(1))}</li>` : `<li>${esc(x)}</li>`)).join("")}</ul>`;
+now.innerHTML = `<div class="line">✧ Thought for 3s<span class="meta">›</span></div>` + R.map(([t, title, meta, , , bad]) =>
+  `<p>${esc(t)}</p><div class="line"><span>✓</span><span class="cut">${esc(title)}</span><span class="meta">${meta} &nbsp;›</span></div>${bad ? `<div class="fail">⚠ <span class="cut">${esc(bad)} failed: exit code 1</span></div>` : ""}`).join("");
+document.getElementById("new").innerHTML = R.map(([t, , , line, l]) => `<div><p>${esc(t)}</p>${line
+  ? `<button class="line" aria-expanded="false">${line}<i>›</i></button>${list(l)}`
+  : `<div class="line"><span class="spin"></span>Track the chat's scroll position through tab switches</div>`}</div>`).join("");
+document.querySelectorAll("button.line").forEach((b) => (b.onclick = () => {
+  const open = b.getAttribute("aria-expanded") === "true";
+  b.setAttribute("aria-expanded", !open);
+  b.nextElementSibling.hidden = open;
+}));
+</script>
+</body>
+</html>

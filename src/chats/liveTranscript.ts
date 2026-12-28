@@ -1,6 +1,9 @@
 import type { Transcript } from "./api";
 import type { LiveItem } from "./liveRuns";
 
+/** Text without its spacing: a history joins two texts in a row with its own line breaks (T-208). */
+const bare = (text: string) => text.replace(/\s+/g, "");
+
 /** Cuts from a loaded transcript the turns the live items still show (T-128), so a prompt and its
  * reply never appear twice. Called by ChatView whenever it keeps the live items next to a freshly
  * loaded transcript: mid-run, after a stopped or failed reply, and when the reply isn't in the
@@ -12,7 +15,7 @@ import type { LiveItem } from "./liveRuns";
 export function trimShownByLive(t: Transcript, liveItems: readonly LiveItem[]): Transcript {
   const liveUsers = liveItems.flatMap((it) => (it.kind === "user" && !it.steer ? [it.text.trim()] : []));
   if (liveUsers.length === 0) return t;
-  const liveText = liveItems.flatMap((it) => (it.kind === "text" ? [it.text] : [])).join("\n");
+  const liveText = bare(liveItems.flatMap((it) => (it.kind === "text" ? [it.text] : [])).join(""));
   const msgs = t.messages;
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i];
@@ -20,7 +23,7 @@ export function trimShownByLive(t: Transcript, liveItems: readonly LiveItem[]): 
     const after = msgs.slice(i + 1);
     const later = after.flatMap((x) => (x.role === "user" ? [x.text.trim()] : []));
     const promptsMatch = later.length < liveUsers.length && later.every((text, k) => text === liveUsers[k + 1]);
-    const answersShown = after.every((x) => x.role !== "assistant" || liveText.includes(x.text.trim()));
+    const answersShown = after.every((x) => x.role !== "assistant" || liveText.includes(bare(x.text)));
     // Otherwise the match is an earlier turn: nothing to cut.
     return promptsMatch && answersShown ? { ...t, messages: msgs.slice(0, i) } : t;
   }

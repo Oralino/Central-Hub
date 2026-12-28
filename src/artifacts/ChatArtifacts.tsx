@@ -208,6 +208,8 @@ export function useAgentEdits(
 const BAR_KEY = "hub.changedBar";
 /** Matches --tuck in styles.css: how far the bar runs under the message box's top edge. */
 const TUCK_PX = 12;
+/** Between the bar or lip and what sits right above it. */
+const GAP_PX = 8;
 
 const readBars = (): Record<string, boolean> => {
   try {
@@ -268,11 +270,28 @@ const Lines = ({ lines }: { lines: AgentEditsState["lines"] }) =>
  * per chat. Nothing shows when the agent edited nothing and started nothing. `stateKey` is the
  * chat (tool and id).
  */
-export function ChangedFilesDock({ children, ...tray }: DockProps & { children: ReactNode }) {
+export function ChangedFilesDock({
+  children,
+  below = false,
+  onRoomChange,
+  ...tray
+}: DockProps & {
+  children: ReactNode;
+  /** Something sits right above the box (the task list, a warning): the bar and lip then get a place of
+   * their own under it, instead of covering it (T-208). */
+  below?: boolean;
+  /** Tells the chat how many pixels the shown bar covers above the box (0 when hidden), so it can leave room. */
+  onRoomChange?: (px: number) => void;
+}) {
+  const [heights, setHeights] = useState({ bar: 0, lip: 0 });
+  const covered = below ? 0 : heights.bar;
+  useEffect(() => onRoomChange?.(covered), [covered, onRoomChange]);
+  useEffect(() => () => onRoomChange?.(0), [onRoomChange]);
+  const room = heights.bar || heights.lip;
   return (
-    <div className="hub-dock relative">
+    <div className="hub-dock relative" style={below && room ? { marginTop: room + GAP_PX } : undefined}>
       {/* Keyed by chat, so each chat starts with no files and its own remembered state. */}
-      <DockTray key={tray.stateKey} {...tray} />
+      <DockTray key={tray.stateKey} {...tray} onHeights={setHeights} />
       <div className="relative z-[2]">{children}</div>
     </div>
   );
@@ -284,11 +303,19 @@ interface DockProps {
   items: LiveItem[];
   running: boolean;
   onDraft: (text: string) => void;
-  /** Tells the chat how many pixels the shown bar covers above the box (0 when hidden), so it can leave room. */
-  onRoomChange?: (px: number) => void;
 }
 
-function DockTray({ stateKey, folder, items, running, onDraft, onRoomChange }: DockProps) {
+function DockTray({
+  stateKey,
+  folder,
+  items,
+  running,
+  onDraft,
+  onHeights,
+}: DockProps & {
+  /** Pixels the bar and the lip show above the box; 0 for the one that is hidden. */
+  onHeights: (h: { bar: number; lip: number }) => void;
+}) {
   const { files, servers, components, lines } = useAgentEdits(stateKey, folder, items, running, onDraft);
   const [open, setOpen] = useState(() => loadBarOpen(stateKey));
   const [listOpen, setListOpen] = useState(false);
@@ -310,19 +337,24 @@ function DockTray({ stateKey, folder, items, running, onDraft, onRoomChange }: D
       cancelAnimationFrame(inner);
     };
   }, [present]);
-  // The bar's height (it grows when the file list opens), less the part tucked under the box.
+  // What shows above the box: the bar (it grows when the file list opens) or the lip, less the part
+  // tucked under the box.
   const barRef = useRef<HTMLElement>(null);
-  const [barHeight, setBarHeight] = useState(0);
+  const lipRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const el = barRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setBarHeight(el.offsetHeight));
+    const el = shown ? barRef.current : lipRef.current;
+    if (!el) {
+      onHeights({ bar: 0, lip: 0 });
+      return;
+    }
+    const report = () => {
+      const px = Math.max(0, el.offsetHeight - TUCK_PX);
+      onHeights(shown ? { bar: px, lip: 0 } : { bar: 0, lip: px });
+    };
+    const ro = new ResizeObserver(report);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [present]);
-  const room = shown ? Math.max(0, barHeight - TUCK_PX) : 0;
-  useEffect(() => onRoomChange?.(room), [room, onRoomChange]);
-  useEffect(() => () => onRoomChange?.(0), [onRoomChange]);
+  }, [present, shown, onHeights]);
   const setBar = (next: boolean) => {
     setOpen(next);
     saveBarOpen(stateKey, next);
@@ -434,6 +466,7 @@ function DockTray({ stateKey, folder, items, running, onDraft, onRoomChange }: D
           </div>
           <div className="hub-dock-clip hub-dock-clip--lip" inert={shown}>
             <Button
+              ref={lipRef}
               size="sm"
               icon="chev-u"
               className="hub-lip border-line-strong bg-surface-sunk"
