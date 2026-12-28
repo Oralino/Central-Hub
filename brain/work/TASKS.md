@@ -3,17 +3,10 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-Nothing right now.
-- [T-193 Central's own API router](tickets/in-progress/T-193-api-providers.md): many providers with your own keys, on/off switches, and an Auto model
 - [T-194 Plain chats don't get the rule files](tickets/in-progress/T-194-plain-chats-without-rules.md): "say hello" used 6,000 tokens
-- [T-195 Central API: one model that picks the best one](tickets/in-progress/T-195-central-api-scores.md): scores for quality, reliability and speed
 - [T-196 One fixed Rust version](tickets/in-progress/T-196-fixed-rust-version.md): CI took the newest Rust and failed on a rule this PC did not have
-- [T-197 Connecting NVIDIA NIM looked broken](tickets/in-progress/T-197-nvidia-check.md): one silent model decided about the key
-- [T-198 Newly added providers said "limit reached"](tickets/in-progress/T-198-check-limits-and-payment.md): a few test messages rested the whole provider, and "pay first" read as a used-up quota
-- [T-199 Remember what a check found](tickets/in-progress/T-199-remember-checks.md): a restart showed every provider as not checked
-- [T-200 Tokens left: more providers, full month, request limits](tickets/in-progress/T-200-tokens-left-limits.md): Cloudflare and Cohere were not counted, and a requests limit was ignored
-- [T-201 Central API Auto gets stuck on one unpaid or failing provider](tickets/in-progress/T-201-auto-routing-no-credit-and-diversity.md): Requesty's pricing was unread and one failing provider took all 8 Auto tries; a false start hung the chat
 - [T-202 The roster vanished after opening an older Central](tickets/in-progress/T-202-roster-survives-unknown-members.md): one member it didn't know made it set the whole file aside
+- [T-205 Central API connects your own router](tickets/in-progress/T-205-central-api-connects-a-router.md): our own router (T-193) is removed; FreeLLMAPI or OmniRoute does that job
 
 ## Open
 - [T-203 One unknown value resets all settings](tickets/open/T-203-settings-survive-unknown-values.md): the same cause as T-202, in `settings.json`
