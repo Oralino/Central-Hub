@@ -1,8 +1,8 @@
 # T-202: The roster vanished after opening an older Central
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-28 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-28 · **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
@@ -23,6 +23,9 @@ The dev build and the installed 0.1.15 share one data folder. A member "Central 
 
 ## Changes
 Branch `fix/T-202-roster-survives-unknown-members`, on top of T-201. `src-tauri/src/store/rosters_file.rs` (new), `store/mod.rs`, `store/tests.rs`.
+
+Merged in PR #176. Commits:
+- `62c535a` fix: keep roster members this version can't read and take back rosters set aside (T-202)
 
 ## Verification
 - **App on the owner's real data (dev build of this branch, debug port):** before, `list_rosters` gave only "Default Team". The first start of the fixed build took the file back, byte for byte the same as the `.bad` copy. The Roster page shows both rosters, "Central QA and Reviewer" included.

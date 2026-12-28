@@ -3,10 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-- [T-194 Plain chats don't get the rule files](tickets/in-progress/T-194-plain-chats-without-rules.md): "say hello" used 6,000 tokens
-- [T-196 One fixed Rust version](tickets/in-progress/T-196-fixed-rust-version.md): CI took the newest Rust and failed on a rule this PC did not have
-- [T-202 The roster vanished after opening an older Central](tickets/in-progress/T-202-roster-survives-unknown-members.md): one member it didn't know made it set the whole file aside
-- [T-205 Central API connects your own router](tickets/in-progress/T-205-central-api-connects-a-router.md): our own router (T-193) is removed; your FreeLLMAPI does that job
+Nothing right now.
 
 ## Open
 - [T-206 Remove the release start point after 0.1.16](tickets/open/T-206-remove-last-release-sha.md): else the notes of later releases can start at the wrong commit
