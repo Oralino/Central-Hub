@@ -266,11 +266,17 @@ export function AddAutoModelDialog({
 
   useEffect(() => {
     if (!open) return;
-    let alive = true;
     setQuery("");
     setLimit(PICKER_STEP);
-    setError(null);
     setLoading(true);
+  }, [open]);
+
+  // Apart from the reset above: `entries` also changes while the dialog is open (a list refreshed
+  // in the background), which must not clear the search.
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setError(null);
     Promise.all(
       entries.map(async (entry) => ({
         entry,

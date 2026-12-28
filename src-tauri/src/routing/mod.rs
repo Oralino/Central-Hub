@@ -251,6 +251,12 @@ impl Router {
         out
     }
 
+    /// The model Auto would use now, by the provider's own name for it; for the picker's hint.
+    pub fn next_auto_model(&self) -> Option<String> {
+        let data = self.store.read();
+        route::next_auto_row(self, &data).map(|i| data.auto[i].model.clone())
+    }
+
     /// The listed window of a chat's model; for `auto`, the smallest of the Auto rows', so a
     /// handoff fits whichever answers.
     pub fn context_window(&self, model: &str) -> Option<u64> {

@@ -202,14 +202,16 @@ pub fn classify(
     let lower = raw.to_ascii_lowercase();
     let bad_key =
         status == 400 && (lower.contains("api key not valid") || lower.contains("api_key_invalid"));
-    // Some 403s are about the model or the message (a blocked model, moderation), not the key.
-    let not_the_key = status == 403
-        && !lower.contains("key")
-        && ["model", "moderation", "flagged"]
-            .iter()
-            .any(|w| lower.contains(w));
+    // Some are about the model or the message (a paid or blocked model, moderation), not the key,
+    // and without a key there is none to refuse. The provider's other models still work.
+    let not_the_key = matches!(status, 401 | 403)
+        && (key.is_none()
+            || !lower.contains("key")
+                && ["model", "moderation", "flagged"]
+                    .iter()
+                    .any(|w| lower.contains(w)));
     match status {
-        403 if not_the_key => Failure::Rejected(status, said),
+        401 | 403 if not_the_key => Failure::Rejected(status, said),
         429 | 402 => Failure::Limited(retry_after(headers, now_ms())),
         401 | 403 => Failure::Refused(said),
         400 if bad_key => Failure::Refused(said),
@@ -626,7 +628,8 @@ mod tests {
 
     #[test]
     fn errors_are_told_apart() {
-        let c = |status, body: &str| classify(status, &[], body.as_bytes(), None);
+        let key = SecretString::new("sk-test-ABCDEF0123456789");
+        let c = |status, body: &str| classify(status, &[], body.as_bytes(), Some(&key));
         assert_eq!(c(429, "{}"), Failure::Limited(None));
         assert_eq!(c(402, "{}"), Failure::Limited(None));
         assert!(matches!(c(401, ""), Failure::Refused(_)));
@@ -641,6 +644,20 @@ mod tests {
         assert!(matches!(
             c(403, r#"{"error":{"message":"The model `x` is blocked."}}"#),
             Failure::Rejected(403, _)
+        ));
+        let paid = r#"{"error":{"message":"You need to sign in to use this model."}}"#;
+        assert!(matches!(c(401, paid), Failure::Rejected(401, _)));
+        assert!(matches!(
+            c(
+                401,
+                r#"{"error":{"message":"Invalid API key for model x"}}"#
+            ),
+            Failure::Refused(_)
+        ));
+        // Without a key there is none to refuse.
+        assert!(matches!(
+            classify(401, &[], b"", None),
+            Failure::Rejected(401, _)
         ));
         for status in [400, 404, 413, 422] {
             assert!(matches!(c(status, "{}"), Failure::Rejected(s, _) if s == status));

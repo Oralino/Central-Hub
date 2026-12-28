@@ -520,6 +520,18 @@ function ModelTab({
   );
 }
 
+/** The most rows drawn at once; a provider can have 500 models. */
+const MAX_ROWS = 60;
+
+/** The first `MAX_ROWS` of a list, plus the picked one when it comes later. */
+function capped<T>(rows: T[], picked: (row: T) => boolean): T[] {
+  return rows.length <= MAX_ROWS ? rows : rows.filter((row, i) => i < MAX_ROWS || picked(row));
+}
+
+function MoreNote({ count }: { count: number }) {
+  return count > MAX_ROWS ? <MenuNote>{count - MAX_ROWS} more. Search to find them.</MenuNote> : null;
+}
+
 /** Groups `router` models into the Auto entry (no group) and ordered per-provider groups. */
 function groupRouterModels(router: LocalSource | undefined) {
   if (!router)
@@ -622,22 +634,25 @@ function LocalTab({
         hits.length === 0 ? (
           <MenuNote>No model matches &quot;{query.trim()}&quot;.</MenuNote>
         ) : (
-          hits.map(({ s, m }) => (
-            <ModelRow
-              key={`${s.id}:${m.id}`}
-              title={m.label}
-              mono={s.id === "router" && Boolean(m.group)}
-              description={s.id === "router" ? (m.group?.name ?? "Auto order") : s.label}
-              hint={s.id === "router" ? s.modelDetails?.[m.id] : undefined}
-              lead={
-                s.id === "router" ? (
-                  <ProviderMark provider={m.group?.id ?? "auto"} name={m.group?.name ?? "Auto"} size="sm" />
-                ) : undefined
-              }
-              checked={isSelected(s, m)}
-              onSelect={() => onPickLocal(s.id, m)}
-            />
-          ))
+          <>
+            {capped(hits, (hit) => isSelected(hit.s, hit.m)).map(({ s, m }) => (
+              <ModelRow
+                key={`${s.id}:${m.id}`}
+                title={m.label}
+                mono={s.id === "router" && Boolean(m.group)}
+                description={s.id === "router" ? (m.group?.name ?? "Auto order") : s.label}
+                hint={s.id === "router" ? s.modelDetails?.[m.id] : undefined}
+                lead={
+                  s.id === "router" ? (
+                    <ProviderMark provider={m.group?.id ?? "auto"} name={m.group?.name ?? "Auto"} size="sm" />
+                  ) : undefined
+                }
+                checked={isSelected(s, m)}
+                onSelect={() => onPickLocal(s.id, m)}
+              />
+            ))}
+            <MoreNote count={hits.length} />
+          </>
         )
       ) : (
         <>
@@ -665,7 +680,7 @@ function LocalTab({
                       open={open === groupId}
                       onToggle={() => toggle(groupId)}
                     >
-                      {g.models.map((m) => (
+                      {capped(g.models, (m) => isSelected(routerSource, m)).map((m) => (
                         <ModelRow
                           key={m.id}
                           title={m.label}
@@ -680,6 +695,7 @@ function LocalTab({
                           onSelect={() => onPickLocal("router", m)}
                         />
                       ))}
+                      <MoreNote count={g.models.length} />
                     </ProviderGroup>
                   );
                 })}

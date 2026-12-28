@@ -2794,10 +2794,16 @@ pub(crate) fn current_local_sources(roots: &Roots, only: Option<&str>) -> Vec<Lo
             router.fill_model_lists();
         }
         router.refresh_stale();
-        sources.push(router_source(
+        let mut source = router_source(
             &router.picker_models(),
             openai::find_codex_program().is_some(),
-        ));
+        );
+        if let Some(model) = router.next_auto_model() {
+            source
+                .model_details
+                .insert(crate::routing::AUTO.into(), format!("now {model}"));
+        }
+        sources.push(source);
     }
     sources
 }

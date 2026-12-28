@@ -65,7 +65,7 @@ OmniRoute's idea, our own rules (its docs were read, its code was not). The rela
 - Standard: colour codes, redrawn progress lines, repeated lines, runs of passing tests, and a repeat of an earlier output (becomes a pointer to it). Every cut leaves a note for the model.
 - Strong adds: the middle of command output over 220 lines, except lines that report problems; and, once the chat fills 3/4 of the model's window, the oldest results.
 - The same output always shrinks the same way, so providers' prompt caches keep working; only the 3/4 step changes old messages, in one big step.
-- `api_compression() -> { level, savedChars, sentChars }`, `set_api_compression({ level })`; level and running totals are kept in `api-providers.json`. Phone: reading yes, setting desktop only. The control needs a mockup first.
+- `api_compression() -> { level, savedChars, sentChars }`, `set_api_compression({ level })`; level and running totals are kept in `api-providers.json`. Phone: reading yes, setting desktop only. The control is the page's [Compression tab](../../../design/mockups/api-providers-compression.png).
 
 ### Rules
 - Keys only in Credential Manager, Central's memory and the header to that provider's own address; never in args, child environments, logs, errors, files or replies (masked last 4 only). Provider error text is cut and stripped of the key before it is shown. Redirects are never followed.
@@ -75,6 +75,13 @@ OmniRoute's idea, our own rules (its docs were read, its code was not). The rela
 - Usage counts as quota: Central doesn't know what a provider charges.
 
 ## Changes
-Branch `feat/T-193-routers`.
+Branch `feat/T-193-routers`. New: `src-tauri/src/routing/`, `src/providers/`, `src/ui/SelectRow.tsx`, `scripts/check-api-catalog.mjs`, provider logos (Lobe Icons, MIT). Changed: chats, jobs, rosters, subagents, usage and the phone policy for source `router`; `codex_app_server.rs` for Codex on the router; Settings, model menu, job templates without FreeLLMAPI.
+
+Differs from the plan: a 401 or 403 about one model (paid, blocked) or from a provider without a key only skips that model, instead of marking the key refused. 402 counts as out of quota. A plain chat whose model gives no text says so. Left out of the catalog: five resellers that couldn't be vouched for (xKiro, CheapLLM, PowerTokens, TokenReply, FreeModel), and Anthropic, which has its own connection.
 
 ## Verification
+- **Dev app (debug port), real provider (Kilo, keyless):** connect, 446 to 456 models listed live, free ones on; a wrong Groq key is refused with the reason and nothing is saved; plain, Claude Code and Codex chats on `auto`, the last two reading a file with their tools; Auto skipping a refused model and the next one answering; command output of 300 passing tests shortened by 7,909 characters with the failing test still named; model menu with 446 models on, search, Codex tools; Compression and Auto order tabs; Settings without FreeLLMAPI; removal through the dialog; light theme of the page. Test chats archived, test data removed.
+- **Found and fixed there:** a paid model's 401 switched off the whole provider; an answer without text showed nothing.
+- **Checks:** cargo fmt, clippy, cargo test, typecheck, lint, format, build, npm test.
+- **Review:** one reviewer (Gemini): no bugs, two "Consider" (long model lists in the menu, the Add model search reset by a refresh), both fixed.
+- **Not tested:** a provider with a real paid or free key, real 429s (only against a fake server), a build job or roster member on the router, switching an existing chat between router and plan models, several keys in the page, dragging to reorder, the phone, the packaged app.

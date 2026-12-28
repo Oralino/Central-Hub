@@ -258,24 +258,27 @@ impl Default for FreeLlmProvider {
 }
 
 /// Sends a reply's events. On the router a reply that ends without any text says so: small free
-/// models sometimes only think, or ask for a tool a plain chat doesn't have.
+/// models sometimes only think, or ask for a tool a plain chat doesn't have. Err: nobody listens.
 struct AnswerSender {
     tx: mpsc::Sender<ProviderEvent>,
     router: bool,
 }
 
 impl AnswerSender {
-    fn send(&self, event: ProviderEvent) -> Result<(), mpsc::SendError<ProviderEvent>> {
+    fn send(&self, event: ProviderEvent) -> Result<(), ()> {
         let empty =
             matches!(&event, ProviderEvent::Done { response, .. } if response.trim().is_empty());
-        self.tx.send(if self.router && empty {
-            ProviderEvent::Failed {
-                error: "The model ended without an answer. Send it again, or pick another model."
-                    .into(),
-            }
-        } else {
-            event
-        })
+        self.tx
+            .send(if self.router && empty {
+                ProviderEvent::Failed {
+                    error:
+                        "The model ended without an answer. Send it again, or pick another model."
+                            .into(),
+                }
+            } else {
+                event
+            })
+            .map_err(drop)
     }
 }
 
