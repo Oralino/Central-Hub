@@ -16,6 +16,7 @@ Run from the repo root unless noted.
 - `npm run typecheck`: TypeScript check. `npm run build`: typecheck plus frontend build.
 - `npm run lint`: ESLint. `npm run format` / `npm run format:check`: Prettier (CI runs the check).
 - `npm run icons`: regenerate `src/ui/icons.tsx` after adding an SVG to `brain/design/brand/icons/`.
+- The Rust version is fixed in `rust-toolchain.toml` for every PC, CI and releases; rustup installs it by itself (T-196).
 - In `src-tauri/`: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
 
 ## Documents

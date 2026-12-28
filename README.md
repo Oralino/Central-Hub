@@ -108,7 +108,7 @@ A build job can be led by Claude Code, Antigravity, or an API or local model. Co
 
 ## Build from source
 
-Central is built with [Tauri 2](https://tauri.app) (Rust), React, TypeScript and Tailwind CSS. You need Node 22, stable Rust (MSVC) and the Visual Studio C++ Build Tools.
+Central is built with [Tauri 2](https://tauri.app) (Rust), React, TypeScript and Tailwind CSS. You need Node 22, [rustup](https://rustup.rs) (it installs the right Rust version by itself) and the Visual Studio C++ Build Tools.
 
 ```
 npm install
