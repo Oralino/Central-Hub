@@ -350,14 +350,18 @@ pub fn issue() -> Result<Lease, String> {
 /// The token a child's environment carries, as a lease that revokes it, when it is one of the
 /// relay's. Called by `providers::process`, so every run's token ends with its process.
 pub(crate) fn lease_for_env(env: &[(String, String)]) -> Option<Lease> {
+    use crate::providers::codex_app_server::ROUTER_TOKEN_ENV;
+    let relay = RELAY.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    // Claude Code's variable or Codex's.
     let token = env
         .iter()
-        .find(|(k, _)| k == "ANTHROPIC_AUTH_TOKEN")
-        .map(|(_, v)| v)?;
-    let relay = RELAY.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
-    relay.owns(token).then(|| Lease {
+        .filter(|(k, _)| k == "ANTHROPIC_AUTH_TOKEN" || k == ROUTER_TOKEN_ENV)
+        .map(|(_, v)| v)
+        .find(|v| relay.owns(v))?
+        .clone();
+    Some(Lease {
         base_url: relay.base_url(),
-        token: token.clone(),
+        token,
         relay,
     })
 }

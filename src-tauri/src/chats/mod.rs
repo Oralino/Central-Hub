@@ -660,6 +660,7 @@ impl ChatsState {
                     if let Some(path) = codex::find_file(&sessions, seg_id) {
                         delete_chat_file(&path, &sessions, &["jsonl"])?;
                     }
+                    let _ = self.backends.remove(seg_id);
                     archive_cleanup.push(archives::archive_key(Tool::Codex, seg_id));
                 }
                 Tool::ClaudeAi => {
@@ -850,6 +851,13 @@ impl ChatsState {
                 transcript.hidden = hidden;
                 transcript.model_label = model.clone();
                 transcript.model = model;
+            }
+            // On the API router (T-193): the picker shows the source and model it replies on.
+            if let Some(b) = self.backends.get(id) {
+                transcript.model_label = Some(b.label());
+                transcript.model = Some(b.model);
+                transcript.source = Some(b.source);
+                transcript.engine = Some(runs::Engine::Codex);
             }
         } else if tool == Tool::Antigravity
             && let Some(path) = agy_conversation_file(&self.roots, id)

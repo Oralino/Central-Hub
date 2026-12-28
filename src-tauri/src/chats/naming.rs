@@ -123,7 +123,8 @@ fn ask(
     ctx: &WriterContext,
     prompt: &str,
 ) -> Result<String, String> {
-    if ctx.active_tool == Tool::Codex {
+    // A chat on the API router is named through it (`run_chat_model_writer`, T-193).
+    if ctx.active_tool == Tool::Codex && ctx.active_source.is_none() {
         return ask_codex(app, chats, ctx, prompt);
     }
     let mut ctx = ctx.clone();

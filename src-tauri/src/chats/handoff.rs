@@ -1227,12 +1227,21 @@ pub(crate) fn build_initial_segment(
         }
         Tool::Antigravity => (String::new(), "Antigravity".into(), None, None),
         // Codex's own model id (from the session's last turn) is also its label.
-        Tool::Codex => (
-            claude_raw_model.unwrap_or_default().to_string(),
-            claude_raw_model.unwrap_or("Codex").to_string(),
-            None,
-            None,
-        ),
+        // A Codex chat on the API router (T-193) keeps its source, like Claude Code's.
+        Tool::Codex => match chats.backends.get(&summary.id) {
+            Some(b) => (
+                b.model.clone(),
+                b.label(),
+                Some(b.source),
+                Some(super::runs::Engine::Codex),
+            ),
+            None => (
+                claude_raw_model.unwrap_or_default().to_string(),
+                claude_raw_model.unwrap_or("Codex").to_string(),
+                None,
+                None,
+            ),
+        },
         other => (String::new(), other.label().to_string(), None, None),
     };
     Segment {
@@ -1445,7 +1454,12 @@ pub(super) fn run_chat_model_writer(
     system: &str,
     prompt: &str,
 ) -> Result<(String, String), String> {
-    match ctx.active_tool {
+    // A Codex chat on the API router (T-193) is asked through the router, never the Codex plan.
+    let tool = match ctx.active_tool {
+        Tool::Codex if ctx.active_source.is_some() => Tool::Hub,
+        tool => tool,
+    };
+    match tool {
         Tool::Hub => {
             let src = ctx
                 .active_source

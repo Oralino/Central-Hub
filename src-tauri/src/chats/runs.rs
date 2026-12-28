@@ -49,12 +49,34 @@ pub const ANTHROPIC_API_MODELS: [&str; 4] = [
 pub const OPENAI_API_MODELS: [&str; 3] = ["gpt-5.2", "gpt-5.2-mini", "o4-mini"];
 
 /// How a chat on a Local · API model runs (T-033): Claude Code pointed at the model
-/// (T-034), or the hub talking to the model's API itself, text only (T-035).
+/// (T-034), the hub talking to the model's API itself, text only (T-035), or the Codex CLI on
+/// Central's API router (T-193).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Engine {
     ClaudeCode,
     Plain,
+    Codex,
+}
+
+impl Engine {
+    /// The tool whose chats this engine runs.
+    fn tool(self) -> Tool {
+        match self {
+            Engine::ClaudeCode => Tool::ClaudeCode,
+            Engine::Plain => Tool::Hub,
+            Engine::Codex => Tool::Codex,
+        }
+    }
+
+    /// The engine of a switch to a Local · API model, when it names none.
+    fn of_target(target: &SwitchTarget) -> Engine {
+        target.engine.unwrap_or(match target.tool {
+            Tool::Hub => Engine::Plain,
+            Tool::Codex => Engine::Codex,
+            _ => Engine::ClaudeCode,
+        })
+    }
 }
 
 /// One source in the picker's Local · API group. Mirrors `LocalSource` in `api.ts`.
@@ -916,7 +938,8 @@ pub fn valid_model(model: &str) -> bool {
 
 /// Builds the CLI run and its parser for one chat. Pure apart from the file checks, so
 /// the folder and program rules are testable. A Claude Code chat with a `backend` (started
-/// on a Local · API model, T-034) gets that model and source again on every reply.
+/// on a Local · API model, T-034) gets that model and source again on every reply, as does a
+/// Codex chat on the API router (T-193).
 pub fn plan_run(
     roots: &Roots,
     claude_exe: Option<PathBuf>,
@@ -1028,6 +1051,15 @@ pub fn plan_run(
             // session's running total is taken off what the turn ends with.
             let (model, baseline) = super::codex::resume_state(&session);
             let model = Some(model.as_str()).filter(|m| !m.is_empty());
+            // A chat started on the API router stays there, on its saved model (T-193).
+            let router = match backend {
+                Some(b) => Some(
+                    Some(b.model.as_str())
+                        .filter(|m| b.source == crate::routing::SOURCE && valid_model(m))
+                        .ok_or("This chat's model settings can't be read. Start a new chat.")?,
+                ),
+                None => None,
+            };
             codex_run(
                 roots,
                 store,
@@ -1037,6 +1069,7 @@ pub fn plan_run(
                 None,
                 mode,
                 Some((&chat.id, baseline)),
+                router,
             )
         }
         other => Err(format!(
@@ -1101,7 +1134,7 @@ pub fn send_chat_message(
     let claude = (tool == Tool::ClaudeCode)
         .then(|| find_claude(&chats.roots.home))
         .flatten();
-    let backend = (tool == Tool::ClaudeCode)
+    let backend = matches!(tool, Tool::ClaudeCode | Tool::Codex)
         .then(|| chats.backends.get(&id))
         .flatten();
     let (mut cmd, parser) = plan_run(
@@ -2155,7 +2188,9 @@ pub(crate) fn chat_meter(
         }
         (Tool::ClaudeCode, None) => RunMeter::new("claudeCode", model, BillingKind::Plan, true),
         (Tool::Antigravity, _) => RunMeter::new("antigravity", model, BillingKind::Quota, false),
-        (Tool::Codex, _) => RunMeter::new("codex", model, BillingKind::Plan, false),
+        // On the API router (T-193): the router's quota, not the Codex plan.
+        (Tool::Codex, Some(src)) => RunMeter::new(src, model, pricing::billing_for(src), false),
+        (Tool::Codex, None) => RunMeter::new("codex", model, BillingKind::Plan, false),
         (Tool::ClaudeAi | Tool::Hub, _) => RunMeter::new("claude", model, BillingKind::Plan, false),
     }
 }
@@ -2759,14 +2794,22 @@ pub(crate) fn current_local_sources(roots: &Roots, only: Option<&str>) -> Vec<Lo
             router.fill_model_lists();
         }
         router.refresh_stale();
-        sources.push(router_source(&router.picker_models()));
+        sources.push(router_source(
+            &router.picker_models(),
+            openai::find_codex_program().is_some(),
+        ));
     }
     sources
 }
 
 /// The `router` source (T-193): Auto, then each provider's switched-on models under its name,
-/// with their context windows. Called by `current_local_sources`.
-fn router_source(models: &[crate::routing::PickerModel]) -> LocalSource {
+/// with their context windows. The Codex engine is offered when Codex is installed (`codex`);
+/// Claude Code stays the default. Called by `current_local_sources`.
+fn router_source(models: &[crate::routing::PickerModel], codex: bool) -> LocalSource {
+    let mut engines = vec![Engine::ClaudeCode, Engine::Plain];
+    if codex {
+        engines.push(Engine::Codex);
+    }
     LocalSource {
         id: crate::routing::SOURCE.into(),
         label: crate::routing::LABEL.into(),
@@ -2774,7 +2817,7 @@ fn router_source(models: &[crate::routing::PickerModel]) -> LocalSource {
         note: models
             .is_empty()
             .then(|| "No models yet. Add a key on the API providers page.".into()),
-        engines: vec![Engine::ClaudeCode, Engine::Plain],
+        engines,
         tools_note: None,
         model_details: models
             .iter()
@@ -2942,8 +2985,9 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
 /// shim can be bypassed), the owner's sign-in, and the parser that opens or resumes the thread
 /// and runs one turn. The thread is saved to Codex's own history, so the chat is listed and
 /// continued as in T-108. Signs in with the owner's Codex login when there is one, else with
-/// the saved OpenAI API key, set only in this run's environment. Called by `plan_run`,
-/// `plan_new_codex` and `build_resume_switch_cmd`.
+/// the saved OpenAI API key, set only in this run's environment. With `router` (a model of
+/// Central's API router, T-193) it runs that model through the relay instead, with neither.
+/// Called by `plan_run`, `plan_new_codex`, `plan_new_local` and `codex_resume_switch`.
 #[allow(clippy::too_many_arguments)]
 fn codex_run(
     roots: &Roots,
@@ -2954,14 +2998,16 @@ fn codex_run(
     effort: Option<Effort>,
     mode: PermissionMode,
     resume: Option<(&str, (u64, u64, u64))>,
+    router: Option<&str>,
 ) -> Result<(CliCommand, LineParser), String> {
     // The id goes to Codex as the thread to resume: only a plain id.
     if resume.is_some_and(|(id, _)| !valid_id(id)) {
         return Err("This chat's id isn't one the hub can continue.".into());
     }
-    let codex = openai::find_codex_program()
+    let codex = installed_codex()
         .ok_or("The Codex CLI isn't installed where the hub can find it (codex on PATH).")?;
-    let model = model
+    let model = router
+        .or(model)
         .map(str::trim)
         .filter(|m| !m.is_empty())
         .map(str::to_string);
@@ -2976,6 +3022,13 @@ fn codex_run(
     };
     let mut parser =
         codex_app_server::Parser::new(open, &cwd, model, effort, mode, baseline, prompt);
+    if router.is_some() {
+        // Last, so a refused run leaves no token behind.
+        let (relay, token) = crate::routing::endpoint()?;
+        let mut parser = parser.through_relay();
+        let cmd = codex_app_server::relay_command(codex, cwd, &relay, token);
+        return Ok((cmd, Box::new(move |l: &str| parser.line(l))));
+    }
     // app-server ignores `CODEX_API_KEY`: an owner not signed in to Codex is logged in with
     // the saved key over stdin, kept in memory only (see `codex_app_server`).
     let key_login = !openai::codex_logged_in(&roots.codex_dir());
@@ -2987,6 +3040,21 @@ fn codex_run(
     }
     let cmd = codex_app_server::command(codex, cwd, key_login);
     Ok((cmd, Box::new(move |l: &str| parser.line(l))))
+}
+
+/// The installed Codex, for `codex_run`.
+#[cfg(not(test))]
+fn installed_codex() -> Option<openai::CodexProgram> {
+    openai::find_codex_program()
+}
+
+/// A stand-in, so tests can plan runs without Codex installed.
+#[cfg(test)]
+fn installed_codex() -> Option<openai::CodexProgram> {
+    Some(openai::CodexProgram {
+        program: PathBuf::from("codex.exe"),
+        prefix: Vec::new(),
+    })
 }
 
 /// Builds a new Codex chat (T-108). The model must be one `codex debug models` lists now and
@@ -3011,7 +3079,17 @@ pub fn plan_new_codex(
     if effort.is_some_and(|e| !family.efforts.contains(&e)) {
         return Err("Pick a thinking level this model offers.".into());
     }
-    codex_run(roots, store, cwd, prompt, Some(model), effort, mode, None)
+    codex_run(
+        roots,
+        store,
+        cwd,
+        prompt,
+        Some(model),
+        effort,
+        mode,
+        None,
+        None,
+    )
 }
 
 /// Reads Codex's model list (`codex debug models`, about 0.3 s, no quota) and keeps it for ten
@@ -3169,8 +3247,8 @@ pub fn plan_new_plain(
     Ok(has_folder.then(|| cwd.to_string_lossy().into_owned()))
 }
 
-/// Builds a new chat on a Local · API model (T-034): Claude Code pointed at the source.
-/// Plain chats (T-035) go through `plan_new_plain` instead.
+/// Builds a new chat on a Local · API model (T-034): Claude Code pointed at the source, or Codex
+/// on the API router's relay (T-193), with the folder rules of `plan_new_codex`. Plain chats (T-035) go through `plan_new_plain` instead.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_new_local(
     roots: &Roots,
@@ -3189,6 +3267,27 @@ pub fn plan_new_local(
     if engine == Engine::Plain {
         return Err("Plain chat doesn't run through Claude Code.".into());
     }
+    let chat_backend = ChatBackend {
+        source: source.to_string(),
+        model: model.to_string(),
+    };
+    if engine == Engine::Codex {
+        if source != crate::routing::SOURCE {
+            return Err("Only API provider models can run on Codex.".into());
+        }
+        let (cmd, parser) = codex_run(
+            roots,
+            store,
+            cwd,
+            prompt,
+            None,
+            None,
+            mode,
+            None,
+            Some(model),
+        )?;
+        return Ok((cmd, parser, chat_backend));
+    }
     let backend = Backend::from_source(source).ok_or("Pick a model from the list.")?;
     let exe = claude_exe
         .ok_or("Claude Code isn't installed where the hub can find it (claude.exe on PATH).")?;
@@ -3196,14 +3295,7 @@ pub fn plan_new_local(
     claude_cli::add_chat_tools(&mut cmd);
     claude_backend::apply(&mut cmd, backend, store, Some(model))?;
     let mut parser = claude_cli::Parser::default();
-    Ok((
-        cmd,
-        Box::new(move |l: &str| parser.line(l)),
-        ChatBackend {
-            source: source.to_string(),
-            model: model.to_string(),
-        },
-    ))
+    Ok((cmd, Box::new(move |l: &str| parser.line(l)), chat_backend))
 }
 
 /// Starts a new chat in the tool's own CLI (T-011); returns the run id. The chat's id
@@ -3244,13 +3336,14 @@ pub fn start_chat(
                 team.as_deref(),
             );
         }
+        let engine = engine.unwrap_or(Engine::ClaudeCode);
         let (mut cmd, parser, backend) = plan_new_local(
             &chats.roots,
             find_claude(&chats.roots.home),
             &current_local_sources(&chats.roots, Some(&source)),
             &source,
             &model,
-            engine.unwrap_or(Engine::ClaudeCode),
+            engine,
             folder.as_deref(),
             &prompt,
             mode,
@@ -3262,7 +3355,7 @@ pub fn start_chat(
         return launch(
             &app,
             &runs,
-            Tool::ClaudeCode,
+            engine.tool(),
             String::new(),
             Launch::New(Some(backend.clone())),
             RunMeta {
@@ -3272,7 +3365,7 @@ pub fn start_chat(
             },
             cli_start(
                 &app,
-                Tool::ClaudeCode,
+                engine.tool(),
                 cmd,
                 parser,
                 mode,
@@ -3974,7 +4067,9 @@ pub fn switch_chat_model(
         return request.back_to_segment(guard, back);
     }
     let to = request.validated.tool;
-    if carry == crate::store::model::SwitchCarry::Full && to == tool {
+    let on_router = request.chats.backends.get(&request.id).is_some();
+    let to_router = request.validated.source.is_some();
+    if resumes_in_place(carry, tool, to, on_router, to_router) {
         match tool {
             Tool::Hub => return request.in_place_hub(guard),
             Tool::ClaudeCode | Tool::Codex => return request.in_place_cli(guard),
@@ -3982,6 +4077,22 @@ pub fn switch_chat_model(
         }
     }
     request.new_session(guard)
+}
+
+/// Whether a switch carries on in the same session: only with full history on the same tool, and
+/// never for a Codex thread moving between the API router and the owner's own models (T-193).
+/// Its saved history belongs to one provider, so it goes on in a new thread. Called by
+/// `switch_chat_model`.
+fn resumes_in_place(
+    carry: crate::store::model::SwitchCarry,
+    from: Tool,
+    to: Tool,
+    on_router: bool,
+    to_router: bool,
+) -> bool {
+    carry == crate::store::model::SwitchCarry::Full
+        && from == to
+        && (to != Tool::Codex || on_router == to_router)
 }
 
 /// A checked model switch, ready to start. `switch_chat_model` picks one of its four ways.
@@ -4478,7 +4589,7 @@ impl SwitchRequest<'_> {
                 &validated.local_sources,
                 src,
                 &validated.model,
-                Engine::ClaudeCode,
+                validated.engine.unwrap_or(Engine::ClaudeCode),
                 folder.as_deref(),
                 &wrapped,
                 mode,
@@ -4605,15 +4716,7 @@ fn resolve_target_preview(
         return Err("Pick a valid model from the list.".into());
     }
     if let Some(src) = target.source.as_deref() {
-        let engine = target.engine.unwrap_or(match target.tool {
-            Tool::Hub => Engine::Plain,
-            _ => Engine::ClaudeCode,
-        });
-        let tool = if engine == Engine::Plain {
-            Tool::Hub
-        } else {
-            Tool::ClaudeCode
-        };
+        let tool = Engine::of_target(target).tool();
         return Ok((tool, Some(src.to_string()), target.model.clone(), None));
     }
     Ok((target.tool, None, target.model.clone(), target.effort))
@@ -4652,29 +4755,24 @@ fn validate_switch_target(
     target: &SwitchTarget,
 ) -> Result<ValidatedTarget, String> {
     if let Some(src) = target.source.as_deref() {
-        let engine = target.engine.unwrap_or(match target.tool {
-            Tool::Hub => Engine::Plain,
-            _ => Engine::ClaudeCode,
-        });
+        let engine = Engine::of_target(target);
         if target.tool == Tool::Hub && engine != Engine::Plain {
             return Err("Hub chats only run in Plain mode.".into());
         }
-        if !matches!(target.tool, Tool::ClaudeCode | Tool::Hub) {
+        if !matches!(target.tool, Tool::ClaudeCode | Tool::Hub)
+            && !(target.tool == Tool::Codex && engine == Engine::Codex)
+        {
             return Err("Pick a valid model from the list.".into());
         }
         let sources = current_local_sources(&chats.roots, Some(src));
         check_local(&sources, src, &target.model, engine)?;
-        let effective_tool = if engine == Engine::Plain {
-            Tool::Hub
-        } else {
-            if find_claude(&chats.roots.home).is_none() {
-                return Err(
-                    "Claude Code isn't installed where the hub can find it (claude.exe on PATH)."
-                        .into(),
-                );
-            }
-            Tool::ClaudeCode
-        };
+        if engine == Engine::ClaudeCode && find_claude(&chats.roots.home).is_none() {
+            return Err(
+                "Claude Code isn't installed where the hub can find it (claude.exe on PATH)."
+                    .into(),
+            );
+        }
+        let effective_tool = engine.tool();
         let label = ChatBackend {
             source: src.to_string(),
             model: target.model.clone(),
@@ -5131,33 +5229,71 @@ fn build_resume_switch_cmd(
             if !valid_model(model) {
                 return Err("Pick a Codex model from the list.".into());
             }
-            // The thread's running total so far is taken off what the turn ends with. Without
-            // the file there is no total, and Codex couldn't resume it.
-            let baseline =
-                super::codex::find_file(&super::codex_sessions(&chats.roots), session_id)
-                    .map(|p| super::codex::resume_state(&p).1)
-                    .ok_or(
-                        "This Codex chat's saved history can't be found, so it can't be continued.",
-                    )?;
-            let (cmd, parser) = codex_run(
+            codex_resume_switch(
                 &chats.roots,
                 &WindowsCredentialStore,
                 cwd,
                 prompt,
-                Some(model),
+                session_id,
+                model,
+                source,
                 effort,
                 mode,
-                Some((session_id, baseline)),
-            )?;
-            Ok((cmd, parser, BackendUpdate::Keep))
+            )
         }
         _ => Err("Resuming this tool isn't supported.".into()),
     }
 }
 
+/// The Codex half of `build_resume_switch_cmd`: resumes `session_id` on `model`, through the API
+/// router when `source` names it (T-193), and says which backend the chat then has.
+#[allow(clippy::too_many_arguments)]
+fn codex_resume_switch(
+    roots: &Roots,
+    store: &dyn CredentialStore,
+    cwd: PathBuf,
+    prompt: &str,
+    session_id: &str,
+    model: &str,
+    source: Option<&str>,
+    effort: Option<Effort>,
+    mode: PermissionMode,
+) -> Result<(CliCommand, LineParser, BackendUpdate), String> {
+    let router = match source {
+        None => None,
+        Some(crate::routing::SOURCE) => Some(model),
+        Some(_) => return Err("Only API provider models can run on Codex.".into()),
+    };
+    // The thread's running total so far is taken off what the turn ends with. Without the file
+    // there is no total, and Codex couldn't resume it.
+    let baseline = super::codex::find_file(&super::codex_sessions(roots), session_id)
+        .map(|p| super::codex::resume_state(&p).1)
+        .ok_or("This Codex chat's saved history can't be found, so it can't be continued.")?;
+    let (cmd, parser) = codex_run(
+        roots,
+        store,
+        cwd,
+        prompt,
+        Some(model),
+        effort,
+        mode,
+        Some((session_id, baseline)),
+        router,
+    )?;
+    let update = match router {
+        Some(m) => BackendUpdate::Set(ChatBackend {
+            source: crate::routing::SOURCE.into(),
+            model: m.to_string(),
+        }),
+        None => BackendUpdate::Remove,
+    };
+    Ok((cmd, parser, update))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::codex_app_server::ROUTER_TOKEN_ENV;
     use crate::providers::credentials::MemoryCredentialStore;
 
     fn running(tool: Tool, chat_id: &str) -> Run {
@@ -5360,6 +5496,212 @@ mod tests {
             run(Some(&bad)).is_err(),
             "a model that looks like a flag is refused"
         );
+    }
+
+    const CODEX_ID: &str = "01a27714-6d11-72b2-a874-f5765c5ebdd6";
+
+    /// Saves a session file for the Codex chat `CODEX_ID`, so it can be continued. False when
+    /// `CODEX_HOME` points at a real Codex home, which a test never writes.
+    fn codex_session(roots: &Roots) -> bool {
+        if std::env::var_os("CODEX_HOME").is_some() {
+            return false;
+        }
+        let dir = crate::chats::codex_sessions(roots)
+            .join("2026")
+            .join("12")
+            .join("27");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("rollout-2026-12-27T10-00-00-{CODEX_ID}.jsonl")),
+            "{}",
+        )
+        .unwrap();
+        true
+    }
+
+    /// Checks that a Codex run carries a live relay token nowhere in its arguments, and that
+    /// the lease `process::start` takes from its environment revokes it.
+    fn take_router_token(cmd: &CliCommand) {
+        let (_, token) = cmd
+            .env
+            .iter()
+            .find(|(k, _)| k == ROUTER_TOKEN_ENV)
+            .expect("the relay's token");
+        assert!(!cmd.args.iter().any(|a| a.to_string_lossy().contains(token)));
+        drop(crate::routing::lease_for_env(&cmd.env).expect("a live token"));
+        assert!(crate::routing::lease_for_env(&cmd.env).is_none(), "revoked");
+    }
+
+    fn keyed_store() -> MemoryCredentialStore {
+        let store = MemoryCredentialStore::new();
+        crate::providers::credentials::save_provider_key(&store, "openai", "sk-test-0000000000")
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn the_router_offers_codex_only_when_it_is_installed() {
+        assert_eq!(
+            router_source(&[], true).engines,
+            [Engine::ClaudeCode, Engine::Plain, Engine::Codex]
+        );
+        assert_eq!(
+            router_source(&[], false).engines,
+            [Engine::ClaudeCode, Engine::Plain]
+        );
+    }
+
+    #[test]
+    fn a_new_router_chat_runs_on_codex_without_a_sign_in() {
+        crate::routing::init_for_test();
+        let home = tempfile::tempdir().unwrap();
+        let roots = Roots::new(home.path().to_path_buf());
+        let mut source = ollama_source();
+        source.id = "router".into();
+        source.models[0].id = "groq/llama".into();
+        source.engines.push(Engine::Codex);
+        let mut ollama = ollama_source();
+        ollama.engines.push(Engine::Codex);
+        let sources = [source, ollama];
+        let plan = |source: &str, model: &str, folder: Option<&str>| {
+            plan_new_local(
+                &roots,
+                None,
+                &sources,
+                source,
+                model,
+                Engine::Codex,
+                folder,
+                "hi",
+                PermissionMode::AcceptEdits,
+                &MemoryCredentialStore::new(),
+            )
+        };
+        // No Claude Code, Codex sign-in or saved key is needed.
+        let (cmd, _, backend) = plan("router", "groq/llama", None).unwrap();
+        assert_eq!(backend.source, "router");
+        assert_eq!(backend.model, "groq/llama");
+        assert_eq!(cmd.cwd, home.path());
+        take_router_token(&cmd);
+        assert!(plan("router", "groq/llama", Some("relative")).is_err());
+        assert!(plan("router", "-p", None).is_err());
+        assert!(plan("ollama", "qwen38-27b-64k:latest", None).is_err());
+    }
+
+    #[test]
+    fn a_codex_chat_replies_on_its_backend_and_without_one_as_before() {
+        crate::routing::init_for_test();
+        let home = tempfile::tempdir().unwrap();
+        let roots = Roots::new(home.path().to_path_buf());
+        if !codex_session(&roots) {
+            return;
+        }
+        let mut c = chat(Tool::Codex, Some(home.path()));
+        c.id = CODEX_ID.into();
+        let store = keyed_store();
+        let run = |b: Option<&ChatBackend>| {
+            super::plan_run(
+                &roots,
+                None,
+                &c,
+                "hi",
+                PermissionMode::AcceptEdits,
+                b,
+                &store,
+            )
+        };
+        let backend = |source: &str| ChatBackend {
+            source: source.into(),
+            model: "groq/llama".into(),
+        };
+        let (cmd, mut parser) = run(Some(&backend("router"))).unwrap();
+        // The thread resumes right after `initialize`: there is no sign-in step.
+        let written: Vec<String> = parser(r#"{"id":1,"result":{}}"#)
+            .into_iter()
+            .filter_map(|e| match e {
+                ProviderEvent::Write { line } => Some(line),
+                _ => None,
+            })
+            .collect();
+        let resume = &written[1];
+        assert!(resume.contains("thread/resume"));
+        assert!(resume.contains(r#""model":"groq/llama""#));
+        assert!(resume.contains(r#""modelProvider":"central""#));
+        take_router_token(&cmd);
+        // Without a backend: the owner's own Codex, as before.
+        let (cmd, _) = run(None).unwrap();
+        assert!(cmd.env.is_empty() && cmd.env_remove.is_empty());
+        assert!(
+            !cmd.args
+                .iter()
+                .any(|a| a.to_string_lossy().contains("model_provider"))
+        );
+        assert!(run(Some(&backend("ollama"))).is_err());
+    }
+
+    #[test]
+    fn switching_a_codex_chat_sets_or_removes_its_backend() {
+        crate::routing::init_for_test();
+        let home = tempfile::tempdir().unwrap();
+        let roots = Roots::new(home.path().to_path_buf());
+        if !codex_session(&roots) {
+            return;
+        }
+        let store = keyed_store();
+        let resume = |model: &str, source: Option<&str>| {
+            codex_resume_switch(
+                &roots,
+                &store,
+                home.path().to_path_buf(),
+                "hi",
+                CODEX_ID,
+                model,
+                source,
+                None,
+                PermissionMode::AcceptEdits,
+            )
+        };
+        let (cmd, _, update) = resume("groq/llama", Some("router")).unwrap();
+        assert_eq!(
+            update.backend().map(|b| b.model).as_deref(),
+            Some("groq/llama")
+        );
+        take_router_token(&cmd);
+        let (cmd, _, update) = resume("gpt-6-luna", None).unwrap();
+        assert!(matches!(update, BackendUpdate::Remove));
+        assert!(cmd.env.is_empty());
+        assert!(resume("m", Some("ollama")).is_err());
+    }
+
+    #[test]
+    fn a_codex_thread_never_changes_provider_in_place() {
+        use crate::store::model::SwitchCarry::{Full, Handoff};
+        let codex = |carry, on, to| resumes_in_place(carry, Tool::Codex, Tool::Codex, on, to);
+        assert!(codex(Full, true, true) && codex(Full, false, false));
+        assert!(!codex(Full, true, false) && !codex(Full, false, true));
+        assert!(!codex(Handoff, true, true));
+        // Claude Code resumes in place across sources, as before.
+        let claude = Tool::ClaudeCode;
+        assert!(resumes_in_place(Full, claude, claude, false, true));
+
+        for (tool, engine) in [(Tool::Codex, None), (Tool::ClaudeCode, Some(Engine::Codex))] {
+            let target = SwitchTarget {
+                tool,
+                model: "groq/llama".into(),
+                effort: None,
+                source: Some("router".into()),
+                engine,
+            };
+            assert_eq!(resolve_target_preview(&target).unwrap().0, Tool::Codex);
+        }
+    }
+
+    #[test]
+    fn a_router_run_on_codex_is_the_routers_quota() {
+        let meter = chat_meter(Tool::Codex, Some("router"), "groq/llama".into());
+        assert_eq!(meter.billing(), crate::usage::BillingKind::Quota);
+        let meter = chat_meter(Tool::Codex, None, "gpt-6-luna".into());
+        assert_eq!(meter.billing(), crate::usage::BillingKind::Plan);
     }
 
     #[test]

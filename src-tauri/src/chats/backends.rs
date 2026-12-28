@@ -1,5 +1,5 @@
-//! Which model each Claude Code chat started on a Local · API source runs on (T-034).
-//! Claude Code saves the chat itself, but on resume it would fall back to the owner's plan
+//! Which model each Claude Code chat started on a Local · API source runs on (T-034), and each
+//! Codex chat started on the API router (T-193). Claude Code saves the chat itself, but on resume it would fall back to the owner's plan
 //! model, so `runs::plan_run` looks the chat up here and points the child at the same
 //! source and model again. Written by `runs::launch` when a new chat's id arrives; the
 //! sidebar's "· model via source" tag comes from here too. No secrets: ids and names only.
@@ -46,7 +46,7 @@ impl ChatBackend {
     }
 }
 
-/// The map, kept in `<app data>/chat-backends.json`, keyed by Claude Code session id.
+/// The map, kept in `<app data>/chat-backends.json`, keyed by Claude Code session or Codex thread id.
 pub struct Backends {
     file: JsonFile,
     map: Mutex<HashMap<String, ChatBackend>>,
