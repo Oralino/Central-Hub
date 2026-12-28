@@ -55,7 +55,7 @@ export function RulesSettingsPage({
           <SectionHeader title="Global rules" />
           <p className="mt-1.5 text-[11px] text-text-muted">
             Sent to every agent in every project: Claude, Gemini, GPT, local and API models, their subagents and
-            build-job workers.
+            build-job workers. A plain chat (Text only) has no tools and gets none.
           </p>
         </div>
         <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
@@ -175,7 +175,7 @@ export function RulesSettingsPage({
           <div className="min-w-0 flex-1">
             <div className="text-[13px] text-text">Send the project's rule files to every agent</div>
             <div className="text-[11px] text-text-muted">
-              AGENTS.md, CLAUDE.md and GEMINI.md, whichever the project has, reach every model. Off: each tool still
+              AGENTS.md, CLAUDE.md and GEMINI.md, whichever the project has, reach every agent. Off: each tool still
               follows the project files it loads itself, such as CLAUDE.md in Claude Code.
             </div>
           </div>
