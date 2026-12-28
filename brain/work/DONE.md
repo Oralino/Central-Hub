@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-28: [T-146 A Codex member sometimes says it has no tools](tickets/done/T-146-codex-member-without-tools.md), closed without a change
 - 2026-12-28: [T-205 Central API connects your own FreeLLMAPI](tickets/done/T-205-central-api-connects-a-router.md), PR #176
 - 2026-12-28: [T-202 The roster vanished after opening an older Central](tickets/done/T-202-roster-survives-unknown-members.md), PR #176
 - 2026-12-28: [T-196 One fixed Rust version](tickets/done/T-196-fixed-rust-version.md), PR #173, kept in #176

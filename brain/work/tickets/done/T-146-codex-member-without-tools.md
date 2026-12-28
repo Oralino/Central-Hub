@@ -1,8 +1,8 @@
 # T-146: A Codex member sometimes says it has no tools
 
 - **Type:** bug
-- **Status:** open
-- **Opened:** 2026-12-22 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-22 · **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
@@ -12,4 +12,4 @@ A Codex member (GPT-6-Luna) at Low effort sometimes answers at once that it can'
 Not known. The tools are there (the other members of the same run used them), so it looks like the model giving up at Low effort. QA without an effort of its own defaults to Low (`subagents::default_effort`).
 
 ## Decision
-TBD. Ideas: say in the brief which tool reads files, or default Codex QA to Medium.
+Closed by the owner on 2026-12-28 without a code change. Not re-tested, so it may still happen; reopen if it does. Ideas that were not tried: say in the brief which tool reads files, or default Codex QA to Medium.
