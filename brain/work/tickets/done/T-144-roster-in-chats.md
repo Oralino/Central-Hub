@@ -40,7 +40,7 @@ Two places set up helpers and didn't know of each other. The Roster drove only b
 - **Number fields** (afterwards, owner's request): a typed limit was lost when a shortcut such as Ctrl+N left the page; it is saved now, and both limits show their unit. Reproduced before the fix and tested after it in the dev app: Ctrl+N, clicking away, an empty field and a number over the maximum.
 - **Wide sidebar** (afterwards): the member table was sized by the window, so a 420px sidebar cut off the switches at 1280px, and its hidden labels gave the page a scrollbar. It now follows its page's width. Measured without overflow in the browser version at window/sidebar 1280/420, 1000/240, 1000/420 and 1500/240.
 - **Not tested:** a Codex member writing a handoff (it takes the message the same way as in chats; its runs were too short), a local model as a member after this change, a real build job, the installed release build.
-- Seen on the way: [T-146](../open/T-146-codex-member-without-tools.md), a Codex member at Low effort giving up without reading anything.
+- Seen on the way: [T-146](T-146-codex-member-without-tools.md), a Codex member at Low effort giving up without reading anything.
 
 ## Closed
 Merged in [PR 135](https://github.com/Oralino/Central-Hub/pull/135). Commits:
