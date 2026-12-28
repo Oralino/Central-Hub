@@ -1025,3 +1025,119 @@ fn github_accounts_are_names_only_and_old_settings_files_load() {
         assert!(validate_settings(&s).is_err(), "{bad:?}");
     }
 }
+
+/// `rosters.json` with a member on a provider only a newer Central knows, and a roster made of
+/// nothing else.
+fn rosters_from_a_newer_version() -> serde_json::Value {
+    let member = |id: &str, provider: &str| {
+        serde_json::json!({"id": id, "role": "Coder", "provider": provider, "model": "m",
+            "harness": "native", "count": 1})
+    };
+    serde_json::json!({"version": 1, "presets": [
+        {"id": "team", "name": "Team", "builtIn": false,
+            "agents": [member("a", "ollama"), member("new", "futureProvider"), member("b", "codex")]},
+        {"id": "future", "name": "Future", "builtIn": false,
+            "agents": [member("x", "futureProvider")]}
+    ]})
+}
+
+fn write_json(path: &std::path::Path, value: &serde_json::Value) {
+    std::fs::write(path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
+}
+
+fn read_json(path: &std::path::Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// T-202: one unknown member used to take every roster with it.
+#[test]
+fn members_from_a_newer_version_are_kept_and_the_rest_stays_usable() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("rosters.json");
+    let before = rosters_from_a_newer_version();
+    write_json(&path, &before);
+    let store = StoreState::new(dir.path().to_path_buf());
+    assert!(bad_copies(dir.path(), "rosters.json").is_empty());
+    let mut team = store.get_roster("team").unwrap();
+    let ids = |r: &RosterPreset| r.agents.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&team), ["a", "b"]);
+    assert!(store.get_roster("future").is_none());
+
+    // A save keeps what isn't shown, in its place.
+    team.name = "Renamed".into();
+    store.save_roster(team).unwrap();
+    let after = read_json(&path);
+    assert_eq!(after["presets"][0]["name"], "Renamed");
+    assert_eq!(
+        after["presets"][0]["agents"][1],
+        before["presets"][0]["agents"][1]
+    );
+    assert_eq!(after["presets"][1], before["presets"][1]);
+    assert!(store.save_roster(sample_preset("future", "Mine")).is_err());
+
+    // A new member that gets the hidden one's id doesn't push it out.
+    let mut team = store.get_roster("team").unwrap();
+    team.agents.push(sample_agent("new"));
+    store.save_roster(team).unwrap();
+    let agents = read_json(&path)["presets"][0]["agents"].clone();
+    let ids: Vec<_> = agents
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| &a["id"])
+        .collect();
+    assert_eq!(ids, ["a", "new-2", "b", "new"]);
+    assert_eq!(agents[1]["provider"], "futureProvider");
+
+    // A roster with hidden members has room only for the rest.
+    let mut full = store.get_roster("team").unwrap();
+    full.agents = (0..model::MAX_AGENTS_PER_ROSTER)
+        .map(|i| sample_agent(&format!("m{i}")))
+        .collect();
+    assert!(store.save_roster(full).unwrap_err().contains("newer"));
+
+    // Deleting a roster takes its hidden members along; the unknown roster stays.
+    store.delete_roster("team").unwrap();
+    let after = read_json(&path);
+    assert_eq!(after["presets"].as_array().unwrap().len(), 1);
+    assert_eq!(after["presets"][0]["id"], "future");
+}
+
+/// T-202: what an older version set aside comes back, but only the newest copy and only when
+/// there are no rosters now.
+#[test]
+fn rosters_an_older_version_set_aside_come_back() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("rosters.json");
+    let aside = |ms: u64| dir.path().join(format!("rosters.json.{ms}.bad"));
+    write_json(&aside(1000), &rosters_from_a_newer_version());
+    let store = StoreState::new(dir.path().to_path_buf());
+    assert!(store.get_roster("team").is_some());
+    assert_eq!(read_json(&path), rosters_from_a_newer_version());
+    assert!(aside(1000).exists());
+
+    // Rosters that are there win, also an empty list.
+    store.delete_roster("team").unwrap();
+    let store = StoreState::new(dir.path().to_path_buf());
+    assert!(store.get_roster("team").is_none());
+
+    // The newest copy is really corrupt: an older one isn't taken in its place.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(aside(2000), b"{ not json").unwrap();
+    let store = StoreState::new(dir.path().to_path_buf());
+    assert_eq!(store.list_rosters().len(), 1);
+    assert!(!path.exists());
+}
+
+/// T-202: a later file format is left alone, and never saved over.
+#[test]
+fn a_later_rosters_format_is_not_touched() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("rosters.json");
+    let later = serde_json::json!({"version": 2, "presets": {"another": "shape"}});
+    write_json(&path, &later);
+    let store = StoreState::new(dir.path().to_path_buf());
+    assert!(store.save_roster(sample_preset("mine", "Mine")).is_err());
+    assert_eq!(read_json(&path), later);
+    assert!(bad_copies(dir.path(), "rosters.json").is_empty());
+}
