@@ -16,6 +16,9 @@ The owner adds keys for API providers (Groq, Google AI Studio, OpenRouter and ma
 - **Models are asked for live** from each provider's `/models`, not hard-coded, so the catalog only holds names, addresses and links and goes stale slowly.
 - Rejected: one adapter per product (same work many times); passing keys to Claude Code directly (most providers don't speak its format).
 
+### Screen (mockup, waiting for the owner's OK)
+Its own page, a sidebar row between Extensions and Usage, laid out like Extensions (the Settings window is too small for list, details and menu). [Provider added](../../../design/mockups/api-providers-added.png), [not added](../../../design/mockups/api-providers-new.png), [Auto order](../../../design/mockups/api-providers-auto.png), [model menu](../../../design/mockups/api-providers-menu.png); source `api-providers.js` beside them. It adds to the design below: a switch per model, keys that can be reordered, and Auto as an ordered list of models (provider plus model, each with a switch) instead of the provider order.
+
 ### Modules (`src-tauri/src/routing/`)
 | File | Owns |
 |---|---|
