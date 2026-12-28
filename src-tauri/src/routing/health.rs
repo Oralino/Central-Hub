@@ -1,16 +1,18 @@
 //! What the router knows about each key and provider right now (T-193): whether a key works, how
-//! long it rests after an error, and the model lists with their cache. All in memory: after a
-//! restart every key is unchecked again. Keys are named by entry and key id, never by value.
+//! long it rests after an error, and the model lists with their cache. In memory, except the rests
+//! (`<app data>/api-rests.json`): after a restart every key is unchecked again, but a model that
+//! was silent or out of quota isn't tried before its time. Keys are named by entry and key id, never by value.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::route::Failure;
 use crate::providers::now_ms;
+use crate::store::io::JsonFile;
 
 /// First rest after a 429 without `Retry-After`; doubled on each one in a row.
 const FIRST_REST: Duration = Duration::from_secs(60);
@@ -153,14 +155,78 @@ impl List {
 /// By entry, key and model; an empty model is the key itself. A model's slot only rests.
 type SlotMap = HashMap<(String, String, String), Slot>;
 
+/// A rest as it is saved: names and a reason, no secrets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Rest {
+    entry: String,
+    key: String,
+    model: String,
+    until: u64,
+    why: String,
+}
+
 /// Keyless providers have one slot with an empty key id.
 #[derive(Default)]
 pub struct Health {
+    /// Where the rests are kept, with the ones last written; None in tests of this file.
+    file: Option<(JsonFile, Mutex<Vec<Rest>>)>,
     slots: Mutex<SlotMap>,
     lists: Mutex<HashMap<String, List>>,
 }
 
 impl Health {
+    /// Opens the saved rests. Called by `Router::new`.
+    pub fn load(data_dir: &std::path::Path) -> Self {
+        let (file, mut rests) = JsonFile::open::<Vec<Rest>>(data_dir.join("api-rests.json"));
+        let now = now_ms();
+        let latest = now + LONGEST_TOLD.as_millis() as u64;
+        // A time further away than any rest is a clock that was wrong.
+        rests.retain(|r| r.until > now && r.until <= latest);
+        let slots = rests.iter().map(|r| {
+            let slot = Slot {
+                rest_until: r.until,
+                rest_why: r.why.clone(),
+                ..Slot::default()
+            };
+            ((r.entry.clone(), r.key.clone(), r.model.clone()), slot)
+        });
+        Self {
+            slots: Mutex::new(slots.collect()),
+            lists: Mutex::default(),
+            file: Some((file, Mutex::new(rests))),
+        }
+    }
+
+    /// Writes the rests when they changed. Called after every change that can start or end one;
+    /// the lock on the last written ones keeps an older state from landing on a newer one.
+    fn save_rests(&self) {
+        let Some((file, written)) = &self.file else {
+            return;
+        };
+        let mut written = written.lock().unwrap_or_else(|e| e.into_inner());
+        let now = now_ms();
+        let mut rests: Vec<Rest> = self
+            .slots()
+            .iter()
+            .filter(|(_, s)| s.rest_until > now)
+            .map(|((entry, key, model), s)| Rest {
+                entry: entry.clone(),
+                key: key.clone(),
+                model: model.clone(),
+                until: s.rest_until,
+                why: s.rest_why.clone(),
+            })
+            .collect();
+        rests.sort_by(|a, b| (&a.entry, &a.key, &a.model).cmp(&(&b.entry, &b.key, &b.model)));
+        // One that ran out meanwhile is no reason to write.
+        written.retain(|r| r.until > now);
+        if *written != rests {
+            // A failed save only costs one more try of a resting model after a restart.
+            let _ = file.save(&rests);
+            *written = rests;
+        }
+    }
+
     fn slots(&self) -> MutexGuard<'_, SlotMap> {
         self.slots.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -203,8 +269,14 @@ impl Health {
             .entry((entry.to_string(), key.to_string(), model.to_string()))
             .or_default();
         let before = slot.status(now);
+        let rested = slot.rest_until;
         f(slot, now);
         let after = slot.status(now);
+        let rest_changed = slot.rest_until != rested;
+        drop(slots);
+        if rest_changed {
+            self.save_rests();
+        }
         (before.state, before.detail, before.retry_at)
             != (after.state, after.detail, after.retry_at)
     }
@@ -227,6 +299,9 @@ impl Health {
             .slots()
             .remove(&(entry.to_string(), key.to_string(), model.to_string()))
             .is_some_and(|s| s.rest_until > now_ms());
+        if rested {
+            self.save_rests();
+        }
         self.worked(entry, key) || rested
     }
 
@@ -288,11 +363,13 @@ impl Health {
     /// Back to unchecked: the key was edited or is being checked.
     pub fn reset(&self, entry: &str, key: &str) {
         self.slots().retain(|(e, k, _), _| e != entry || k != key);
+        self.save_rests();
     }
 
     /// Drops everything about a removed provider.
     pub fn forget(&self, entry: &str) {
         self.slots().retain(|(e, _, _), _| e != entry);
+        self.save_rests();
         self.invalidate(entry);
         if let Some(list) = self.lists().get_mut(entry) {
             list.models = None;
@@ -496,6 +573,27 @@ mod tests {
         h.worked("e", "k");
         h.record("e", "k", "", &Failure::Limited(None));
         assert!(rest_of(&h) <= 60_000);
+    }
+
+    #[test]
+    fn rests_outlive_a_restart_and_end_with_an_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = Health::load(dir.path());
+        h.record("e", "k", "m", &Failure::Silent(Duration::from_secs(45)));
+        h.record("e", "k", "n", &Failure::Limited(None));
+        let again = Health::load(dir.path());
+        let status = again.model_status("e", "k", "m");
+        assert_eq!(status.state, State::Limited);
+        assert_eq!(status.retry_at, h.model_status("e", "k", "m").retry_at);
+        assert!(status.detail.unwrap().contains("said nothing"));
+        assert_eq!(again.status("e", "k").state, State::Unchecked);
+        again.model_worked("e", "k", "m");
+        let third = Health::load(dir.path());
+        assert_ne!(third.model_status("e", "k", "m").state, State::Limited);
+        assert_eq!(third.model_status("e", "k", "n").state, State::Limited);
+        third.forget("e");
+        let last = Health::load(dir.path());
+        assert_ne!(last.model_status("e", "k", "n").state, State::Limited);
     }
 
     #[test]

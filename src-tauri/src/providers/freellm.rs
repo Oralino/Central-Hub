@@ -295,6 +295,7 @@ impl Provider for FreeLlmProvider {
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancel_slot = Arc::new(CancelSlot::default());
+        let answers = self.relay.as_ref().and_then(|lease| lease.log());
 
         let token = match &self.relay {
             Some(lease) => Some(SecretString::new(lease.token.clone())),
@@ -410,6 +411,7 @@ impl Provider for FreeLlmProvider {
                 cancel_slot.abort();
             }),
         )
+        .with_answers(answers)
     }
 }
 

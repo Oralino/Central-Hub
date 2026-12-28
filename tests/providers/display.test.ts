@@ -21,6 +21,10 @@ import {
   parseRouterModel,
   quotaMetricDisplay,
   quotaSinceMs,
+  budgetNote,
+  budgetRowName,
+  budgetRowText,
+  budgetTotal,
   quotaSummary,
   rankingHeadline,
   rankingRowState,
@@ -30,6 +34,7 @@ import type {
   AutoItemView,
   EntryView,
   KeyView,
+  QuotaBudgetRow,
   QuotaEntryView,
   QuotaLimit,
   RankingRow,
@@ -200,8 +205,6 @@ describe("providers display helpers", () => {
 
     const empty = quotaSummary([entry({ id: "a" })], "today");
     assert.equal(empty.title, "Nothing used today");
-    assert.equal(empty.totals.tokens, null);
-    assert.equal(empty.totals.requests, null);
 
     const entries: QuotaEntryView[] = [
       entry({ id: "google", requests: 148, tokens: 410_000, perModel: true }),
@@ -230,18 +233,46 @@ describe("providers display helpers", () => {
 
     const today = quotaSummary(entries, "today");
     assert.equal(today.title, "1.2M tokens used today");
-    assert.equal(
-      today.detail,
-      "409 requests over 5 providers. About 1.9M tokens and 3,160 requests are left with the providers that give a limit.",
-    );
-    assert.deepEqual(today.totals.tokens, { used: 772_000, limit: 2_700_000, providers: 3, exhausted: false });
-    assert.deepEqual(today.totals.requests, { used: 240, limit: 3_400, providers: 2, exhausted: false });
+    assert.equal(today.detail, "409 requests over 5 providers.");
 
     const thirtyDays = quotaSummary(entries, "30d");
     assert.equal(thirtyDays.title, "1.2M tokens used in 30 days");
     assert.equal(thirtyDays.detail, "409 requests over 5 providers.");
-    assert.equal(thirtyDays.totals.tokens, null);
-    assert.equal(thirtyDays.totals.requests, null);
+  });
+
+  it("adds up the tokens left and says what they rest on", () => {
+    const row = (over: Partial<QuotaBudgetRow>): QuotaBudgetRow => ({
+      entryId: "groq",
+      entryName: "Groq",
+      covers: { model: "gpt-oss-20b" },
+      today: { used: 15_000, left: 185_000 },
+      month: { used: 15_000, left: 785_000 },
+      basis: "published",
+      requests: { used: 5, left: 95 },
+      backAt: null,
+      ...over,
+    });
+    const known = row({});
+    const guess = row({ covers: "freeModels", basis: "estimate", today: { used: 1_000, left: 49_000 } });
+    const spent = row({ covers: "key", basis: "estimate", today: { used: 184_000, left: 0 }, backAt: 1 });
+    assert.deepEqual(budgetTotal([known, spent], "today"), {
+      lead: "185k tokens left",
+      rest: "48% of 384k, 199k used",
+    });
+    assert.equal(budgetTotal([known, guess], "today").lead, "About 234k tokens left");
+    assert.equal(budgetTotal([known], "month").lead, "About 785k tokens left");
+    assert.match(budgetTotal([row({ today: { used: 1, left: 999_999 } })], "today").rest, /^over 99% of 1M/);
+    assert.deepEqual([known, guess, spent].map(budgetRowName), ["gpt-oss-20b", "All free models", "All models"]);
+    assert.deepEqual(budgetRowText(known, "today", 0), {
+      left: "185k of 200k",
+      requests: "95 of 100 requests",
+      usedUp: "",
+    });
+    assert.equal(budgetRowText(guess, "today", 0).left, "about 49k of 50k");
+    assert.match(budgetRowText(spent, "today", 0).usedUp, /^Used up, back at /);
+    assert.equal(budgetRowText(known, "month", 0).requests, "");
+    const note = budgetNote({ rows: [known, guess], unknown: 1, notInPlan: 3, checked: "2026-12-28" });
+    assert.match(note, /checked Dec 28, 2026\. "About" is .* 1 more model has .* 3 aren't in your plan\.$/);
   });
 
   it("validates, merges and formats owner limits without middle dots", () => {

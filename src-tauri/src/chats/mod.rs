@@ -4,6 +4,7 @@
 //! The Tauri commands below are called by `src/chats/api.ts`.
 
 pub mod agy_history;
+pub mod answers;
 pub mod antigravity;
 pub mod archives;
 pub mod backends;
@@ -58,6 +59,8 @@ pub struct ChatsState {
     /// Hub-side archived chat keys (T-050), kept in `<app data>/chat-archives.json`.
     pub archives: archives::ArchiveStore,
     pub names: names::NameStore,
+    /// Who answered each reply on Central API (T-195), kept in `<app data>/chat-answers.json`.
+    pub answers: answers::AnswerStore,
     /// Background worker queue updating chat handoffs (T-046).
     pub handoffs: handoff::HandoffManager,
     /// `<app data>/worktrees`: build-job workers run in `hub` (`workspace::JobWorkspace`), an
@@ -107,6 +110,7 @@ impl ChatsState {
             worktrees: worktrees::WorktreeStore::load(data_dir),
             archives: archives::ArchiveStore::load(data_dir),
             names: names::NameStore::load(data_dir),
+            answers: answers::AnswerStore::load(data_dir),
             handoffs: handoff::HandoffManager::new(),
             worktrees_root: data_dir.join("worktrees"),
         }
@@ -887,6 +891,7 @@ impl ChatsState {
                 transcript.effort = seg.effort;
             }
         }
+        self.answers.mark(tool, id, &mut transcript.messages);
         transcript.truncated = transcript.hidden > 0;
         Ok(transcript)
     }
@@ -932,12 +937,16 @@ impl ChatsState {
                     detail: None,
                     at_ms: None,
                     denied: false,
+                    answered: None,
                 });
             }
 
             let key = (seg.tool, seg.chat_id.clone());
             if !cache.contains_key(&key) {
-                let loaded = self.read_raw_messages(seg.tool, &seg.chat_id).ok();
+                let mut loaded = self.read_raw_messages(seg.tool, &seg.chat_id).ok();
+                if let Some((raw, _)) = &mut loaded {
+                    self.answers.mark(seg.tool, &seg.chat_id, raw);
+                }
                 cache.insert(key.clone(), loaded);
             }
             let Some((raw, _)) = cache[&key].as_ref() else {

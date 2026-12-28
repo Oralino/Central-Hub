@@ -131,6 +131,17 @@ export interface Message {
   denied?: boolean;
   /** When a user message was sent (ms), when the history keeps it (T-149). */
   atMs?: number;
+  /** Which model wrote this reply, on Central API (T-195). */
+  answered?: AnsweredBy;
+}
+
+/** The model behind a Central API reply, and the ones asked before it. Mirrors routing/answers.rs. */
+export interface AnsweredBy {
+  entryId: string;
+  entryName: string;
+  model: string;
+  /** `why` follows the name: "said nothing for 45 seconds". */
+  tried?: { model: string; why: string }[];
 }
 
 export interface Transcript {
@@ -341,6 +352,8 @@ export type ProviderEvent =
   | ({ kind: "usage" } & Usage)
   | { kind: "billing"; api_key: boolean }
   | { kind: "cost"; total_usd: number; session_total: boolean }
+  // Which model wrote the reply, just before "done" (T-195).
+  | ({ kind: "answered" } & AnsweredBy)
   | { kind: "notice"; text: string }
   | { kind: "tasks"; tasks: PlanTask[] }
   // The live background tasks, the whole list each time; may arrive after "done" (T-055).

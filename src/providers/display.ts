@@ -9,6 +9,8 @@ import type {
   KeyView,
   OwnLimit,
   ProviderState,
+  QuotaBudget,
+  QuotaBudgetRow,
   QuotaEntryView,
   QuotaLimit,
   RankingRow,
@@ -169,12 +171,12 @@ export function rankingWeightsNote(mode: "best" | "fastest"): string {
     " Quality is from Artificial Analysis tests, else Design Arena votes, both in OpenRouter's public model list.";
   if (mode === "fastest") {
     return (
-      "Score combines public quality (15%), your reliability (25%) and speed (60%) over the last 7 days, reduced below 20% quota left." +
+      "Score combines public quality (15%), your reliability (25%) and speed (60%) over the last 7 days, reduced for models that often fail or have less than 20% quota left." +
       source
     );
   }
   return (
-    "Score combines public quality (50%), your reliability (30%) and speed (20%) over the last 7 days, reduced below 20% quota left." +
+    "Score combines public quality (50%), your reliability (30%) and speed (20%) over the last 7 days, reduced for models that often fail or have less than 20% quota left." +
     source
   );
 }
@@ -321,58 +323,21 @@ export function quotaMetricDisplay(
   return { lead: fmt(count), rest: `${unitFor(count)}, ${reason}`, exhaustedText: "", bar: null };
 }
 
-export interface QuotaTotalBar {
-  used: number;
-  limit: number;
-  providers: number;
-  exhausted: boolean;
-}
-
 export interface QuotaSummary {
   title: string;
   detail: string;
-  totals: {
-    tokens: QuotaTotalBar | null;
-    requests: QuotaTotalBar | null;
-  };
 }
 
-/**
- * Computes the Quota tab's headline, remaining-quota sentence and combined Tokens/Requests bars.
- * Only provider rows with a positive limit contribute to the totals and remaining counts on Today.
- */
+/** The Quota tab's headline and the sentence under it; what is left is `QuotaBudget`'s. */
 export function quotaSummary(entries: readonly QuotaEntryView[], range: QuotaRange): QuotaSummary {
   let totalTokens = 0;
   let totalRequests = 0;
   let usedProviders = 0;
 
-  let tokUsed = 0;
-  let tokLimit = 0;
-  let tokLeft = 0;
-  let tokProviders = 0;
-
-  let reqUsed = 0;
-  let reqLimit = 0;
-  let reqLeft = 0;
-  let reqProviders = 0;
-
   for (const e of entries) {
     totalTokens += e.tokens;
     totalRequests += e.requests;
     if (e.requests > 0 || e.tokens > 0) usedProviders++;
-
-    if (e.tokenLimit && e.tokenLimit.limit > 0) {
-      tokUsed += e.tokenLimit.used;
-      tokLimit += e.tokenLimit.limit;
-      tokLeft += Math.max(0, e.tokenLimit.limit - e.tokenLimit.used);
-      tokProviders++;
-    }
-    if (e.requestLimit && e.requestLimit.limit > 0) {
-      reqUsed += e.requestLimit.used;
-      reqLimit += e.requestLimit.limit;
-      reqLeft += Math.max(0, e.requestLimit.limit - e.requestLimit.used);
-      reqProviders++;
-    }
   }
 
   const periodWord = range === "today" ? "today" : "in 30 days";
@@ -388,29 +353,6 @@ export function quotaSummary(entries: readonly QuotaEntryView[], range: QuotaRan
     );
   }
 
-  const tokensTotal: QuotaTotalBar | null =
-    range === "today" && tokProviders > 0
-      ? { used: tokUsed, limit: tokLimit, providers: tokProviders, exhausted: tokUsed >= tokLimit }
-      : null;
-  const requestsTotal: QuotaTotalBar | null =
-    range === "today" && reqProviders > 0
-      ? { used: reqUsed, limit: reqLimit, providers: reqProviders, exhausted: reqUsed >= reqLimit }
-      : null;
-
-  if (tokensTotal && requestsTotal) {
-    parts.push(
-      `About ${formatQuotaTokens(tokLeft)} ${tokLeft === 1 ? "token" : "tokens"} and ${formatQuotaCount(reqLeft)} ${reqLeft === 1 ? "request" : "requests"} are left with the providers that give a limit.`,
-    );
-  } else if (tokensTotal) {
-    parts.push(
-      `About ${formatQuotaTokens(tokLeft)} ${tokLeft === 1 ? "token" : "tokens"} ${tokLeft === 1 ? "is" : "are"} left with the providers that give a limit.`,
-    );
-  } else if (requestsTotal) {
-    parts.push(
-      `About ${formatQuotaCount(reqLeft)} ${reqLeft === 1 ? "request" : "requests"} ${reqLeft === 1 ? "is" : "are"} left with the providers that give a limit.`,
-    );
-  }
-
   if (parts.length === 0) {
     parts.push("Requests and tokens show up here once you use an API provider.");
   }
@@ -418,7 +360,6 @@ export function quotaSummary(entries: readonly QuotaEntryView[], range: QuotaRan
   return {
     title,
     detail: parts.join(" "),
-    totals: { tokens: tokensTotal, requests: requestsTotal },
   };
 }
 
@@ -458,4 +399,71 @@ export function formatOwnLimitSummary(limit: OwnLimit): string {
     parts.push(`${formatQuotaTokens(limit.tokens)} ${limit.tokens === 1 ? "token" : "tokens"}/day`);
   }
   return parts.join(", ");
+}
+
+export type BudgetPeriod = "today" | "month";
+
+/** What a budget row stands for. */
+export function budgetRowName(row: Pick<QuotaBudgetRow, "covers">): string {
+  if (row.covers === "freeModels") return "All free models";
+  return row.covers === "key" ? "All models" : row.covers.model;
+}
+
+/** The headline of the tokens left: "576k tokens left", "73% of 785k, 209k used". */
+export function budgetTotal(rows: readonly QuotaBudgetRow[], period: BudgetPeriod): { lead: string; rest: string } {
+  const used = rows.reduce((n, r) => n + r[period].used, 0);
+  const left = rows.reduce((n, r) => n + r[period].left, 0);
+  const all = used + left;
+  // An estimate anywhere makes the sum one; so does counting the days to come.
+  const about = left > 0 && (period === "month" || rows.some((r) => r.basis === "estimate" && r[period].left > 0));
+  // Never "100%" once something was used, nor "0%" while something is left.
+  const exact = all > 0 ? (100 * left) / all : 0;
+  const pct = left > 0 && exact < 1 ? "under 1" : used > 0 && exact > 99 ? "over 99" : String(Math.round(exact));
+  return {
+    lead: `${about ? "About " : ""}${formatQuotaTokens(left)} ${left === 1 ? "token" : "tokens"} left`,
+    rest: `${pct}% of ${formatQuotaTokens(all)}, ${formatQuotaTokens(used)} used`,
+  };
+}
+
+/** The amounts of one budget row. */
+export function budgetRowText(
+  row: QuotaBudgetRow,
+  period: BudgetPeriod,
+  now: number,
+): { left: string; requests: string; usedUp: string } {
+  if (period === "today" && row[period].left === 0) {
+    const back = formatResetTime(row.backAt, now);
+    return { left: "", requests: "", usedUp: back ? `Used up, back at ${back}` : "Used up" };
+  }
+  const { used, left } = row[period];
+  const about = row.basis === "estimate" ? "about " : "";
+  const r = period === "today" ? row.requests : null;
+  return {
+    left: `${about}${formatQuotaTokens(left)} of ${formatQuotaTokens(used + left)}`,
+    requests: r ? `${formatQuotaCount(r.left)} of ${formatQuotaCount(r.used + r.left)} requests` : "",
+    usedUp: "",
+  };
+}
+
+/** Where the numbers come from and what they leave out. */
+export function budgetNote(budget: QuotaBudget): string {
+  const has = (basis: QuotaBudgetRow["basis"]) => budget.rows.some((r) => r.basis === basis);
+  const parts: string[] = [];
+  if (has("published")) {
+    const date = new Date(`${budget.checked}T12:00:00`);
+    const day = Number.isNaN(date.getTime())
+      ? budget.checked
+      : date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    parts.push(`Limits a provider hasn't told Central are from its own page, checked ${day}.`);
+  }
+  if (has("estimate")) parts.push('"About" is the requests left times what you use per request.');
+  if (budget.unknown > 0)
+    parts.push(
+      budget.unknown === 1
+        ? "1 more model has no known limit and isn't counted."
+        : `${formatQuotaCount(budget.unknown)} more models have no known limit and aren't counted.`,
+    );
+  if (budget.notInPlan > 0)
+    parts.push(budget.notInPlan === 1 ? "1 isn't in your plan." : `${budget.notInPlan} aren't in your plan.`);
+  return parts.join(" ");
 }

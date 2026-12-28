@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- T-195 mockup: the line under a Central API reply that names the model that answered. Picture: central-api-answered-by.png -->
+<html class="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="../brand/tokens.css">
+<style>
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 Geist,"Segoe UI",sans-serif;width:1100px}
+main{width:760px;margin:0 auto;padding:26px 0}
+.k{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted);margin:26px 0 12px;border-bottom:1px solid var(--line);padding-bottom:6px}.k:first-child{margin-top:0}
+.u{margin-left:auto;width:max-content;max-width:480px;background:var(--surface-raised);border-radius:14px;padding:8px 14px}
+.a{margin:14px 0 8px}
+.by{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-muted)}.by img{width:14px;height:14px}.by code{font-family:"Geist Mono",Consolas,monospace;color:var(--text-secondary)}
+.by u{text-decoration-style:dotted;text-underline-offset:3px}
+.tip{margin:8px 0 0 200px;width:max-content;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:8px;padding:8px 12px;font-size:12px;color:var(--text-secondary)}.tip code{font-family:"Geist Mono",Consolas,monospace;color:var(--text)}
+</style></head><body><main>
+<div class="k">First model answered</div>
+<div class="u">What is 6 times 7?</div><div class="a">42</div>
+<div class="by"><img src="../brand/providers/google.svg"><span>Answered by <code>gemini-flash-lite-latest</code></span></div>
+<div class="k">One model was skipped</div>
+<div class="u">which model are you currently</div><div class="a">I'm gemini-flash-lite-latest from Google AI Studio.</div>
+<div class="by"><img src="../brand/providers/google.svg"><span>Answered by <code>gemini-flash-lite-latest</code>, after <code>gemini-4-hydrogen</code> said nothing for 45 seconds</span></div>
+<div class="k">Several were skipped (details on hover or focus)</div>
+<div class="u">Read calc.py and say what is wrong with it.</div><div class="a">add(a, b) subtracts instead of adding.</div>
+<div class="by"><img src="../brand/providers/google.svg"><span>Answered by <code>gemini-helium</code>, after <u>3 others didn't answer</u></span></div>
+<div class="tip"><code>gemini-4-hydrogen</code> said nothing for 45 seconds<br><code>gemini-4-argon</code> was overloaded<br><code>gemini-3.7-flash</code> was overloaded</div>
+</main></body></html>

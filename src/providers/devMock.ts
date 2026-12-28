@@ -17,6 +17,8 @@ import type {
   OwnLimit,
   ProviderModel,
   ProviderState,
+  QuotaBudget,
+  QuotaBudgetRow,
   QuotaEntryView,
   QuotaKeyView,
   QuotaLimit,
@@ -713,16 +715,14 @@ function defaultModelsFor(id: string): ProviderModel[] {
 /** Builds the `router` LocalSource for `src/chats/devMock.ts` from the live mock state. */
 export function mockRouterSource(): LocalSource {
   const activeEntries = mockEntries.filter((e) => e.enabled && e.state !== "off");
-  const nextModel =
-    mockRoutingMode === "order"
-      ? (buildAutoViews().find((a) => a.next)?.model ?? null)
-      : (buildMockRankingRows(mockRoutingMode).find((r) => r.next)?.model ?? null);
   const models: LocalSource["models"] = [];
   const modelDetails: Record<string, string> = {};
 
   if (activeEntries.length > 0) {
     models.push({ id: "auto", label: "Central API", efforts: [] });
-    if (nextModel) modelDetails.auto = `now ${nextModel}`;
+    modelDetails.auto = { best: "Auto: best model", fastest: "Auto: fastest model", order: "Auto: my order" }[
+      mockRoutingMode
+    ];
   }
 
   for (const entry of activeEntries) {
@@ -1298,11 +1298,45 @@ function buildMockQuotaEntry(entry: EntryView, scale: number, currentNow: number
   };
 }
 
+/** One row of each kind: told, published, estimated, shared and used up. */
+function mockBudget(currentNow: number): QuotaBudget {
+  const row = (
+    entryId: string,
+    entryName: string,
+    covers: QuotaBudgetRow["covers"],
+    basis: QuotaBudgetRow["basis"],
+    used: number,
+    left: number,
+    requests: QuotaBudgetRow["requests"] = null,
+  ): QuotaBudgetRow => ({
+    entryId,
+    entryName,
+    covers,
+    basis,
+    today: { used, left },
+    month: { used: used * 9, left: left + 12 * (used + left) },
+    requests,
+    backAt: left === 0 ? currentNow + 5 * HOUR_MS : null,
+  });
+  return {
+    rows: [
+      row("cerebras", "Cerebras", { model: "qwen-3.5-480b" }, "provider", 410_000, 590_000),
+      row("groq", "Groq", { model: "openai/gpt-oss-120b" }, "published", 7_600, 192_400, { used: 3, left: 97 }),
+      row("openrouter", "OpenRouter", "freeModels", "estimate", 2_700, 44_100, { used: 1, left: 49 }),
+      row("google", "Google AI Studio", { model: "gemini-3.5-flash" }, "estimate", 184_000, 0, { used: 20, left: 0 }),
+    ],
+    unknown: 31,
+    notInPlan: 3,
+    checked: "2026-12-28",
+  };
+}
+
 export const apiQuota = (sinceMs: number): Promise<ApiQuotaSnapshot> => {
   const currentNow = Date.now();
   const isMultiDay = currentNow - sinceMs > 2 * DAY_MS;
   const scale = isMultiDay ? 12 : 1;
-  return pause(clone({ entries: mockEntries.map((e) => buildMockQuotaEntry(e, scale, currentNow)) }));
+  const entries = mockEntries.map((e) => buildMockQuotaEntry(e, scale, currentNow));
+  return pause(clone({ entries, budget: mockBudget(currentNow) }));
 };
 
 export const setApiLimits = (id: string, limits: OwnLimit[]): Promise<void> => {

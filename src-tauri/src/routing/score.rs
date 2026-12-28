@@ -22,6 +22,9 @@ const HALF_LIFE_DAYS: f64 = 2.0;
 /// An unmeasured model's reliability and speed, and how many requests that guess weighs.
 const START_RELIABILITY: f64 = 0.7;
 const START_SPEED: f64 = 0.5;
+/// Below this reliability the whole score falls with it, so a good public result can't keep a
+/// model that mostly fails near the top.
+const LOW_RELIABILITY: f64 = 0.6;
 const START_WEIGHT: f64 = 3.0;
 /// The quality of a model without a public score: below the middle, so a tested one goes first.
 const UNKNOWN_QUALITY: f64 = 0.2;
@@ -319,7 +322,7 @@ impl Scores {
                     quality,
                     reliability: reliability.1.then_some(reliability.0),
                     speed: speed.1.then_some(speed.0),
-                    total: total * quota,
+                    total: total * quota * (reliability.0 / LOW_RELIABILITY).min(1.0),
                 }
             })
             .collect()
@@ -696,6 +699,23 @@ mod tests {
         assert!(later[1].total > now[1].total);
         let old = s.scores(Mode::Best, &both, false, NOW + 9 * DAY_MS);
         assert_eq!(old[1], fresh[1]);
+    }
+
+    /// Eight failures in a row (as `gemini-4-argon` had) outweigh the best public result; one
+    /// doesn't.
+    #[test]
+    fn a_model_that_keeps_failing_falls_below_an_unknown_one() {
+        let (_dir, s) = scores();
+        s.learn_quality(&list(), NOW);
+        let o = [option("x", "top"), option("e", "unknown")];
+        s.failed("x", "top", NOW);
+        let once = s.scores(Mode::Best, &o, false, NOW);
+        assert!(once[0].total > once[1].total);
+        for _ in 0..7 {
+            s.failed("x", "top", NOW);
+        }
+        let often = s.scores(Mode::Best, &o, false, NOW);
+        assert!(often[0].total < often[1].total / 1.5);
     }
 
     #[test]

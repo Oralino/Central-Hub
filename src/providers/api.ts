@@ -189,8 +189,39 @@ export interface QuotaEntryView {
   ownLimits: OwnLimit[];
 }
 
+/** Tokens (or requests) used and left. */
+export interface QuotaShare {
+  used: number;
+  left: number;
+}
+
+/** One limit with its tokens. Mirrors `BudgetRow` in routing/quota/budget.rs. */
+export interface QuotaBudgetRow {
+  entryId: string;
+  entryName: string;
+  /** One model, OpenRouter's free models together, or every model of the key. */
+  covers: { model: string } | "freeModels" | "key";
+  today: QuotaShare;
+  month: QuotaShare;
+  /** Told by the provider, set by the owner, from the provider's page, or estimated from requests. */
+  basis: "provider" | "owner" | "published" | "estimate";
+  requests: QuotaShare | null;
+  /** Used up until then. */
+  backAt: number | null;
+}
+
+export interface QuotaBudget {
+  rows: QuotaBudgetRow[];
+  /** Switched-on models without a known limit. */
+  unknown: number;
+  notInPlan: number;
+  /** When the limits from the providers' pages were checked, as a date. */
+  checked: string;
+}
+
 export interface ApiQuotaSnapshot {
   entries: QuotaEntryView[];
+  budget: QuotaBudget;
 }
 
 export const apiQuota = (sinceMs: number) => invoke<ApiQuotaSnapshot>("api_quota", { sinceMs });

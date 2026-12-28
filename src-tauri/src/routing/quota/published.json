@@ -1,0 +1,11 @@
+{
+  "checked": "2026-12-28",
+  "limits": [
+    { "provider": "groq", "source": "https://console.groq.com/docs/rate-limits", "model": "openai/gpt-oss-120b", "requests": 100, "tokens": 200000 },
+    { "provider": "groq", "source": "https://console.groq.com/docs/rate-limits", "model": "openai/gpt-oss-20b", "requests": 100, "tokens": 200000 },
+    { "provider": "groq", "source": "https://console.groq.com/docs/rate-limits", "model": "openai/gpt-oss-safeguard-20b", "requests": 100, "tokens": 200000 },
+    { "provider": "groq", "source": "https://console.groq.com/docs/rate-limits", "model": "qwen/qwen3.8-27b", "requests": 100, "tokens": 200000 },
+    { "provider": "sambanova", "source": "https://docs.sambanova.ai/docs/en/models/rate-limits", "model": "gpt-oss-120b", "requests": 20, "tokens": 200000 },
+    { "provider": "sambanova", "source": "https://docs.sambanova.ai/docs/en/models/rate-limits", "model": "gemma-4-31B-it", "requests": 20, "tokens": 200000 }
+  ]
+}

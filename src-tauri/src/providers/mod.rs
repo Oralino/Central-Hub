@@ -239,6 +239,8 @@ pub enum ProviderEvent {
         total_usd: f64,
         session_total: bool,
     },
+    /// Which model wrote the reply that ends now, on Central API (T-195). Just before `Done`.
+    Answered(crate::routing::answers::AnsweredBy),
     /// A line for the owner beside the reply, such as a cost limit warning (T-073).
     Notice {
         text: String,
@@ -496,6 +498,8 @@ pub struct RunningTask {
     control: Option<std::sync::Arc<process::Control>>,
     /// The Job Object the task's processes run in, when it runs a CLI (T-063: its RAM).
     job: Option<std::sync::Arc<process::Job>>,
+    /// Who answers it, when it runs on Central's API router (T-195).
+    answers: Option<crate::routing::answers::Log>,
 }
 
 impl RunningTask {
@@ -505,6 +509,7 @@ impl RunningTask {
             cancel,
             control: None,
             job: None,
+            answers: None,
         }
     }
 
@@ -519,6 +524,7 @@ impl RunningTask {
             cancel,
             control: Some(control),
             job: None,
+            answers: None,
         }
     }
 
@@ -537,6 +543,16 @@ impl RunningTask {
     /// The Job Object the task's processes run in, if any, for the RAM tracker (T-063).
     pub fn job(&self) -> Option<std::sync::Arc<process::Job>> {
         self.job.clone()
+    }
+
+    /// The same task, with the relay's notes on who answers it. Called where a run gets a token.
+    pub fn with_answers(mut self, log: Option<crate::routing::answers::Log>) -> Self {
+        self.answers = log;
+        self
+    }
+
+    pub fn answers(&self) -> Option<crate::routing::answers::Log> {
+        self.answers.clone()
     }
 
     /// The event stream and the stop function, for owners that keep them apart

@@ -12,6 +12,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod budget;
+
 use super::route::reset_value;
 use crate::store::io::JsonFile;
 

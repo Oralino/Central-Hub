@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- T-195 mockup: "Left today" on the Quota tab, with the owner's real numbers of 2026-12-27. Picture: central-api-quota-tokens.png -->
+<html class="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="../brand/tokens.css">
+<style>
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 Geist,"Segoe UI",sans-serif;width:1100px}
+header{display:flex;align-items:center;gap:16px;padding:16px 28px;border-bottom:1px solid var(--line)}
+h1{font-size:16px;margin:0}.seg{display:flex;border:1px solid var(--line);border-radius:12px;padding:3px;font-size:12px;color:var(--text-secondary)}
+.seg span{padding:4px 11px;border-radius:9px}.seg .on{background:var(--surface-raised);color:var(--text)}
+main{padding:22px 28px 26px}.big{font-size:21px}.mu{color:var(--text-muted);font-size:12px}
+.row{display:flex;justify-content:space-between;align-items:baseline}
+.box{border:1px solid var(--line);border-radius:12px;background:var(--surface-card);padding:16px 18px;margin:18px 0}
+.bar{display:flex;gap:2px;height:10px;margin:12px 0 14px}.bar i{display:block;border-radius:2px;background:linear-gradient(to right,var(--c) var(--l),var(--line-strong) var(--l))}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px 36px}
+.it{display:flex;align-items:center;gap:9px;font-size:12px}.it b{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.it img{width:14px;height:14px}.it span{font-family:"Geist Mono",Consolas,monospace;flex:1}.it em{font-style:normal;font-family:"Geist Mono",Consolas,monospace;color:var(--text-secondary)}
+.it small{color:var(--text-muted);font-size:12px;margin-left:8px}.red{color:var(--danger)!important}
+.p{display:grid;grid-template-columns:190px 1fr 1fr 16px;align-items:center;padding:13px 8px;border-top:1px solid var(--line);font-size:12px}
+.p div{display:flex;gap:10px;align-items:center}.p img{width:16px;height:16px}
+.g{--c:var(--chart-6)}.q{--c:var(--chart-3)}.o{--c:var(--chart-1)}
+</style></head><body>
+<header><h1>Central API</h1><div class="seg"><span>Providers</span><span>Routing</span><span class="on">Quota</span><span>Compression</span></div><span style="flex:1"></span><div class="seg"><span class="on">Today</span><span>30 days</span></div></header>
+<main><div class="big">514k tokens used today</div><div class="mu">50 requests over 3 providers.</div>
+<div class="box"><div class="row"><span style="font-weight:500">Left today</span><span class="mu"><span style="color:var(--text);font-weight:600;font-size:14px">About 576k tokens left</span>, 73% of 785k, <span style="color:var(--text)">209k</span> used</span></div>
+<div class="bar"><i class="q" style="flex:252000;--l:97%"></i><i class="q" style="flex:302060;--l:95%"></i><i class="o" style="flex:46887;--l:94%"></i><i class="g" style="flex:183948;--l:0%"></i></div>
+<div class="grid">
+<div class="it q"><b></b><img src="../brand/providers/groq-on-dark.svg"><span>openai/gpt-oss-120b</span><em>about 244k <small>97 of 100 requests</small></em></div>
+<div class="it q"><b></b><img src="../brand/providers/groq-on-dark.svg"><span>openai/gpt-oss-20b</span><em>about 287k <small>95 of 100 requests</small></em></div>
+<div class="it o"><b></b><img src="../brand/providers/openrouter-on-dark.svg"><span style="font-family:inherit">All free models</span><em>about 44k <small>49 of 50 requests</small></em></div>
+<div class="it g"><b></b><img src="../brand/providers/google.svg"><span>gemini-helium</span><em class="red">Used up, back at 3:00 AM</em></div>
+</div><div class="mu" style="margin-top:13px">Tokens are estimated from the requests left and what you use per request. 5 more models you used have no known limit and aren't counted. 3 aren't in your plan.</div></div>
+<div class="p"><div><img src="../brand/providers/google.svg">Google AI Studio</div><span>39 requests</span><span>489k tokens</span><span class="mu">›</span></div>
+<div class="p"><div><img src="../brand/providers/groq-on-dark.svg">Groq</div><span>8 requests</span><span>22.7k tokens</span><span class="mu">›</span></div>
+<div class="p"><div><img src="../brand/providers/openrouter-on-dark.svg">OpenRouter</div><span>1 of 50 requests</span><span>2.7k tokens</span><span class="mu">›</span></div>
+</main></body></html>

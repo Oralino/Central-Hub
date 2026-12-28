@@ -1,6 +1,7 @@
 //! Central's own API router (T-193): the owner's provider keys, Auto routing, and one local
 //! relay that chats, the tool loop, Claude Code and Codex talk to. Design: the T-193 ticket.
 
+pub mod answers;
 pub mod catalog;
 pub mod commands;
 pub mod compress;
@@ -71,7 +72,7 @@ impl Router {
     ) -> Arc<Router> {
         Arc::new(Router {
             store: store::Store::load(data_dir),
-            health: health::Health::default(),
+            health: health::Health::load(data_dir),
             quota: quota::Quota::load(data_dir),
             scores: score::Scores::load(data_dir),
             live: Default::default(),
@@ -394,9 +395,14 @@ impl Router {
             .map(|r| (r.entry_id, r.model))
     }
 
-    /// The model Auto would use now, by the provider's own name for it; for the picker's hint.
-    pub fn next_auto_model(&self) -> Option<String> {
-        Some(self.next_auto()?.1)
+    /// How Central API picks its model, for the picker's hint. Not the model it would use now: that
+    /// read as a fixed choice. Called by `chats::runs::current_local_sources`.
+    pub fn auto_hint(&self) -> &'static str {
+        match self.store.read().routing {
+            score::Mode::Best => "Auto: best model",
+            score::Mode::Fastest => "Auto: fastest model",
+            score::Mode::Order => "Auto: my order",
+        }
     }
 
     /// The listed window of a chat's model. For `auto` that of the model it would use now, as one
@@ -482,6 +488,13 @@ pub struct Lease {
     relay: Arc<relay::Relay>,
     pub base_url: String,
     pub token: String,
+}
+
+impl Lease {
+    /// The relay's notes on who answers this run.
+    pub fn log(&self) -> Option<answers::Log> {
+        self.relay.log(&self.token)
+    }
 }
 
 impl Drop for Lease {

@@ -6,16 +6,14 @@ import { Button, Callout, EmptyState, ExpandRow, Meter, ProviderMark } from "../
 import { errorText, type ApiQuotaSnapshot, type QuotaEntryView, type QuotaLimit } from "./api";
 import { api } from "./client";
 import {
-  formatQuotaCount,
-  formatQuotaTokens,
   formatResetTime,
   quotaMetricDisplay,
   quotaSinceMs,
   quotaSummary,
   type QuotaMetricKind,
   type QuotaRange,
-  type QuotaTotalBar,
 } from "./display";
+import { QuotaBudget } from "./QuotaBudget";
 import { QuotaLimitDialog } from "./QuotaLimitDialog";
 
 const POLL_MS = 15_000;
@@ -43,41 +41,6 @@ function QuotaMetricCell({
         {m.exhaustedText && <span className="font-medium text-danger">{m.exhaustedText}</span>}
       </div>
       {m.bar && <Meter value={m.bar.value} max={m.bar.max} warnAt={75} dangerAt={100} ariaLabel={m.bar.ariaLabel} />}
-    </div>
-  );
-}
-
-/** One combined total bar (Tokens or Requests) above the provider table on the Today range. */
-function TotalLimitBar({
-  label,
-  total,
-  format,
-}: {
-  label: string;
-  total: QuotaTotalBar;
-  format: (n: number) => string;
-}) {
-  const usedText = format(total.used);
-  const limitText = format(total.limit);
-  const providersText = `${total.providers} ${total.providers === 1 ? "provider" : "providers"}`;
-  const exhaustedText = total.exhausted ? ", used up" : "";
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <span className="text-xs text-text-muted">{label}</span>
-      <div className="truncate text-xs tabular-nums">
-        <span className="font-medium text-text">{usedText} </span>
-        <span className="text-text-muted">
-          of {limitText} at {providersText}
-        </span>
-        {exhaustedText && <span className="font-medium text-danger">{exhaustedText}</span>}
-      </div>
-      <Meter
-        value={Math.min(total.limit, Math.max(0, total.used))}
-        max={total.limit}
-        warnAt={75}
-        dangerAt={100}
-        ariaLabel={`${label}: ${usedText} of ${limitText} at ${providersText}${exhaustedText}`}
-      />
     </div>
   );
 }
@@ -329,16 +292,7 @@ export function QuotaView({ range, onShowProviders }: { range: QuotaRange; onSho
               <p className="text-xs text-text-secondary">{summary.detail}</p>
             </div>
 
-            {showLimits && (summary.totals.tokens || summary.totals.requests) && (
-              <div className="grid grid-cols-1 gap-x-7 gap-y-3 px-2 @xl:grid-cols-2">
-                {summary.totals.tokens && (
-                  <TotalLimitBar label="Tokens" total={summary.totals.tokens} format={formatQuotaTokens} />
-                )}
-                {summary.totals.requests && (
-                  <TotalLimitBar label="Requests" total={summary.totals.requests} format={formatQuotaCount} />
-                )}
-              </div>
-            )}
+            <QuotaBudget budget={snapshot.budget} now={now} />
 
             <section>
               <div

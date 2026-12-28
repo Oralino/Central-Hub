@@ -635,9 +635,21 @@ fn claude_code_requests_are_translated_and_compressed() {
     assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
     assert_eq!(body_of(&reply)["type"], "message", "{reply}");
     let sent = body_of(fake.seen.lock().unwrap().last().unwrap());
+    let system = sent["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        system.starts_with("Be brief.") && system.contains("you are the model m1 from ALPHA"),
+        "the model learns its own name: {system}"
+    );
+    let mut told = body.clone();
+    told["messages"] = json!([
+        {"role": "user", "content": "hi"},
+        {"role": "system", "content": "Rules.\n\nYou are powered by the model alpha/m1. More."}
+    ]);
+    post(&told);
+    let later = body_of(fake.seen.lock().unwrap().last().unwrap());
     assert_eq!(
-        sent["messages"][0],
-        json!({"role": "system", "content": "Be brief."})
+        later["messages"][2]["content"],
+        "Rules.\n\nYou are powered by the model m1 from ALPHA. More."
     );
     let tool = sent["messages"][3]["content"].as_str().unwrap().to_string();
     assert!(tool.contains("FAILED") && tool.len() < 200, "{tool}");
@@ -824,7 +836,7 @@ fn central_api_picks_by_score_and_keeps_a_conversation_on_its_model() {
         ["m1", "plain"]
     );
     assert!(view.rows[0].next && view.rows[0].score > view.rows[1].score);
-    assert_eq!(s.router.next_auto_model().as_deref(), Some("m1"));
+    assert_eq!(s.router.auto_hint(), "Auto: best model");
 
     // It fails: the other answers, also once the first is back, as the conversation stays there.
     *broken.lock().unwrap() = true;
@@ -889,6 +901,8 @@ fn a_silent_model_is_given_up_while_another_can_answer() {
     let (reply, took) = ask("auto");
     assert!(reply.contains("beta") && reply.contains("hello"), "{reply}");
     assert!(took < Duration::from_secs(2), "{took:?}");
+    let by = relay.log(&token).unwrap().take().unwrap();
+    assert_eq!((by.entry_name.as_str(), by.model.as_str()), ("BETA", "m1"));
     let status = s.router.health.model_status("alpha", "k0", "m1");
     assert_eq!(status.state, State::Limited);
     assert!(status.detail.unwrap().contains("said nothing"));

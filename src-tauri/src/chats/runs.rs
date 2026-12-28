@@ -465,6 +465,7 @@ impl LiveRunState {
             | ProviderEvent::Billing { .. }
             | ProviderEvent::Cost { .. }
             | ProviderEvent::ContextUsage { .. }
+            | ProviderEvent::Answered(_)
             | ProviderEvent::Write { .. } => {}
         }
         seq
@@ -1625,6 +1626,7 @@ fn launch_with_reservation(
     if let Some(control) = task.control() {
         runs.track_background(&run_id, tool, &chat_id, control);
     }
+    let answers = task.answers();
     let (events, cancel) = task.into_parts();
     {
         let mut map = runs.runs.lock().unwrap_or_else(|e| e.into_inner());
@@ -1668,6 +1670,8 @@ fn launch_with_reservation(
         limit_tripped: false,
         held: None,
         open: true,
+        answers,
+        answered: None,
         reply: String::new(),
         thinking: String::new(),
         thought_from: None,
@@ -1787,6 +1791,10 @@ struct RunForwarder {
     held: Option<(ProviderEvent, Instant)>,
     /// A turn runs whose end hasn't come yet.
     open: bool,
+    /// The relay's notes on who answers, on Central API (T-195), and who wrote the reply that
+    /// just ended.
+    answers: Option<crate::routing::answers::Log>,
+    answered: Option<crate::routing::answers::AnsweredBy>,
     reply: String,
     /// A Hub run's thinking, saved beside its reply (T-062), and when it began and ended.
     thinking: String,
@@ -1907,6 +1915,7 @@ impl RunForwarder {
         self.name_chat(&event);
         self.count(&event);
         if terminal {
+            self.note_answer(is_done);
             // The reply (or what the owner saw of it) is saved before the chat is listed.
             self.save_hub_reply(&event);
             // Free the chat as soon as its reply ends, so a quick follow-up isn't refused
@@ -1929,6 +1938,31 @@ impl RunForwarder {
             let _ = self.app.emit("chats-changed", ());
         }
         self.check_handoff(is_done);
+    }
+
+    /// The reply ended: says which model wrote it, and keeps that for a chat whose own file can't
+    /// (`save_hub_reply` does it for the others). A reply that failed or was stopped has none.
+    fn note_answer(&mut self, is_done: bool) {
+        self.answered = self
+            .answers
+            .as_ref()
+            .and_then(|log| log.take())
+            .filter(|_| is_done);
+        let Some(by) = self.answered.clone() else {
+            return;
+        };
+        self.emit(ProviderEvent::Answered(by.clone()));
+        if self.hub.is_none()
+            && !self.active().is_empty()
+            && let Err(e) = self.app.state::<ChatsState>().answers.add(
+                self.tool,
+                self.active(),
+                by,
+                crate::providers::now_ms(),
+            )
+        {
+            eprintln!("central-hub: couldn't keep who answered ({e})");
+        }
     }
 
     /// Passes what an event says about the run on to the state that tracks it.
@@ -2099,6 +2133,7 @@ impl RunForwarder {
             _ => self.reply.as_str(),
         };
         let mut message = StoredMessage::new(StoredRole::Assistant, text);
+        message.answered = self.answered.take();
         if !self.thinking.trim().is_empty() {
             message.thinking = Some(std::mem::take(&mut self.thinking));
             message.thought_seconds = Some(self.thought_for.as_secs().max(1));
@@ -2783,11 +2818,9 @@ pub(crate) fn current_local_sources(roots: &Roots, only: Option<&str>) -> Vec<Lo
             &router.picker_models(),
             openai::find_codex_program().is_some(),
         );
-        if let Some(model) = router.next_auto_model() {
-            source
-                .model_details
-                .insert(crate::routing::AUTO.into(), format!("now {model}"));
-        }
+        source
+            .model_details
+            .insert(crate::routing::AUTO.into(), router.auto_hint().into());
         sources.push(source);
     }
     sources

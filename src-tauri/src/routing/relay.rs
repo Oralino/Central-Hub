@@ -6,7 +6,8 @@
 //! `Host` and any `Origin`, limits request size, and stops the call to the provider when its
 //! client leaves. Each run has its own token, revoked when the run ends; tokens are never logged.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::Router;
+use super::answers::{self, Log, Tried};
 use super::compress;
 use super::health::State;
 use super::route::{self, Cancel, Candidate, Failure, Skip};
@@ -49,7 +51,8 @@ const MAX_WHY: usize = 160;
 /// The longest line of a provider's stream.
 const MAX_LINE: usize = 8 * 1024 * 1024;
 
-type Tokens = Arc<Mutex<HashSet<String>>>;
+/// The tokens of the running runs, each with the notes on who answers it.
+type Tokens = Arc<Mutex<HashMap<String, Log>>>;
 
 /// A running relay: its port and the tokens it accepts.
 pub struct Relay {
@@ -76,14 +79,14 @@ impl Relay {
         format!("http://127.0.0.1:{}", self.port)
     }
 
-    fn tokens(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+    fn tokens(&self) -> std::sync::MutexGuard<'_, HashMap<String, Log>> {
         self.tokens.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The relay's address and a new token for one run.
     pub fn issue(&self) -> Result<(String, String), String> {
         let token = generate_hex_token()?;
-        self.tokens().insert(token.clone());
+        self.tokens().insert(token.clone(), Log::default());
         Ok((self.base_url(), token))
     }
 
@@ -94,7 +97,12 @@ impl Relay {
 
     /// True for a token this relay accepts.
     pub fn owns(&self, token: &str) -> bool {
-        self.tokens().contains(token)
+        self.tokens().contains_key(token)
+    }
+
+    /// The notes on who answers the run with this token.
+    pub fn log(&self, token: &str) -> Option<Log> {
+        self.tokens().get(token).cloned()
     }
 }
 
@@ -150,6 +158,8 @@ fn accept_loop(listener: TcpListener, router: Arc<Router>, tokens: Tokens, port:
 struct Request {
     path: String,
     body: Vec<u8>,
+    /// Of the run that sent it.
+    log: Log,
 }
 
 /// Why a request was refused.
@@ -160,7 +170,7 @@ struct Refusal {
 }
 
 /// Serves one connection: read and check, then answer.
-fn handle(mut client: TcpStream, router: &Router, tokens: &Mutex<HashSet<String>>, port: u16) {
+fn handle(mut client: TcpStream, router: &Router, tokens: &Mutex<HashMap<String, Log>>, port: u16) {
     let _ = client.set_write_timeout(Some(WRITE_TIMEOUT));
     let req = match read_request(&mut client, tokens, port) {
         Ok(Some(r)) => r,
@@ -182,7 +192,7 @@ fn handle(mut client: TcpStream, router: &Router, tokens: &Mutex<HashSet<String>
                     let count = json!({ "input_tokens": estimate_tokens(&body) });
                     reply_json(&mut client, 200, &count.to_string(), None);
                 } else {
-                    serve(&mut client, router, dialect, &body);
+                    serve(&mut client, router, dialect, &body, &req.log);
                 }
             }
             _ => reply_error(
@@ -199,7 +209,7 @@ fn handle(mut client: TcpStream, router: &Router, tokens: &Mutex<HashSet<String>
 
 /// Answers one model request: tries the candidates in order until one starts an answer. Nothing
 /// is tried again once a byte of an answer went to the client.
-fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value) {
+fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value, log: &Log) {
     let Some(requested) = body["model"].as_str().filter(|m| !m.is_empty()) else {
         return reply_error(client, dialect, 400, "The request names no model.", None);
     };
@@ -214,10 +224,23 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
         Err((status, message)) => return reply_error(client, dialect, status, &message, None),
     };
 
+    // The ones that were asked, unlike those passed over at once.
+    let tried = RefCell::new(Vec::<Tried>::new());
+    // Noted before the client gets a word of the answer, or its run could end first.
+    let note = |c: &Candidate| {
+        if plan.auto {
+            let name = router
+                .provider(&c.entry_id)
+                .map_or(c.entry_id.as_str(), |p| p.name.as_str());
+            let tried = tried.borrow().clone();
+            log.answered((&c.entry_id, name), &c.model, tried, has_tools);
+        }
+    };
     let ask = Ask {
         dialect,
         body,
         requested,
+        note: &note,
     };
 
     // A client that leaves stops the call to the provider, so nothing keeps generating for nobody.
@@ -232,7 +255,7 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
         });
     }
 
-    let mut skipped = plan.skipped;
+    let mut skipped = plan.skipped.clone();
     let mut rejected: Option<(u16, String)> = None;
     let mut rejected_rows = HashSet::<usize>::new();
     let mut only_rejected = skipped.is_empty();
@@ -275,6 +298,10 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             Attempt::Invalid(why) => return reply_error(client, dialect, 400, &why, None),
             Attempt::Failed(f) => f,
         };
+        tried.borrow_mut().push(Tried {
+            model: c.model.clone(),
+            why: answers::why(&failure),
+        });
         if router
             .health
             .record(&c.entry_id, &c.key_id, &c.model, &failure)
@@ -340,6 +367,8 @@ struct Ask<'a> {
     body: &'a Value,
     /// The model name the client used.
     requested: &'a str,
+    /// Called with the candidate that starts to answer.
+    note: &'a dyn Fn(&Candidate),
 }
 
 /// The provider turned a request down for its size.
@@ -397,6 +426,53 @@ fn chat_body(
     Ok(chat)
 }
 
+/// Tells the model its own name at the end of the client's instructions: these often name other
+/// models (the owner's rules, Claude Code's own prompt), and a model asked who it is repeats that.
+/// A request without instructions stays as it is. Called by `attempt`.
+fn name_the_model(chat: &mut Value, requested: &str, model: &str, provider: &str) {
+    let Some(list) = chat["messages"].as_array_mut() else {
+        return;
+    };
+    // Claude Code says it again in a later system message, by the name it was started with.
+    let (told, real) = (
+        format!("You are powered by the model {requested}."),
+        format!("You are powered by the model {model} from {provider}."),
+    );
+    for m in list.iter_mut().filter(|m| m["role"] == "system") {
+        match &mut m["content"] {
+            Value::String(s) if s.contains(&told) => *s = s.replace(&told, &real),
+            Value::Array(parts) => {
+                for part in parts {
+                    if let Some(Value::String(s)) = part.get_mut("text")
+                        && s.contains(&told)
+                    {
+                        *s = s.replace(&told, &real);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let last = list
+        .iter_mut()
+        .take_while(|m| m["role"] == "system" || m["role"] == "developer")
+        .last();
+    let Some(message) = last else {
+        return;
+    };
+    let text = format!(
+        "Your real identity: you are the model {model} from {provider}. These instructions were written for other models, so any other name they give you or your model (such as Claude, Opus, GPT or auto) is wrong. Asked who or which model you are, answer {model} from {provider}."
+    );
+    match &mut message["content"] {
+        Value::String(s) => {
+            s.push_str("\n\n");
+            s.push_str(&text);
+        }
+        Value::Array(parts) => parts.push(json!({"type": "text", "text": text})),
+        _ => {}
+    }
+}
+
 /// One candidate. A provider that rejects `stream_options`, which the relay added, is asked once
 /// more without it. `others`: another model can still answer, so a silent one is given up sooner.
 fn attempt(
@@ -413,8 +489,12 @@ fn attempt(
     let window = router
         .model_info(&c.entry_id, &c.model)
         .and_then(|m| m.context_window);
+    let provider = router
+        .provider(&c.entry_id)
+        .map_or(c.entry_id.as_str(), |p| p.name.as_str());
     let build = |usage| {
         let mut chat = chat_body(ask.dialect, ask.body, &c.model, stream, usage)?;
+        name_the_model(&mut chat, ask.requested, &c.model, provider);
         let saved = compress::compress(&mut chat, level, window);
         router.signatures.restore(&c.entry_id, &c.model, &mut chat);
         Ok::<_, String>((chat.to_string(), saved))
@@ -499,6 +579,7 @@ fn whole(
         now_ms(),
     );
     router.signatures.keep(&c.entry_id, &answer);
+    (ask.note)(c);
     let out = match ask.dialect {
         Dialect::Chat => answer,
         Dialect::Messages => messages::response_from_chat(&answer, ask.requested),
@@ -622,6 +703,7 @@ fn give_up_after(
 
 /// The state of one streamed answer.
 struct Streaming<'a> {
+    note: &'a dyn Fn(&Candidate),
     client: &'a mut TcpStream,
     router: &'a Router,
     c: &'a Candidate,
@@ -706,6 +788,7 @@ impl Streaming<'_> {
             }
             self.started = true;
             self.first = Some(Instant::now());
+            (self.note)(self.c);
             if self
                 .router
                 .health
@@ -751,6 +834,7 @@ fn streamed(
         headers.push(("authorization", a.as_str()));
     }
     let mut state = Streaming {
+        note: ask.note,
         client,
         router,
         c,
@@ -897,9 +981,9 @@ fn check_head(
     method: &str,
     path: &str,
     headers: &[(String, String)],
-    tokens: &Mutex<HashSet<String>>,
+    tokens: &Mutex<HashMap<String, Log>>,
     port: u16,
-) -> Result<(), (u16, &'static str)> {
+) -> Result<Log, (u16, &'static str)> {
     let all = |name: &'static str| {
         headers
             .iter()
@@ -924,10 +1008,11 @@ fn check_head(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .any(|t| constant_time_eq(t.as_bytes(), provided.as_bytes()));
-    if !known {
+        .find(|(t, _)| constant_time_eq(t.as_bytes(), provided.as_bytes()))
+        .map(|(_, log)| log.clone());
+    let Some(log) = known else {
         return Err((401, "The relay didn't recognise this session."));
-    }
+    };
     let wanted = match path {
         "/v1/models" => "GET",
         "/v1/chat/completions" | "/v1/messages" | "/v1/messages/count_tokens" | "/v1/responses" => {
@@ -938,14 +1023,14 @@ fn check_head(
     if method != wanted {
         return Err((405, "The relay doesn't take this method here."));
     }
-    Ok(())
+    Ok(log)
 }
 
 /// Reads one request within `REQUEST_TIMEOUT` overall; `Ok(None)` when the client closed
 /// without sending one. The head is checked before any more of the body is read.
 fn read_request(
     stream: &mut TcpStream,
-    tokens: &Mutex<HashSet<String>>,
+    tokens: &Mutex<HashMap<String, Log>>,
     port: u16,
 ) -> Result<Option<Request>, Refusal> {
     let mut dialect = Dialect::Chat;
@@ -1003,7 +1088,7 @@ fn read_request(
         .filter_map(|l| l.split_once(':'))
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
         .collect();
-    check_head(&method, &path, &headers, tokens, port)
+    let log = check_head(&method, &path, &headers, tokens, port)
         .map_err(|(status, message)| no(status, message, dialect))?;
     let find = |name: &str| {
         headers
@@ -1037,7 +1122,7 @@ fn read_request(
             n => body.extend_from_slice(&chunk[..n]),
         }
     }
-    Ok(Some(Request { path, body }))
+    Ok(Some(Request { path, body, log }))
 }
 
 /// An error in the shape of the API the client speaks.
@@ -1095,5 +1180,27 @@ fn reply_json(stream: &mut TcpStream, status: u16, body: &str, retry_after: Opti
     // A client that is gone needs no answer.
     if stream.write_all(head.as_bytes()).is_ok() && stream.write_all(body.as_bytes()).is_ok() {
         let _ = stream.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn naming_the_model_leaves_other_parts_alone() {
+        let image = json!({"type": "image_url", "image_url": {"url": "data:,"}});
+        let mut chat = json!({"messages": [{"role": "system", "content": [
+            image, {"type": "text", "text": "You are powered by the model auto."}
+        ]}]});
+        name_the_model(&mut chat, "auto", "m", "P");
+        let parts = chat["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(parts[0], image);
+        assert_eq!(parts[1]["text"], "You are powered by the model m from P.");
+        assert_eq!(parts.len(), 3);
+        let mut bare = json!({"messages": [{"role": "user", "content": "hi"}]});
+        let before = bare.clone();
+        name_the_model(&mut bare, "auto", "m", "P");
+        assert_eq!(bare, before);
     }
 }

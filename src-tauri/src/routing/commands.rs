@@ -141,6 +141,7 @@ pub struct QuotaEntry {
 #[serde(rename_all = "camelCase")]
 pub struct QuotaView {
     pub entries: Vec<QuotaEntry>,
+    pub budget: quota::budget::Budget,
 }
 
 /// What a check found out about a key that wasn't refused.
@@ -444,7 +445,31 @@ impl Router {
             .iter()
             .filter_map(|e| Some(self.quota_entry(e, self.provider(&e.id)?, since, now)))
             .collect();
-        QuotaView { entries }
+        let models = route::choices(self, &data);
+        let sources: Vec<_> = data
+            .entries
+            .iter()
+            .filter(|e| self.usable(e))
+            .filter_map(|e| {
+                let provider = self.provider(&e.id)?;
+                Some(quota::budget::Source {
+                    id: &e.id,
+                    name: &provider.name,
+                    keys: route::key_slots(e, provider)
+                        .into_iter()
+                        .map(|(id, _)| id)
+                        .collect(),
+                    models: models
+                        .iter()
+                        .filter(|(id, _)| *id == e.id)
+                        .map(|(_, m)| m.id.clone())
+                        .collect(),
+                    own: &e.limits,
+                })
+            })
+            .collect();
+        let budget = self.quota.budget(&sources, now);
+        QuotaView { entries, budget }
     }
 
     fn quota_entry(&self, entry: &Entry, provider: &Provider, since: u64, now: u64) -> QuotaEntry {
