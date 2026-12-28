@@ -21,16 +21,18 @@ use crate::providers::{now_ms, shorten};
 const MAX_BODY: usize = 16 * 1024 * 1024;
 /// The longest provider error text shown.
 const MAX_ERROR: usize = 200;
-/// How long a model rests whose provider says the credit is used up, unless it names a time.
-const NO_CREDIT_REST: Duration = Duration::from_secs(60 * 60);
+/// What the owner reads about a model or key that needs payment.
+pub const NO_CREDIT: &str = "Needs credit or a paid plan.";
 /// For a model list or a test message.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Why a request to a provider didn't give an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// 429 (or 402, out of credit), with the wait the provider asked for.
+    /// 429, with the wait the provider asked for.
     Limited(Option<Duration>),
+    /// 402: the provider wants credit or a paid plan first.
+    NoCredit,
     /// 401 or 403.
     Refused(String),
     /// 5xx, a refused connection, a timeout or an answer that can't be read.
@@ -46,6 +48,7 @@ impl Failure {
     pub fn text(&self) -> String {
         match self {
             Failure::Limited(_) => "It's out of quota.".into(),
+            Failure::NoCredit => NO_CREDIT.into(),
             Failure::Silent(waited) => format!("It said nothing for {} seconds.", waited.as_secs()),
             Failure::Refused(why) | Failure::Unavailable(why) | Failure::Rejected(_, why) => {
                 why.clone()
@@ -172,7 +175,7 @@ pub fn probe(
     key: Option<&SecretString>,
     model: &str,
     timeout: Duration,
-) -> Result<(), Failure> {
+) -> Result<(), (Failure, Option<Refusal>)> {
     let body = json!({
         "model": model,
         "messages": [{"role": "user", "content": "Hi"}],
@@ -187,12 +190,20 @@ pub fn probe(
         Some(body.as_bytes()),
         timeout,
         &Cancel::default(),
-    )?;
+    )
+    .map_err(|f| (f, None))?;
     if (200..=299).contains(&sent.status) {
-        Ok(())
-    } else {
-        Err(classify(sent.status, &sent.headers, &sent.body, key))
+        return Ok(());
     }
+    let failure = classify(sent.status, &sent.headers, &sent.body, key);
+    let (headers, body) = (sent.headers, sent.body);
+    Err((failure, Some(Refusal { headers, body })))
+}
+
+/// A refused request's answer, for the limits it names (`Quota::refused`).
+pub struct Refusal {
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
 }
 
 /// What a non-2xx answer means.
@@ -227,10 +238,7 @@ pub fn classify(
     match status {
         401 | 403 if not_the_key => Failure::Rejected(status, said),
         429 => Failure::Limited(retry_after(headers, now_ms())),
-        // Out of credit: waiting a minute won't help.
-        402 => Failure::Limited(Some(
-            retry_after(headers, now_ms()).unwrap_or(NO_CREDIT_REST),
-        )),
+        402 => Failure::NoCredit,
         401 | 403 => Failure::Refused(said),
         400 if bad_key => Failure::Refused(said),
         408 => Failure::Unavailable(said),
@@ -654,10 +662,10 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
             let status = router.health.model_status(&entry.id, &key_id, model);
             let why = match status.state {
                 State::Failed => Some("its key was refused"),
-                State::Limited => Some(if status.detail.as_deref() == Some("Out of quota.") {
-                    "out of quota"
-                } else {
-                    "resting after an error"
+                State::Limited => Some(match status.detail.as_deref() {
+                    Some("Out of quota.") => "out of quota",
+                    Some(NO_CREDIT) => "needs credit or a paid plan",
+                    _ => "resting after an error",
                 }),
                 _ => None,
             };
@@ -839,7 +847,7 @@ mod tests {
         let key = SecretString::new("sk-test-ABCDEF0123456789");
         let c = |status, body: &str| classify(status, &[], body.as_bytes(), Some(&key));
         assert_eq!(c(429, "{}"), Failure::Limited(None));
-        assert_eq!(c(402, "{}"), Failure::Limited(Some(NO_CREDIT_REST)));
+        assert_eq!(c(402, "{}"), Failure::NoCredit);
         assert!(matches!(c(401, ""), Failure::Refused(_)));
         assert!(matches!(c(403, ""), Failure::Refused(_)));
         assert!(matches!(

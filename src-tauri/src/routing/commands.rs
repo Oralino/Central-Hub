@@ -151,13 +151,20 @@ pub struct QuotaView {
 enum Checked {
     /// With the model that answered the test message.
     Working(String),
+    /// Out of quota or credit as a whole.
     Limited(Failure),
+    /// The key is good, but the models that were asked have no quota or credit.
+    Known,
     /// Not refused, but no test message went through.
     Unsure(String),
 }
 
+/// The models a check met a limit of, each with the answer that told it.
+type Limits = Vec<(String, route::Refusal)>;
+
 struct Verified {
     checked: Checked,
+    limits: Limits,
     models: Option<Vec<ModelInfo>>,
 }
 
@@ -222,12 +229,16 @@ fn probe_order(
 
 /// Sends a test message to up to `PROBES` of `models`: the first alone, as it mostly answers, then
 /// the others at once, so one that is gone, silent or overloaded doesn't decide about the key.
-/// Err when the key is refused.
+/// What a 429 says goes to `limits`, by model. `some_free`: the
+/// provider lists models without a price. Err when the key is refused.
 fn test_message(
     base: &str,
     key: Option<&SecretString>,
     models: &[String],
+    some_free: bool,
+    limits: &mut Limits,
 ) -> Result<Checked, String> {
+    let all = models.len();
     let (tx, rx) = mpsc::channel();
     let ask = |model: &String, timeout| {
         let (tx, base, key, model) = (
@@ -247,6 +258,8 @@ fn test_message(
     let mut unsure = None;
     let mut gone = None;
     let mut limited = None;
+    let mut spent = 0;
+    let mut unpaid = false;
     let mut models = models.iter().take(PROBES);
     let mut waiting = 0;
     if let Some(first) = models.next() {
@@ -263,16 +276,21 @@ fn test_message(
         match said {
             Ok(()) => return Ok(Checked::Working(model)),
             // Limits are mostly per model: another one may answer.
-            Err(f @ Failure::Limited(_)) => limited = Some(f),
+            Err((f @ Failure::Limited(_), said)) => {
+                limited = Some(f);
+                limits.extend(said.map(|s| (model, s)));
+                spent += 1;
+            }
+            Err((Failure::NoCredit, _)) => unpaid = true,
             // 401 is the key; a 403 can be about one model, so the others are asked too.
-            Err(Failure::Refused(why)) if why.starts_with("HTTP 401") => return Err(why),
-            Err(Failure::Refused(why)) => {
+            Err((Failure::Refused(why), _)) if why.starts_with("HTTP 401") => return Err(why),
+            Err((Failure::Refused(why), _)) => {
                 refused = Some(why);
                 refusals += 1;
             }
             // The model is gone, which says nothing about the key.
-            Err(Failure::Rejected(404 | 410, why)) => gone = Some(why),
-            Err(f) => unsure = Some(format!("{model} didn't answer the test: {}", f.text())),
+            Err((Failure::Rejected(404 | 410, why), _)) => gone = Some(why),
+            Err((f, _)) => unsure = Some(format!("{model} didn't answer the test: {}", f.text())),
         }
         for model in others.take().into_iter().flatten() {
             ask(model, route::CHECK_TIMEOUT);
@@ -280,7 +298,20 @@ fn test_message(
         }
     }
     if let Some(f) = limited {
-        return Ok(Checked::Limited(f));
+        // Others may still have quota: the best models are often not in a free plan.
+        return Ok(if spent < all {
+            Checked::Known
+        } else {
+            Checked::Limited(f)
+        });
+    }
+    if unpaid {
+        // Its free models still answer; a paid one rests when it is used.
+        return Ok(if some_free {
+            Checked::Known
+        } else {
+            Checked::Limited(Failure::NoCredit)
+        });
     }
     // Twice is the key, whatever else happened: one 403 can be a model the plan doesn't have.
     if refusals > 1 {
@@ -307,23 +338,28 @@ fn verify(
     let url = provider.models_url(fields)?;
     let models = match route::fetch_models(&provider.id, &url, key) {
         Ok(m) => m,
-        Err(f @ Failure::Limited(_)) => {
+        Err(f @ (Failure::Limited(_) | Failure::NoCredit)) => {
             return Ok(Verified {
                 checked: Checked::Limited(f),
+                limits: Limits::new(),
                 models: None,
             });
         }
         Err(Failure::Refused(why)) => return Err(refused(why)),
         Err(f) => return Err(format!("Couldn't check with {name}. {}", f.text())),
     };
+    let mut limits = Limits::new();
     let checked = test_message(
         &provider.base(fields)?,
         key,
         &probe_order(scores, switched, &models),
+        models.iter().any(|m| m.free),
+        &mut limits,
     )
     .map_err(refused)?;
     Ok(Verified {
         checked,
+        limits,
         models: Some(models),
     })
 }
@@ -408,7 +444,7 @@ impl Router {
             // For limited keys, the one that is back first.
             all.iter()
                 .filter(|s| s.state == *state)
-                .min_by_key(|s| s.retry_at)
+                .min_by_key(|s| s.retry_at.unwrap_or(u64::MAX))
         })
         .map_or_else(
             || off(Some("No key is switched on.")),
@@ -507,6 +543,10 @@ impl Router {
             .filter(|e| self.usable(e))
             .filter_map(|e| {
                 let provider = self.provider(&e.id)?;
+                // Nothing is left where the provider wants payment first.
+                if self.entry_status(e, provider).detail.as_deref() == Some(route::NO_CREDIT) {
+                    return None;
+                }
                 Some(quota::budget::Source {
                     id: &e.id,
                     name: &provider.name,
@@ -679,7 +719,7 @@ impl Router {
     }
 
     /// Notes what a check found about one key.
-    fn note(&self, entry: &str, key: &str, checked: &Checked) {
+    fn note(&self, entry: &str, key: &str, checked: &Checked, limits: &Limits) {
         match checked {
             Checked::Working(model) => {
                 // The test message counts towards the day too.
@@ -688,8 +728,19 @@ impl Router {
                 self.health.worked(entry, key)
             }
             Checked::Limited(f) => self.health.record(entry, key, "", f),
+            Checked::Known => self.health.worked(entry, key),
             Checked::Unsure(why) => self.health.unsure(entry, key, why),
         };
+        // Only the models that were asked rest, as with any request.
+        let now = crate::providers::now_ms();
+        for (model, said) in limits {
+            let told = route::retry_after(&said.headers, now);
+            let wait =
+                self.quota
+                    .refused((entry, key, model), &said.headers, &said.body, told, now);
+            self.health
+                .record(entry, key, model, &Failure::Limited(wait));
+        }
     }
 
     fn keep_list(&self, entry: &str, models: Option<Vec<ModelInfo>>) {
@@ -773,7 +824,7 @@ impl Router {
             return Err(e);
         }
         self.health.forget(id);
-        self.note(id, &key_id, &found.checked);
+        self.note(id, &key_id, &found.checked, &found.limits);
         self.keep_list(id, found.models);
         self.changed();
         self.view_of(id)
@@ -839,7 +890,7 @@ impl Router {
             let _ = self.secrets.delete(&key_target(id, &key_id));
             return Err(e);
         }
-        self.note(id, &key_id, &found.checked);
+        self.note(id, &key_id, &found.checked, &found.limits);
         self.keep_list(id, found.models);
         self.changed();
         self.view_of(id)
@@ -941,7 +992,7 @@ impl Router {
                         self.health.finish_list(id, generation, Some(models));
                         read = true;
                     }
-                    Err(f @ (Failure::Refused(_) | Failure::Limited(_))) => {
+                    Err(f @ (Failure::Refused(_) | Failure::Limited(_) | Failure::NoCredit)) => {
                         self.health.record(id, key_id, "", &f);
                         continue;
                     }
@@ -952,12 +1003,15 @@ impl Router {
                 }
             }
             let models = list.as_deref().unwrap_or_default();
+            let mut limits = Limits::new();
             match test_message(
                 &base,
                 key.as_ref(),
                 &probe_order(&self.scores, &entry.models, models),
+                models.iter().any(|m| m.free),
+                &mut limits,
             ) {
-                Ok(checked) => self.note(id, key_id, &checked),
+                Ok(checked) => self.note(id, key_id, &checked, &limits),
                 Err(why) => {
                     self.health.record(id, key_id, "", &Failure::Refused(why));
                 }

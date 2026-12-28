@@ -169,7 +169,9 @@ impl Router {
                 // refused or out of quota.
                 if matches!(
                     failure,
-                    route::Failure::Refused(_) | route::Failure::Limited(_)
+                    route::Failure::Refused(_)
+                        | route::Failure::Limited(_)
+                        | route::Failure::NoCredit
                 ) && let Some(key_id) = key_id
                     && self.health.record(id, &key_id, "", &failure)
                 {

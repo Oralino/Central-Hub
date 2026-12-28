@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::route::Failure;
+use super::route::{Failure, NO_CREDIT};
 use crate::providers::now_ms;
 use crate::store::io::JsonFile;
 
@@ -24,6 +24,8 @@ const ERROR_REST: Duration = Duration::from_secs(30);
 /// Rest of a model that took a request and said nothing: longer, as each try costs the wait again
 /// and an agent sends a request per step.
 const SILENT_REST: Duration = Duration::from_secs(10 * 60);
+/// How long a model that needs payment isn't asked. Check asks at once.
+const NO_CREDIT_REST: Duration = Duration::from_secs(60 * 60);
 const LIST_MAX_AGE: Duration = Duration::from_secs(600);
 /// A failed read is kept this long, so being offline doesn't ask on every call.
 const LIST_FAILED_AGE: Duration = Duration::from_secs(60);
@@ -106,7 +108,8 @@ impl Slot {
             (
                 State::Limited,
                 Some(self.rest_why.clone()),
-                Some(self.rest_until),
+                // Paying brings it back, not waiting.
+                (self.rest_why != NO_CREDIT).then_some(self.rest_until),
             )
         } else if self.worked {
             (State::Working, None, None)
@@ -340,6 +343,21 @@ impl Health {
                     s.refused = None;
                     s.checked_at = Some(now);
                     s.rest(now, wait, "Out of quota.");
+                }) || known
+            }
+            Failure::NoCredit => {
+                // The key itself was recognised.
+                let known = !model.is_empty()
+                    && self.change(entry, key, "", |s, now| {
+                        s.worked = true;
+                        s.refused = None;
+                        s.checked_at = Some(now);
+                    });
+                self.change(entry, key, model, |s, now| {
+                    s.worked = true;
+                    s.refused = None;
+                    s.checked_at = Some(now);
+                    s.rest(now, NO_CREDIT_REST, NO_CREDIT);
                 }) || known
             }
             Failure::Refused(why) => self.change(entry, key, "", |s, now| {

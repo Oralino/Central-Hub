@@ -334,7 +334,7 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             Failure::Rejected(..) | Failure::Unavailable(_) | Failure::Silent(_) => {
                 router.scores.failed(&c.entry_id, &c.model, now_ms());
             }
-            Failure::Limited(_) | Failure::Refused(_) => {}
+            Failure::Limited(_) | Failure::NoCredit | Failure::Refused(_) => {}
         }
         let why = match &failure {
             Failure::Rejected(status, message) => {
@@ -347,6 +347,7 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
                 "rejected the request".to_string()
             }
             Failure::Limited(_) => "out of quota".into(),
+            Failure::NoCredit => "needs credit or a paid plan".into(),
             Failure::Refused(_) => "its key was refused".into(),
             Failure::Silent(_) => "said nothing".into(),
             Failure::Unavailable(why) => {

@@ -990,3 +990,83 @@ fn after_a_silent_model_its_providers_untried_ones_come_last() {
         [format!("alpha {GOOD}"), format!("beta {OTHER}")]
     );
 }
+
+/// Google's best models aren't in a free plan: they rest, the others go on. A provider that wants
+/// money says so, without a time it comes back.
+#[test]
+fn a_check_rests_only_the_models_it_asked_and_names_a_missing_credit() {
+    let fake = Fake::new(|request, stream| {
+        if request.starts_with("GET ") {
+            let list: Vec<Value> = (0..7).map(|i| json!({"id": format!("m{i}")})).collect();
+            return answer(stream, 200, "", &json!({"data": list}).to_string());
+        }
+        if provider_of(request) == "beta" {
+            return answer(stream, 402, "", r#"{"message":"You need a subscription."}"#);
+        }
+        let model = body_of(request)["model"].as_str().unwrap().to_string();
+        if ["m5", "m6"].contains(&model.as_str()) {
+            return answer(stream, 200, "", &chat_answer("alpha"));
+        }
+        let text = "Quota exceeded for metric: requests, limit: 0, model: x";
+        let body = json!({"error": {"message": text, "details": [{"violations": [{"quotaId": "PerDay"}]}]}});
+        answer(stream, 429, "", &body.to_string())
+    });
+    let s = setup(&fake);
+    let connect = |id: &str| {
+        s.router
+            .connect(id, &BTreeMap::new(), Some(GOOD.into()))
+            .unwrap()
+    };
+    assert_eq!(connect("alpha").state, State::Working);
+    let rows = s.router.ranking().rows;
+    let of = |model: &str| rows.iter().find(|r| r.model == model).unwrap();
+    assert_eq!(of("m0").detail.as_deref(), Some("Not in this plan."));
+    assert_eq!(of("m6").state, State::Unchecked);
+
+    let unpaid = connect("beta");
+    assert_eq!(unpaid.state, State::Limited);
+    assert_eq!(unpaid.detail.as_deref(), Some(super::route::NO_CREDIT));
+    assert_eq!(unpaid.retry_at, None);
+    let (relay, token) = s.relay();
+    let reply = chat(&relay, &token, hi("auto"));
+    assert!(reply.contains("alpha"), "{reply}");
+
+    // A second key that only waits for its limit is the better of the two.
+    s.router
+        .store
+        .update(|d| {
+            let keys = &mut d.entry_mut("beta").unwrap().keys;
+            keys.push(Key {
+                id: "second".into(),
+                ..keys[0].clone()
+            });
+            Ok(())
+        })
+        .unwrap();
+    let limited = super::route::Failure::Limited(Some(Duration::from_secs(60)));
+    s.router.health.record("beta", "second", "", &limited);
+    let overview = s.router.overview();
+    let beta = overview.entries.iter().find(|e| e.id == "beta").unwrap();
+    assert!(beta.retry_at.is_some(), "{:?}", beta.detail);
+}
+
+/// OpenRouter without credit: its free models are still there.
+#[test]
+fn a_provider_with_free_models_is_not_unpaid_as_a_whole() {
+    let fake = Fake::new(|request, stream| {
+        if request.starts_with("GET ") {
+            let list = json!({"data": [
+                {"id": "paid", "supported_parameters": ["tools"], "pricing": {"prompt": "1", "completion": "1"}},
+                {"id": "small:free", "pricing": {"prompt": "0", "completion": "0"}}
+            ]});
+            return answer(stream, 200, "", &list.to_string());
+        }
+        answer(stream, 402, "", "{}");
+    });
+    let s = setup(&fake);
+    let view = s
+        .router
+        .connect("alpha", &BTreeMap::new(), Some(GOOD.into()))
+        .unwrap();
+    assert_eq!(view.state, State::Working);
+}

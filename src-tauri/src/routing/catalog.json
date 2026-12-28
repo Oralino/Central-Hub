@@ -85,7 +85,7 @@
     "keyUrl": "https://ollama.com/settings/keys",
     "docsUrl": "https://docs.ollama.com/cloud",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },

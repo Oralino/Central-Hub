@@ -86,6 +86,7 @@ pub fn why(failure: &Failure) -> String {
     match failure {
         Failure::Silent(waited) => format!("said nothing for {} seconds", waited.as_secs()),
         Failure::Limited(_) => "was out of quota".into(),
+        Failure::NoCredit => "needs credit".into(),
         Failure::Refused(_) => "refused the key".into(),
         Failure::Rejected(..) => "didn't take the request".into(),
         Failure::Unavailable(text) => {
