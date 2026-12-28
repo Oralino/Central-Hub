@@ -320,11 +320,11 @@ const CATALOG: CatalogProvider[] = [
 
 function makeOpenRouterModels(): ProviderModel[] {
   const featured: ProviderModel[] = [
-    { id: "qwen/qwen3-coder:free", contextWindow: 256_000, tools: true, enabled: true },
-    { id: "deepseek/deepseek-r1:free", contextWindow: 128_000, tools: false, enabled: true },
-    { id: "meta-llama/llama-4-maverick:free", contextWindow: 256_000, tools: true, enabled: true },
-    { id: "google/gemma-4-27b-it:free", contextWindow: 128_000, tools: false, enabled: true },
-    { id: "mistralai/devstral-small:free", contextWindow: 128_000, tools: true, enabled: true },
+    { id: "qwen/qwen3-coder:free", contextWindow: 256_000, tools: true, free: true, enabled: true },
+    { id: "deepseek/deepseek-r1:free", contextWindow: 128_000, tools: false, free: true, enabled: true },
+    { id: "meta-llama/llama-4-maverick:free", contextWindow: 256_000, tools: true, free: true, enabled: true },
+    { id: "google/gemma-4-27b-it:free", contextWindow: 128_000, tools: false, free: true, enabled: true },
+    { id: "mistralai/devstral-small:free", contextWindow: 128_000, tools: true, free: true, enabled: true },
   ];
   const extras: ProviderModel[] = Array.from({ length: 65 }, (_, i) => ({
     id: `openrouter/model-${String(i + 1).padStart(2, "0")}`,

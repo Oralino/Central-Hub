@@ -610,10 +610,15 @@ fn model_info(entry: &str, m: &Value) -> Option<ModelInfo> {
                 .map(|l| l.iter().any(|v| v == "tool-use"))
         });
     let price = |k: &str| number(&m["pricing"][k]);
-    // Routeway and Meldport mark free models by name only.
-    let free = lower.ends_with(":free")
-        || price("prompt").or_else(|| price("input")) == Some(0.0)
-            && price("completion").or_else(|| price("output")) == Some(0.0);
+    // xKiro says which plan a model is in; Routeway and Meldport mark free ones by name only.
+    let free = match m["access_tier"].as_str() {
+        Some(tier) => tier == "free",
+        None => {
+            lower.ends_with(":free")
+                || price("prompt").or_else(|| price("input")) == Some(0.0)
+                    && price("completion").or_else(|| price("output")) == Some(0.0)
+        }
+    };
     Some(ModelInfo {
         id: id.to_string(),
         context_window,
@@ -776,9 +781,10 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert!(got[0].free && got[0].tools == Some(true));
         assert_eq!(got[1].tools, Some(false));
-        let named = br#"{"data":[{"id":"a:free"},{"id":"b"}]}"#;
+        let named = br#"{"data":[{"id":"a:free"},{"id":"b"},
+            {"id":"c","access_tier":"paid","pricing":{"input":0,"output":0}}]}"#;
         let got = parse_models("e", named).unwrap();
-        assert!(got[0].free && !got[1].free);
+        assert!(got[0].free && !got[1].free && !got[2].free);
         let cloudflare = br#"{"result":[
             {"id":"uuid","name":"@cf/meta/llama","task":{"name":"Text Generation"},
              "properties":[{"property_id":"context_window","value":"24000"},

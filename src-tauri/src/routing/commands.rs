@@ -82,6 +82,8 @@ pub struct ModelView {
     pub id: String,
     pub context_window: Option<u64>,
     pub tools: Option<bool>,
+    /// The provider marks it free, by price, plan or name.
+    pub free: bool,
     pub enabled: bool,
 }
 
@@ -1043,6 +1045,7 @@ impl Router {
                 id: m.id,
                 context_window: m.context_window,
                 tools: m.tools,
+                free: m.free,
                 enabled,
             })
             .collect())

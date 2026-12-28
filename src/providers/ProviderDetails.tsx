@@ -121,6 +121,8 @@ function AddedProviderPanel({
   const remainingModels = filteredModels.length - visibleModels.length;
   const anyFilteredOff = filteredModels.some((m) => !m.enabled);
   const anyFilteredOn = filteredModels.some((m) => m.enabled);
+  const freeModels = filteredModels.filter((m) => m.free);
+  const allFreeOn = freeModels.every((m) => m.enabled);
 
   async function toggleProvider(enabled: boolean) {
     setToggling(true);
@@ -226,7 +228,22 @@ function AddedProviderPanel({
             />
           </div>
           {filteredModels.length > 0 && (
-            <div className="flex items-center justify-end gap-1.5">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {freeModels.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={bulkBusy}
+                  onClick={() =>
+                    void toggleModels(
+                      freeModels.filter((m) => m.enabled === allFreeOn).map((m) => m.id),
+                      !allFreeOn,
+                    )
+                  }
+                >
+                  {allFreeOn ? "Turn all free off" : "Turn all free on"}
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="sm"

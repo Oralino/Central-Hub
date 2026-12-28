@@ -70,6 +70,8 @@ export interface ProviderModel {
   id: string;
   contextWindow: number | null;
   tools: boolean | null;
+  /** The provider marks it free. */
+  free?: boolean;
   enabled: boolean;
 }
 

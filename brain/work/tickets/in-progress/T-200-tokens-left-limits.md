@@ -23,6 +23,7 @@ Four changes to the tokens left on the Quota tab (T-195), asked for by the owner
 - Requests and tokens both limited: the smaller of the two, for today, this month and a full month. Tokens per request are the owner's average once there are 5 requests of 100 tokens or more, else 1,000. So an unused SambaNova or Groq model shows less than its token limit.
 - Only shown: what Central API skips is unchanged.
 - Flags: SambaNova marked free, Public AI and LLM7 not. NaVy left (its site refuses automated reading) and Morph left unmarked.
+- A "Turn all free on/off" button next to "Turn all on/off" ([mockup](../../../design/mockups/central-api-free-toggle.png), approved by the owner). It changes only the free models matching the search, and is hidden where none is free. xKiro's `access_tier` decides what is free there, so its four "premium" `:free` promotions don't count. Tried in the dev app on xKiro: off, on, with a search, a search with only paid models; the owner's switches ended as before.
 
 ## Changes
 Branch `feat/T-193-routers`, [PR 173](https://github.com/Oralino/Central-Hub/pull/173). `quota/budget.rs`, `quota/published.json`, `routing/catalog.json`, `src/providers/` (`QuotaBudget.tsx`, `display.ts`, `api.ts`, `devMock.ts`), `tests/providers/display.test.ts`. The card also names each provider with models of unknown limit. Mockup: [full month](../../../design/mockups/central-api-quota-full-month.png).
