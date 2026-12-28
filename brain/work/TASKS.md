@@ -11,9 +11,11 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-198 Newly added providers said "limit reached"](tickets/in-progress/T-198-check-limits-and-payment.md): a few test messages rested the whole provider, and "pay first" read as a used-up quota
 - [T-199 Remember what a check found](tickets/in-progress/T-199-remember-checks.md): a restart showed every provider as not checked
 - [T-200 Tokens left: more providers, full month, request limits](tickets/in-progress/T-200-tokens-left-limits.md): Cloudflare and Cohere were not counted, and a requests limit was ignored
-- [T-201 Central API Auto gets stuck on one unpaid or failing provider](tickets/in-progress/T-201-auto-routing-no-credit-and-diversity.md): Requesty's pricing was unread and one failing provider took all 8 Auto tries
+- [T-201 Central API Auto gets stuck on one unpaid or failing provider](tickets/in-progress/T-201-auto-routing-no-credit-and-diversity.md): Requesty's pricing was unread and one failing provider took all 8 Auto tries; a false start hung the chat
+- [T-202 The roster vanished after opening an older Central](tickets/in-progress/T-202-roster-survives-unknown-members.md): one member it didn't know made it set the whole file aside
 
 ## Open
+- [T-203 One unknown value resets all settings](tickets/open/T-203-settings-survive-unknown-values.md): the same cause as T-202, in `settings.json`
 - [T-191 The handoff text shows in the chat after a switch in Plan mode](tickets/open/T-191-handoff-text-after-plan-switch.md): the hidden context is part of the owner's message
 - [T-166 A pull request stays "failed" when its folder is gone](tickets/open/T-166-pull-request-without-its-folder.md): Central can only refresh it from inside the folder
 - [T-163 Allow and retry disappears when the lead reports the task as stuck](tickets/open/T-163-allow-and-retry-disappears.md): the block loses its permission kind
