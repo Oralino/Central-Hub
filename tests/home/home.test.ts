@@ -59,21 +59,21 @@ test("recent chats come newest first over folders and loose ones", () => {
   );
 });
 
-test("waiting: longest first, with a job that only waits for Finish once", () => {
-  const rows = waitingRows([item("b", 20), item("a", 10)], [job("a", "running"), job("c", "running")], () => 15_000);
+test("waiting: longest first", () => {
+  const rows = waitingRows([item("b", 20), item("a", 10)]);
   assert.deepEqual(
     rows.map((r) => r.id),
-    ["a", "finish:c", "b"],
+    ["a", "b"],
   );
-  assert.equal(rows[1].sentence, "A job is ready to finish");
 });
 
 test("the one thing that waits is named after its block", () => {
-  const say = (more: Partial<NeedsYouItem>) => waitingRows([item("a", 1, more)], [], () => 0)[0].sentence;
+  const say = (more: Partial<NeedsYouItem>) => waitingRows([item("a", 1, more)])[0].sentence;
   assert.equal(say({ kind: "approval", target: { kind: "chat" } }), "A chat is waiting for your OK");
   assert.equal(say({ blockKind: "permission" }), "A task is waiting for your OK");
   assert.equal(say({ blockKind: "qaPending" }), "A job is ready for QA");
   assert.equal(say({ blockKind: "qaPending", reason: "QA failed: npm test" }), "A job didn't pass QA");
+  assert.equal(say({ blockKind: "readyToFinish" }), "A job is ready to finish");
   assert.equal(say({ blockKind: null }), "A job is waiting for you");
   assert.equal(say({ id: "ci:job-1" }), "A pull request failed its checks");
 });
@@ -81,12 +81,22 @@ test("the one thing that waits is named after its block", () => {
 test("a failing pull request names its project", () => {
   const ci = item("ci:a", 1, { target: { kind: "job", jobId: "a" } });
   const jobs = [{ ...job("a", "completed"), repoPath: "C:/Code/shop/" }];
-  assert.equal(waitingRows([ci], [], () => 0, jobs)[0].sentence, "A pull request in shop failed its checks");
+  assert.equal(waitingRows([ci], jobs)[0].sentence, "A pull request in shop failed its checks");
+});
+
+test("an unreadable pull request says it can't be read instead of claiming checks failed", () => {
+  const row = item("pr-unreadable:a", 1, {
+    target: { kind: "job", jobId: "a" },
+    reason: "Can't read this pull request: The pull request or repository was not found on GitHub.",
+  });
+  const jobs = [{ ...job("a", "completed"), repoPath: "C:/Code/shop/" }];
+  assert.equal(waitingRows([row], jobs)[0].sentence, "A pull request in shop can't be read");
+  assert.equal(waitingRows([row], [])[0].sentence, "A pull request can't be read");
 });
 
 test("a job that waits isn't also running", () => {
   const jobs = [job("a", "running"), job("b", "running"), job("c", "completed"), job("d", "pending")];
-  const waiting = waitingRows([item("a", 1)], [], () => 0);
+  const waiting = waitingRows([item("a", 1)]);
   assert.deepEqual(
     runningJobs(jobs, waiting).map((j) => j.id),
     ["b", "d"],
@@ -95,7 +105,7 @@ test("a job that waits isn't also running", () => {
 
 test("a job that ended while away is said once: not when it waits or works again", () => {
   const jobs = [job("a", "completed"), job("b", "running"), job("c", "failed")];
-  const waiting = waitingRows([item("ci:a", 1, { target: { kind: "job", jobId: "a" } })], [], () => 0);
+  const waiting = waitingRows([item("ci:a", 1, { target: { kind: "job", jobId: "a" } })]);
   assert.equal(awayJob(["gone", "b", "a", "c"], jobs, [])?.id, "a");
   assert.equal(awayJob(["b", "a", "c"], jobs, waiting)?.id, "c");
   assert.equal(awayJob(["b"], jobs, []), undefined);

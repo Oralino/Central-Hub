@@ -10,9 +10,11 @@ export type JobStatus = "pending" | "running" | "blocked" | "completed" | "faile
 /**
  * Why a job or task needs the owner (T-090). Mirrors `BlockKind` in orchestrator/model.rs.
  * `reviewPending` and `qaPending` are the review and QA prompts: nothing starts until the owner clicks;
- * a failed QA run is `qaPending` with a reason that starts "QA failed".
+ * a failed QA run is `qaPending` with a reason that starts "QA failed". `readyToFinish` follows them: only
+ * the owner's Finish is left (T-162).
  */
-export type BlockKind = "approval" | "stuck" | "reviewCap" | "reviewPending" | "qaPending" | "permission" | "other";
+export type BlockKind =
+  "approval" | "stuck" | "reviewCap" | "reviewPending" | "qaPending" | "readyToFinish" | "permission" | "other";
 /** What a blocked job or task waits for. `since` is Unix seconds. */
 export interface Blocked {
   kind: BlockKind;
@@ -107,6 +109,10 @@ export interface PrState {
   title: string;
   body: string;
   state: PrStatus;
+  /** Set when Central can no longer read this pull request on GitHub (T-166). */
+  unreadable?: string | null;
+  /** The owner dismissed an unreadable pull request from Home, Needs you and polling (T-166). */
+  dismissed?: boolean;
 }
 export type CheckState = "pass" | "fail" | "running" | "pending" | "notRun";
 export interface CiCheck {

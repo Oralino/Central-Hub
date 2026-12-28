@@ -86,14 +86,30 @@ const overallOf = (checks: CiCheck[]): "none" | "running" | "failing" | "passing
         ? "passing"
         : "running";
 
-// A refresh moves the mock forward one step: running checks pass, so a new PR turns green.
+// A refresh moves the mock forward one step: running checks pass, so a new PR turns green, and
+// any unreadable or dismissed state clears as on a real manual refresh.
 export const refreshPrChecks = async (jobId: string): Promise<Job> => {
   const job = await getJob(jobId);
-  if (!job.pr || !job.ci) return Promise.reject("This job has no pull request.");
-  const checks = job.ci.checks.map((c) =>
+  if (!job.pr) return Promise.reject("This job has no pull request.");
+  const checks = (job.ci?.checks ?? []).map((c) =>
     c.state === "running" || c.state === "pending" ? { ...c, state: "pass" as const, durationSecs: 20 } : c,
   );
-  return pause(patchMockJob(jobId, { ci: { ...job.ci, checks, overall: overallOf(checks) } }));
+  const pr = { ...job.pr, unreadable: undefined, dismissed: false };
+  const ci = job.ci ? { ...job.ci, checks, overall: overallOf(checks) } : job.ci;
+  const updated = patchMockJob(jobId, { pr, ci });
+  emitMockEvent({ kind: "pr_updated", jobId, pr: updated.pr ?? null, ci: updated.ci ?? null });
+  return pause(updated);
+};
+
+// Hides an unreadable mock PR from Home and Needs you; refused while readable, matching the core.
+export const dismissUnreadablePr = async (jobId: string): Promise<Job> => {
+  const job = await getJob(jobId);
+  if (!job.pr) return Promise.reject("This job has no pull request.");
+  if (!job.pr.unreadable) return Promise.reject("Only an unreadable pull request can be dismissed.");
+  const pr = { ...job.pr, dismissed: true };
+  const updated = patchMockJob(jobId, { pr });
+  emitMockEvent({ kind: "pr_updated", jobId, pr: updated.pr ?? null, ci: updated.ci ?? null });
+  return pause(updated);
 };
 
 export const prCheckLog = (_jobId: string, check: string) =>

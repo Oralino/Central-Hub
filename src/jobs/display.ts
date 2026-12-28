@@ -5,11 +5,11 @@ import type { Status } from "../ui";
 import { toTimestampMs } from "../lib/time";
 import type { AgentState, AgentStatus, BlockKind, Blocked, Job, Task, TaskStatus } from "./api";
 
-/** The blocks that mean "your team asks for review or QA": the two prompts and the round limit. */
-export type GateBlockKind = "reviewPending" | "qaPending" | "reviewCap";
+/** The blocks that wait on the owner's review, QA or Finish: the prompts and the round limit. */
+export type GateBlockKind = "reviewPending" | "qaPending" | "reviewCap" | "readyToFinish";
 
 export const isGateBlockKind = (kind: BlockKind | null | undefined): kind is GateBlockKind =>
-  kind === "reviewPending" || kind === "qaPending" || kind === "reviewCap";
+  kind === "reviewPending" || kind === "qaPending" || kind === "reviewCap" || kind === "readyToFinish";
 
 /** A review or QA prompt (not the round limit), which has Run and Skip actions of its own. */
 export const isGatePromptKind = (kind: BlockKind | null | undefined): kind is "reviewPending" | "qaPending" =>
@@ -31,9 +31,10 @@ export const BLOCKED_RESTART_TEXT = "The hub closed, so the agent stopped";
 export const isRestartedBlock = (blocked: Pick<Blocked, "reason"> | null | undefined): boolean =>
   !!blocked && blocked.reason.includes(BLOCKED_RESTART_TEXT);
 
-/** What a gate block waits for, in a word or two: "review", "QA", "QA failed" or "round limit". */
+/** What a gate block waits for, in a word or two: "review", "QA", "QA failed", "Finish" or "round limit". */
 export function gateWaitLabel(blocked: Pick<Blocked, "kind" | "reason">): string {
   if (blocked.kind === "reviewCap") return "round limit";
+  if (blocked.kind === "readyToFinish") return "Finish";
   if (blocked.kind === "qaPending") return blocked.reason.startsWith(QA_FAILED_PREFIX) ? "QA failed" : "QA";
   return "review";
 }

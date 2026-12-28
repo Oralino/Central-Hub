@@ -7,6 +7,7 @@ import { formatMb } from "../lib/format";
 import { formatDuration } from "../lib/time";
 import { agentRam, useRamNow } from "../ram/useRam";
 import { Answer, Button, Icon } from "../ui";
+import { prButtonLabel } from "../review/prUnreadable";
 import { formatTokens, formatUsd, jobCostUsd, normalizeUsage, providerMeta, type Job, type Task } from "./api";
 import { OWNER_CANCEL_TEXT, bucketTasks, folderName, isJobActive, isOrchestratorAgent, jobSpan } from "./display";
 
@@ -123,12 +124,10 @@ export function JobAnswer({
           <Button
             size="sm"
             variant={job.pr ? "secondary" : "primary"}
-            icon={job.pr ? "branch" : "diff"}
+            icon={job.pr ? (job.pr.unreadable ? "alert" : "branch") : "diff"}
             onClick={onOpenReview}
           >
-            {job.pr
-              ? `Pull request #${job.pr.number}${job.pr.state === "open" ? "" : ` (${job.pr.state})`}`
-              : "Look at the changes"}
+            {job.pr ? prButtonLabel(job.pr) : "Look at the changes"}
           </Button>
         </div>
       </div>

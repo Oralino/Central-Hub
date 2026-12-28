@@ -178,6 +178,8 @@ export const buildPrDraft = (jobId: string) => invoke<PrDraft>("build_pr_draft",
 export const createPr = (jobId: string, title: string, body: string) =>
   invoke<Job>("create_pr", { jobId, title, body });
 export const refreshPrChecks = (jobId: string) => invoke<Job>("refresh_pr_checks", { jobId });
+/** Hides an unreadable pull request from Home, Needs you and polling until a manual refresh succeeds (T-166). */
+export const dismissUnreadablePr = (jobId: string) => invoke<Job>("dismiss_unreadable_pr", { jobId });
 export const prCheckLog = (jobId: string, check: string) => invoke<string>("pr_check_log", { jobId, check });
 export const sendCiFailureToWorker = (jobId: string, checkName: string) =>
   invoke<Sent>("send_ci_failure_to_worker", { jobId, checkName });

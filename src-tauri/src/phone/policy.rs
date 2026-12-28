@@ -159,6 +159,10 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "create_pr"
         | "merge_pr"
         | "set_github_account" => Confirm,
+        // Hiding an unreadable PR stops polling until a manual refresh on the PC.
+        "dismiss_unreadable_pr" => {
+            Desktop("Unreadable pull requests are dismissed in Central on the PC.")
+        }
 
         // What waits for the owner.
         "list_approvals" | "answer_approval" | "needs_you_list" => Yes,

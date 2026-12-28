@@ -51,7 +51,7 @@ export function useNeedsYou(): { items: NeedsYouItem[]; loading: boolean; error:
     refresh();
     jobsApi
       .onJobEvent((event) => {
-        if (event.kind === "job_updated" || event.kind === "task_updated") schedule();
+        if (event.kind === "job_updated" || event.kind === "task_updated" || event.kind === "pr_updated") schedule();
       })
       .then((fn) => {
         if (disposed) fn();

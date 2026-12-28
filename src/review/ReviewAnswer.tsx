@@ -18,6 +18,7 @@ import {
 import { GateBanner } from "./GateBanner";
 import { runLabel, useGateStep } from "./GateActions";
 import { MergeDialog, useCi, useDraft } from "./PullRequest";
+import { prUnreadableNote } from "./prUnreadable";
 import { openLink, useOpenExternal } from "../lib/useOpenExternal";
 import { errorText } from "./ReviewPanels";
 
@@ -260,13 +261,25 @@ function PrAnswer({
   onJobChange: (job: Job) => void;
 }) {
   const openExternal = useOpenExternal();
+  const toast = useToast();
   const pr = job.pr!;
   const [merging, setMerging] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
   const checks = job.ci?.checks ?? [];
   const failing = checks.filter((c) => c.state === "fail");
   const going = checks.filter((c) => c.state === "running" || c.state === "pending").length;
   const passed = checks.filter((c) => c.state === "pass").length;
   const reasons = mergeReasons(job);
+  const dismiss = async () => {
+    setDismissing(true);
+    try {
+      onJobChange(await reviewApi.dismissUnreadablePr(job.id));
+    } catch (e) {
+      toast.show({ tone: "danger", message: errorText(e) });
+    } finally {
+      setDismissing(false);
+    }
+  };
   const github = (
     <Button size="sm" variant="ghost" icon="external" onClick={() => openExternal(() => openLink(pr.url))}>
       Open on GitHub
@@ -288,6 +301,28 @@ function PrAnswer({
     return (
       <Say icon="x" tone="muted" title={`Pull request #${pr.number} was closed`} actions={github}>
         It was closed on GitHub without being merged. The job's branch is still there.
+      </Say>
+    );
+  const unreadableNote = prUnreadableNote(pr);
+  if (unreadableNote)
+    return (
+      <Say
+        icon="alert"
+        tone="warn"
+        title={`Can't read pull request #${pr.number}`}
+        actions={
+          <>
+            {again}
+            {!pr.dismissed && (
+              <Button size="sm" variant="ghost" icon="x" busy={dismissing} onClick={() => void dismiss()}>
+                Dismiss
+              </Button>
+            )}
+            {github}
+          </>
+        }
+      >
+        {unreadableNote}
       </Say>
     );
   if (failing.length > 0)

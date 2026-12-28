@@ -507,6 +507,7 @@ pub fn run() {
             github::build_pr_draft,
             github::create_pr,
             github::refresh_pr_checks,
+            github::dismiss_unreadable_pr,
             github::pr_check_log,
             github::send_ci_failure_to_worker,
             github::send_diff_comments_to_worker,

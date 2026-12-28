@@ -22,6 +22,7 @@ import type { PrDraft } from "./api";
 import { CheckList, CheckLog } from "./CheckList";
 import { reviewApi } from "./client";
 import { checkTally, ciFailureText } from "./display";
+import { unreadablePrText } from "./prUnreadable";
 import { openChatWith } from "../claudeweb/seed";
 import { errorText } from "./ReviewPanels";
 import { openLink, useOpenExternal } from "../lib/useOpenExternal";
@@ -218,6 +219,10 @@ export function PullRequestCard({ job }: { job: Job }) {
           </Badge>
         ) : pr.state === "closed" ? (
           <Badge icon="x">Closed</Badge>
+        ) : pr.unreadable ? (
+          <Badge tone="warning" icon="alert">
+            Unreadable
+          </Badge>
         ) : (
           <Badge icon="branch">Open</Badge>
         )}
@@ -258,7 +263,7 @@ export function CiSection({
     <section aria-label="Pull request checks" className="flex flex-col gap-2">
       <SectionHeader
         title="CI, on GitHub"
-        meta={checks.length > 0 ? checkTally(checks) : undefined}
+        meta={job.pr?.unreadable ? "Unreadable" : checks.length > 0 ? checkTally(checks) : undefined}
         action={
           job.pr?.state === "open" && (
             <Button size="sm" variant="ghost" icon="refresh" busy={refreshing} onClick={onRefresh}>
@@ -267,7 +272,9 @@ export function CiSection({
           )
         }
       />
-      {checks.length === 0 ? (
+      {job.pr?.unreadable ? (
+        <p className="text-[12px] text-text-muted">{unreadablePrText(job.pr.unreadable)}</p>
+      ) : checks.length === 0 ? (
         <p className="text-[12px] text-text-muted">
           {!job.pr
             ? "Starts by itself once the pull request is open."

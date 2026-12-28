@@ -419,10 +419,16 @@ const gateJobs = (): Job[] => [
     ),
     9,
   ),
-  gateJob("job-056", "Add a theme preview", "running", null, 0),
+  gateJob(
+    "job-056",
+    "Add a theme preview",
+    "blocked",
+    rb("readyToFinish", "Nothing is left to check. Finish the job to merge the work."),
+    0,
+  ),
 ];
 
-function rb(kind: "reviewPending" | "qaPending", reason: string): NonNullable<Job["blocked"]> {
+function rb(kind: "reviewPending" | "qaPending" | "readyToFinish", reason: string): NonNullable<Job["blocked"]> {
   return { kind, reason, since: 0 };
 }
 
@@ -738,6 +744,23 @@ export function blockedTaskRows() {
       ? job.tasks
           .filter((t) => t.status === "blocked" && t.blocked)
           .map((t) => ({ jobId: job.id, jobTitle: job.title, task: structuredClone(t) }))
+      : [],
+  );
+}
+
+/** Open, non-dismissed pull requests marked unreadable in the mock, for the "Needs you" mock. */
+export function unreadablePrRows() {
+  return jobs.flatMap((job) =>
+    job.pr && job.pr.state === "open" && !job.pr.dismissed && job.pr.unreadable
+      ? [
+          {
+            jobId: job.id,
+            jobTitle: job.title,
+            prNumber: job.pr.number,
+            reason: job.pr.unreadable,
+            updatedAt: typeof job.updatedAt === "number" ? Math.floor(job.updatedAt / 1000) : nowSecs(),
+          },
+        ]
       : [],
   );
 }

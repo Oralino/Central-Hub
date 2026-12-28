@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use super::engine::OrchestratorState;
 use super::model::{BlockKind, Blocked, Job, JobStatus, Task, TaskStatus};
-use super::review::gate_block;
+use super::review::{finish_block, gate_block};
 use crate::approvals::{ApprovalRequest, ApprovalSource, BrokerEvent, RequestKind};
 use crate::chats::claude::shorten;
 use crate::chats::handoff::redact_secrets;
@@ -35,6 +35,8 @@ pub(super) struct BlockBook {
     prev_tasks: HashMap<String, TaskStatus>,
     /// Approval requests waiting per task: `(request id, reason)`, oldest first.
     approvals: HashMap<String, Vec<(String, String)>>,
+    /// The job's lead still works, so it may merge and finish by itself (T-162).
+    pub(super) lead_live: bool,
 }
 
 /// Start of the text `finish_job` refuses with while the job or one of its tasks is blocked.
@@ -45,11 +47,9 @@ pub const BLOCKED_PENDING: &str = "job blocked";
 /// owner resumes, dismisses or cancels; only cancelling ends it.
 pub(super) fn finish_refusal(job: &Job) -> Option<String> {
     let task = job.tasks.iter().find(|t| t.status == TaskStatus::Blocked);
-    // The job's own review or QA prompt is refused by `finish_blocker`, in the gate's words.
-    let gate_prompt = job
-        .blocked
-        .as_ref()
-        .is_some_and(|b| matches!(b.kind, BlockKind::ReviewPending | BlockKind::QaPending));
+    // The job's own review or QA prompt is refused by `finish_blocker`, in the gate's words, and
+    // the Finish prompt is what finishing answers.
+    let gate_prompt = job.blocked.as_ref().is_some_and(|b| is_gate_kind(b.kind));
     if task.is_none() && (job.status != JobStatus::Blocked || gate_prompt) {
         return None;
     }
@@ -70,6 +70,14 @@ pub(super) fn finish_refusal(job: &Job) -> Option<String> {
 /// Whether `message` is the refusal of `finish_job` for a blocked job.
 pub fn is_blocked_refusal(message: &str) -> bool {
     message.starts_with(BLOCKED_PENDING)
+}
+
+/// The job-level prompts `sync_gate` sets and lifts by itself.
+fn is_gate_kind(kind: BlockKind) -> bool {
+    matches!(
+        kind,
+        BlockKind::ReviewPending | BlockKind::QaPending | BlockKind::ReadyToFinish
+    )
 }
 
 /// Start of the text `finish_job` refuses with while a worker still runs.
@@ -394,18 +402,20 @@ impl BlockBook {
 
     /// Keeps the job's own block in step with the review and QA gate: when a finished task
     /// waits in Review and nothing runs, the job is blocked as `ReviewPending`, `QaPending` or
-    /// `ReviewCap` (see `gate_block`); the block goes as soon as the gate no longer asks for the
+    /// `ReviewCap` (see `gate_block`), or `ReadyToFinish` (`finish_block`); the block goes as soon as the gate no longer asks for the
     /// owner. Another job-level block (a timed-out review, `Other`) or a `ReviewCap` set by the
     /// review round is never replaced. Returns whether the job's status or reason changed. Call
     /// it after every change that can matter, with the job locked.
     pub(super) fn sync_gate(&mut self, job: &mut Job, now: u64) -> bool {
         let current = self.job_level.as_ref().map(|b| b.kind);
-        let ours =
-            |kind: BlockKind| matches!(kind, BlockKind::ReviewPending | BlockKind::QaPending);
-        if current.is_some_and(|k| !ours(k)) {
+        if current.is_some_and(|k| !is_gate_kind(k)) {
             return false;
         }
-        match gate_block(job) {
+        let prompt = match gate_block(job) {
+            None if !self.lead_live => finish_block(job),
+            gate => gate,
+        };
+        match prompt {
             Some((kind, reason)) => {
                 let reason = clean_reason(&reason);
                 let since = match &self.job_level {
@@ -893,11 +903,29 @@ mod tests {
         assert_eq!((b.kind, b.since), (BlockKind::QaPending, 30));
         assert_eq!(j.status, JobStatus::Blocked);
 
-        // QA off: nothing left to ask, the job is running again.
+        // QA off, and the lead still works: it merges, so nothing is asked.
         j.review.as_mut().unwrap().config.qa = false;
+        book.lead_live = true;
         assert!(book.sync_gate(&mut j, 40));
         assert_eq!(j.status, JobStatus::Running);
         assert!(j.blocked.is_none());
+
+        // The lead has ended: only the owner's Finish is left (T-162), which isn't refused.
+        book.lead_live = false;
+        assert!(book.sync_gate(&mut j, 50));
+        let b = j.blocked.clone().unwrap();
+        assert_eq!((b.kind, b.since), (BlockKind::ReadyToFinish, 50));
+        assert!(finish_refusal(&j).is_none());
+        // Merged: nothing waits.
+        j.tasks[0].status = TaskStatus::Done;
+        assert!(book.sync_gate(&mut j, 60));
+        assert_eq!(j.status, JobStatus::Running);
+
+        // Review and QA off: the job never waits for the owner here.
+        let mut off = gated_job(vec![task("task-1", TaskStatus::Review)]);
+        let config = &mut off.review.as_mut().unwrap().config;
+        (config.review, config.qa) = (false, false);
+        assert!(!BlockBook::default().sync_gate(&mut off, 5));
     }
 
     #[test]

@@ -12,10 +12,17 @@ Found with a real job in T-161. After QA passes, the job waits for the owner to 
 `gate_block` (`src-tauri/src/orchestrator/review.rs`) returns nothing once review and QA are settled, so the job is set back to running although no agent works on it.
 
 ## Decision
-Open. A block of its own (for example `readyToFinish`), shown in Needs you like the review and QA prompts; the Jobs tab's own check (`readyToFinish` in `src/review/display.ts`) can go then.
+A new block kind `readyToFinish`. The core sets it when review and QA are settled, a task waits to be merged, nothing runs and the lead has ended. A lead that still works merges and finishes by itself. It shows in Needs you, counts beside Jobs and sends the notification "Job is ready to finish". It never stops Finish. The checks Home and the Jobs tab made by themselves are gone.
 
 ## Changes
--
+- `src-tauri/src/orchestrator/` (`model.rs`, `review.rs` `finish_block`, `blocked.rs` `sync_gate`, `engine.rs` `set_lead_live`).
+- `src-tauri/src/notify/mod.rs`.
+- `src/jobs/` (`api.ts`, `display.ts`, `BlockedActions.tsx`).
+- `src/review/display.ts`.
+- `src/home/` (`home.ts`, `HomeOverview.tsx`).
+- Tests.
 
 ## Verification
--
+- Automated tests: `cargo test` (1216 passed, including `orchestrator::blocked::tests`, `orchestrator::review_tests`, `notify` tests), `npm test` (240 passed, including `tests/home/home.test.ts`), `cargo clippy --all-targets -- -D warnings`, `npm run lint`, `npm run typecheck`, `npm run build`.
+- Dev app (`npm run dev:debug` + `cdp.mjs`): on live scratch job `1798453297-1` (`t138-verify-scratch`), skipped review (`qaPending` appeared in `needs_you_list`), then skipped QA after the lead ended — job transitioned to `status: "blocked"`, `blocked.kind: "readyToFinish"`, appeared in `needs_you_list` (`job:1798453297-1`), counted in the sidebar Needs you and Jobs badges, showed `"A job is ready to finish"` on Home and in Needs you (verified visually via screenshots), and `complete_job_after_review` merged the work and cleared Needs you. Not tested: light theme, Windows desktop toast display.
+- Independent review (`codex-qa-2` on Gemini Hydrogen): no findings; QA searches clean.

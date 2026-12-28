@@ -436,6 +436,26 @@ pub fn gate_block(job: &Job) -> Option<(BlockKind, String)> {
     None
 }
 
+/// The prompt for a job where only the owner's Finish is left (T-162): review or QA is on and both
+/// are settled, a task waits to be merged and nothing runs. Called by `BlockBook::sync_gate` once
+/// the lead has ended, as a lead that still works merges and finishes by itself.
+pub fn finish_block(job: &Job) -> Option<(BlockKind, String)> {
+    let state = job.review.as_ref()?;
+    let waits = job.tasks.iter().any(|t| t.status == TaskStatus::Review);
+    let busy = state.reviewing
+        || state.qa_running
+        || has_live_work(job, false)
+        || job.tasks.iter().any(|t| t.status == TaskStatus::Blocked);
+    if job.status.is_terminal() || !(state.config.review || state.config.qa) || busy || !waits {
+        return None;
+    }
+    review_gate(job).ok()?;
+    Some((
+        BlockKind::ReadyToFinish,
+        "Nothing is left to check. Finish the job to merge the work.".into(),
+    ))
+}
+
 /// Whether `message` is a refusal from the gate (and not another error).
 pub fn is_gate_refusal(message: &str) -> bool {
     message.starts_with(REVIEW_PENDING) || message.starts_with(QA_PENDING)

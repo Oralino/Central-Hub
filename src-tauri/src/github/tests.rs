@@ -489,6 +489,8 @@ fn a_ci_failure_goes_to_a_free_worker_of_a_live_job_and_ends_the_wait() {
                 title: "t".into(),
                 body: String::new(),
                 state: PrStatus::Open,
+                unreadable: None,
+                dismissed: false,
             });
         })
         .unwrap();
@@ -889,4 +891,274 @@ plain line, 2026-12-24T22:01:51.2000000Z kept";
     let odd = "aa€aaaaaTaaaaaaaaaaZ rest";
     assert_eq!(odd.as_bytes()[10], b'T');
     assert_eq!(readable_log(odd), odd);
+}
+
+#[test]
+fn valid_pr_url_accepts_only_https_pull_urls_matching_the_number() {
+    for ok in [
+        "https://github.com/o/r/pull/7",
+        "https://github.com/my-org/my.repo_1/pull/7",
+        "https://ghe.example.corp/team_1/app-web/pull/7",
+    ] {
+        assert!(valid_pr_url(ok, 7), "{ok}");
+    }
+    for bad in [
+        "",
+        "-R o/r",
+        "--hostname=evil",
+        "http://github.com/o/r/pull/7",
+        "https://github.com/o/r/pull/8",
+        "https://github.com/o/r/pull/07",
+        "https://github.com/o/r/pull/7/",
+        "https://github.com/o/r/pull/7/files",
+        "https://github.com/o/r/pull/7?foo=1",
+        "https://github.com/o/r/pull/7#discussion",
+        "https://github.com/o/r/issues/7",
+        "https://user@github.com/o/r/pull/7",
+        "https://-bad/o/r/pull/7",
+        "https://github.com/-o/r/pull/7",
+        "https://github.com/o/../pull/7",
+        "https://github.com/o/-r/pull/7",
+        "https://github.com/o/r/pull/7 --web",
+    ] {
+        assert!(!valid_pr_url(bad, 7), "{bad}");
+    }
+    assert!(!valid_pr_url("https://github.com/o/r/pull/0", 0));
+}
+
+#[test]
+fn folder_gone_reads_pr_and_checks_by_url_in_temp_dir() {
+    let rig = Rig::new();
+    rig.open_pr();
+    rig.fake
+        .set_checks(vec![check("Rust tests", CheckState::Fail)]);
+    rig.github.refresh(&rig.job_id).unwrap();
+    assert_eq!(needs_you_items(&[rig.job()], &[]).len(), 1);
+
+    // Delete the repo folder: refresh must fall back to the saved PR URL and still work.
+    std::fs::remove_dir_all(&rig.repo).unwrap();
+    assert!(!rig.repo.exists());
+    let (cwd, target) = pr_read_target(&rig.repo, 7, "https://github.com/o/r/pull/7").unwrap();
+    assert_eq!(cwd, std::env::temp_dir());
+    assert_eq!(target, "https://github.com/o/r/pull/7");
+
+    rig.fake.calls.lock().unwrap().clear();
+    rig.fake.set_checks(green());
+    let job = rig.github.refresh(&rig.job_id).unwrap();
+    assert_eq!(
+        rig.fake.calls(),
+        vec![
+            "get_pr https://github.com/o/r/pull/7",
+            "list_checks https://github.com/o/r/pull/7",
+        ]
+    );
+    assert_eq!(job.ci.unwrap().overall, CiOverall::Passing);
+    assert!(job.pr.unwrap().unreadable.is_none());
+    assert!(needs_you_items(&[rig.job()], &[]).is_empty());
+
+    // Closing the PR on GitHub is also picked up after the folder was deleted.
+    *rig.fake.pr_state.lock().unwrap() = Some(PrStatus::Closed);
+    let closed = rig.github.refresh(&rig.job_id).unwrap();
+    assert_eq!(closed.pr.unwrap().state, PrStatus::Closed);
+}
+
+#[test]
+fn folder_gone_refuses_bad_url_and_marks_pr_unreadable() {
+    let rig = Rig::new();
+    rig.open_pr();
+    rig.state
+        .update_pr(&rig.job_id, |j| {
+            j.pr.as_mut().unwrap().url = "--hostname=evil".into();
+        })
+        .unwrap();
+    std::fs::remove_dir_all(&rig.repo).unwrap();
+    rig.fake.calls.lock().unwrap().clear();
+    rig.events.lock().unwrap().clear();
+
+    let err = rig.github.refresh(&rig.job_id).unwrap_err();
+    assert!(err.contains("URL is not valid"), "{err}");
+    assert!(
+        rig.fake.calls().is_empty(),
+        "bad URL must never reach gh: {:?}",
+        rig.fake.calls()
+    );
+    let pr = rig.job().pr.unwrap();
+    assert!(
+        pr.unreadable
+            .as_deref()
+            .is_some_and(|r| r.contains("URL is not valid")),
+        "{:?}",
+        pr.unreadable
+    );
+    assert_eq!(rig.events.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn transient_errors_keep_last_state_and_emit_no_event() {
+    let rig = Rig::new();
+    rig.open_pr();
+    rig.fake
+        .set_checks(vec![check("Rust tests", CheckState::Fail)]);
+    rig.github.refresh(&rig.job_id).unwrap();
+
+    // Test both while the folder exists and after it is gone.
+    for remove_folder in [false, true] {
+        if remove_folder {
+            std::fs::remove_dir_all(&rig.repo).unwrap();
+        }
+        for err_msg in [
+            "error connecting to api.github.com: dial tcp: no such host",
+            "gh timed out after 120s",
+            "HTTP 429: API rate limit exceeded",
+            "HTTP 502: Bad Gateway",
+        ] {
+            rig.events.lock().unwrap().clear();
+            *rig.fake.get_pr_error.lock().unwrap() = Some(err_msg.into());
+            assert!(rig.github.refresh(&rig.job_id).is_err());
+            let job = rig.job();
+            assert!(
+                job.pr.as_ref().unwrap().unreadable.is_none(),
+                "transient error must not mark unreadable: {err_msg}"
+            );
+            assert_eq!(job.ci.as_ref().unwrap().overall, CiOverall::Failing);
+            assert!(
+                rig.events.lock().unwrap().is_empty(),
+                "no PrUpdated on transient error: {err_msg}"
+            );
+        }
+    }
+}
+
+#[test]
+fn not_found_missing_account_and_folder_gone_failure_set_unreadable_and_success_clears_it() {
+    let rig = Rig::new();
+    rig.open_pr();
+    rig.fake
+        .set_checks(vec![check("Rust tests", CheckState::Fail)]);
+    rig.github.refresh(&rig.job_id).unwrap();
+    rig.events.lock().unwrap().clear();
+
+    // 1. GitHub says the PR does not exist -> sets unreadable, emits once, replaces "CI failed" in Needs you.
+    *rig.fake.get_pr_error.lock().unwrap() =
+        Some("GraphQL: Could not resolve to a PullRequest with the number of 7.".into());
+    assert!(rig.github.refresh(&rig.job_id).is_err());
+    let reason = rig.job().pr.unwrap().unreadable.expect("unreadable set");
+    assert!(reason.contains("not found"), "{reason}");
+    assert_eq!(rig.events.lock().unwrap().len(), 1);
+
+    let items = needs_you_items(&[rig.job()], &[]);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, format!("pr-unreadable:{}", rig.job_id));
+    assert_eq!(
+        items[0].reason,
+        format!("Can't read this pull request: {reason}")
+    );
+
+    // Repeating the same failure emits no duplicate PrUpdated.
+    assert!(rig.github.refresh(&rig.job_id).is_err());
+    assert_eq!(rig.events.lock().unwrap().len(), 1);
+
+    // 2. Missing account sets unreadable.
+    *rig.fake.get_pr_error.lock().unwrap() = None;
+    rig.accounts.lock().unwrap().clear();
+    assert!(rig.github.refresh(&rig.job_id).is_err());
+    let reason = rig.job().pr.unwrap().unreadable.expect("unreadable set");
+    assert!(reason.contains("account"), "{reason}");
+    assert_eq!(rig.events.lock().unwrap().len(), 2);
+
+    // 3. Folder gone and non-transient URL failure sets unreadable.
+    rig.set_account("octo");
+    std::fs::remove_dir_all(&rig.repo).unwrap();
+    *rig.fake.get_pr_error.lock().unwrap() =
+        Some("HTTP 403: Resource not accessible by token".into());
+    assert!(rig.github.refresh(&rig.job_id).is_err());
+    let reason = rig.job().pr.unwrap().unreadable.expect("unreadable set");
+    assert!(reason.contains("folder is gone"), "{reason}");
+    assert_eq!(rig.events.lock().unwrap().len(), 3);
+
+    // 4. A successful refresh clears unreadable and emits PrUpdated once; an identical second
+    // refresh emits nothing.
+    *rig.fake.get_pr_error.lock().unwrap() = None;
+    rig.github.refresh(&rig.job_id).unwrap();
+    assert!(rig.job().pr.unwrap().unreadable.is_none());
+    assert_eq!(rig.events.lock().unwrap().len(), 4);
+
+    rig.github.refresh(&rig.job_id).unwrap();
+    assert_eq!(rig.events.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn dismiss_unreadable_is_refused_when_readable_and_hides_and_stops_polling_otherwise() {
+    let rig = Rig::new();
+    rig.open_pr();
+    rig.fake
+        .set_checks(vec![check("Rust tests", CheckState::Fail)]);
+    rig.github.refresh(&rig.job_id).unwrap();
+
+    // Refused while readable.
+    let err = rig.github.dismiss_unreadable(&rig.job_id).unwrap_err();
+    assert!(err.contains("unreadable"), "{err}");
+    assert!(!rig.job().pr.unwrap().dismissed);
+    assert_eq!(rig.github.watched_open_prs().len(), 1);
+
+    // Make unreadable, then dismiss.
+    *rig.fake.get_pr_error.lock().unwrap() = Some("HTTP 404: Not Found".into());
+    assert!(rig.github.refresh(&rig.job_id).is_err());
+    assert_eq!(needs_you_items(&[rig.job()], &[]).len(), 1);
+
+    rig.events.lock().unwrap().clear();
+    let dismissed = rig.github.dismiss_unreadable(&rig.job_id).unwrap();
+    assert!(dismissed.pr.as_ref().unwrap().dismissed);
+    assert_eq!(rig.events.lock().unwrap().len(), 1);
+    assert!(needs_you_items(&[rig.job()], &[]).is_empty());
+    assert!(rig.github.watched_open_prs().is_empty());
+
+    // Dismissing again is a no-op with no extra event.
+    rig.github.dismiss_unreadable(&rig.job_id).unwrap();
+    assert_eq!(rig.events.lock().unwrap().len(), 1);
+
+    // A successful manual refresh clears both unreadable and dismissed and resumes watching.
+    *rig.fake.get_pr_error.lock().unwrap() = None;
+    let refreshed = rig.github.refresh(&rig.job_id).unwrap();
+    let pr = refreshed.pr.unwrap();
+    assert!(pr.unreadable.is_none());
+    assert!(!pr.dismissed);
+    assert_eq!(rig.github.watched_open_prs().len(), 1);
+}
+
+#[test]
+fn old_pr_state_json_loads_and_none_unreadable_is_skipped() {
+    let rig = Rig::new();
+    rig.open_pr();
+    let saved = rig.job();
+    let mut value = serde_json::to_value(&saved).unwrap();
+    // unreadable is skipped when None.
+    assert!(value["pr"].get("unreadable").is_none());
+    // An older file had neither unreadable nor dismissed.
+    value["pr"].as_object_mut().unwrap().remove("dismissed");
+    let loaded: Job = serde_json::from_value(value).unwrap();
+    let pr = loaded.pr.unwrap();
+    assert!(pr.unreadable.is_none());
+    assert!(!pr.dismissed);
+}
+
+#[test]
+fn check_log_falls_back_to_pr_url_when_folder_is_gone() {
+    let rig = Rig::new();
+    rig.open_pr();
+    *rig.fake.log.lock().unwrap() = "test failure line".into();
+    std::fs::remove_dir_all(&rig.repo).unwrap();
+    rig.fake.calls.lock().unwrap().clear();
+
+    let log = rig.github.check_log(&rig.job_id, "Rust tests").unwrap();
+    assert_eq!(log, "test failure line");
+    assert_eq!(
+        *rig.fake.calls.lock().unwrap(),
+        vec!["log https://github.com/o/r/pull/7 Rust tests"]
+    );
+    assert_eq!(
+        pr_repo_slug("https://github.com/octo/app/pull/7", 7).as_deref(),
+        Some("github.com/octo/app")
+    );
+    assert!(pr_repo_slug("https://github.com/octo/app/pull/8", 7).is_none());
 }

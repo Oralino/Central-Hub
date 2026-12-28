@@ -1247,6 +1247,52 @@ impl OrchestratorLauncher for ScriptedLauncher {
     }
 }
 
+/// A worker that leaves its new file uncommitted: the lead sees it in the diff at once (T-138).
+#[test]
+fn a_finished_workers_uncommitted_files_are_committed_before_the_lead_looks() {
+    let (tmp, repo) = init_temp_repo();
+    let state = make_state(&tmp);
+    state.register_launcher(
+        "mock-wt",
+        Arc::new(WorktreeMockLauncher {
+            mock: MockProvider {
+                step_delay: Duration::from_millis(5),
+            },
+        }),
+    );
+    let (sink, _events) = collect_sink();
+    let request: StartJobRequest = serde_json::from_value(json!({
+        "goal": "One file",
+        "repoPath": repo.to_string_lossy(),
+        "workers": [{ "id": "worker-a", "role": "Backend", "provider": "mock-wt", "model": "m" }],
+        "autoRun": false,
+        "review": false,
+        "qa": false,
+    }))
+    .unwrap();
+    let job = state.create_job(request, sink).unwrap();
+    let task = execute_hub_tool(
+        &state,
+        &job.id,
+        "assign_task",
+        json!({ "title": "Add a file", "description": "x", "agentId": "worker-a" }),
+    )
+    .unwrap();
+    let id = state.get_job(&job.id).unwrap().tasks[0].id.clone();
+    let done = state
+        .wait_for_task(&job.id, &id, Duration::from_secs(20))
+        .unwrap();
+    assert_eq!(done.status, TaskStatus::Review, "{task}");
+    let seen = execute_hub_tool(&state, &job.id, "review_result", json!({ "taskId": id })).unwrap();
+    let diff = seen["diff"].to_string();
+    assert!(
+        diff.contains("worker-a.txt") && diff.contains("completed"),
+        "{diff}"
+    );
+    assert!(diff.contains("\"hasUncommitted\":false"), "{diff}");
+    state.cancel_job(&job.id).unwrap();
+}
+
 #[test]
 fn raw_model_orchestrator_runs_full_hub_tool_flow_and_records_usage() {
     let (tmp, repo) = init_temp_repo();

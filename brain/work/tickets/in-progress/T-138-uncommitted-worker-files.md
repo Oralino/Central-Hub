@@ -9,19 +9,16 @@
 In a two-task job on 2026-12-22 (Claude Code lead on Haiku, one Claude Code and one Codex worker) both workers wrote the right file and left it uncommitted. The lead saw an empty diff, the merge was refused with "review pending" although the lead had approved, and both tasks ended blocked. Found while testing [T-136](../done/T-136-near-identical-rule-files.md), which doesn't touch this code.
 
 ## Cause
-Not confirmed. Read in the code on 2026-12-22, after the tests:
-- Central does commit a worker's files itself (`Workspace::commit_task_changes`), but only inside `merge_task`. Until then the lead sees uncommitted files and, with `git diff <branch>...HEAD`, an empty diff.
-- `merge_task` is refused first by `review_gate` (`orchestrator/review.rs`): "no reviewer has looked at the work yet". The lead's own `review_result` approval doesn't seem to count as a review round; the owner is meant to run or skip the review (T-098).
-
-So the job may only have been waiting for the owner, while the lead blamed the uncommitted files and marked both tasks stuck, which would hide the Review and Skip choice (`gate_block` returns nothing while a task is blocked).
-
-Second job the same day: the task told a Claude Code worker to commit, and `git add a.txt` was refused with "This command requires approval". So asking in the prompt is not enough.
+`git` shows a new file in no diff until it is added, and Central committed a worker's files only at the merge. So the lead saw an empty diff. The merge was refused because the owner had not run or skipped the review, but the refusal did not say that only the owner can. The lead then reported the tasks as stuck, which hid Run review and Skip.
 
 ## Decision
-To settle after the cause is confirmed. Options:
-- commit a finished worker's files as soon as it is done, so every diff is right;
-- have the refusal tell the lead that it is waiting for the owner, and to stop instead of marking the task stuck;
-- decide whether the lead's `review_result` should count as the review.
+Central commits a finished worker's files on the task's own branch before the task turns to review. A refused merge now says that only the owner can go on and that the lead must stop. A stuck report for a task that waits for review or QA is refused with the same words. Rejected: counting the lead's own `review_result` as the review, because the owner decided in T-098 that the owner runs or skips it.
+
+## Changes
+- `src-tauri/src/orchestrator/engine.rs` (`commit_finished_work`, `merge_task`, `report_blocked`).
+- Tests in `orchestrator/tests.rs` and `review_tests.rs`.
 
 ## Verification
-To do: repeat the job above; both files merge.
+- Automated tests: `cargo test` (1216 passed, including `orchestrator::tests` and `orchestrator::review_tests` covering `commit_finished_work`, owner-only merge refusal, and `report_blocked` refusal on review/QA-pending tasks), `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
+- Dev app (`npm run dev:debug` + `cdp.mjs`): ran two live build jobs (`t138-scratch` with `gemini-4-neon` worker writing `codeword.txt`, and `t138-verify-scratch` with `gemini-4-carbon` lead & worker writing `hello.txt` without running `git commit`). In both jobs Central automatically committed the new file (`task(task-1): save worktree changes`) onto the task branch before moving to `reviewPending`, the lead stopped cleanly instead of marking the task stuck, and finishing merged `hello.txt` into `hub/job-1798453297-1`.
+- Independent review (`codex-qa-2` on Gemini Hydrogen): no findings; QA searches clean.

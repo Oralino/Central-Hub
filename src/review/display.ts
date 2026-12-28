@@ -2,7 +2,8 @@
 // state has an icon or dot and a word, so colour never stands alone; blue is for running only.
 import { providerName, toProvider, type GateStepItem, type IconName } from "../ui";
 import type { CheckState, CiCheck, CiSummary, Job, Task } from "../jobs/api";
-import { QA_FAILED_PREFIX, gateBlock, isJobActive } from "../jobs/display";
+import { QA_FAILED_PREFIX, gateBlock, isJobActive, isRestartedBlock } from "../jobs/display";
+import { unreadablePrText } from "./prUnreadable";
 import type {
   CommentStatus,
   GateStep,
@@ -51,6 +52,7 @@ export function mergeReasons(job: Job): string[] {
   if (!pr) return ["Open a pull request first."];
   if (pr.state === "merged") return ["Already merged."];
   if (pr.state === "closed") return ["The pull request is closed."];
+  if (pr.unreadable) return [unreadablePrText(pr.unreadable)];
   const ci = job.ci;
   const reasons: string[] = gateReasons(job);
   if (!ci || ci.checks.length === 0) return [...reasons, "No checks have reported yet."];
@@ -111,13 +113,17 @@ export function stripCells(job: Job): { cells: StripCell[]; current: StripCell["
     prCell = cell("pr", "Pull request", merged, `#${pr.number}`);
   } else if (pr.state === "closed") {
     prCell = cell("pr", "Pull request", { icon: "x", word: "Closed", tone: "text-text-muted" }, `#${pr.number}`);
+  } else if (pr.unreadable) {
+    prCell = cell("pr", "Pull request", { icon: "alert", word: "Unreadable", tone: "text-warning" }, `#${pr.number}`);
   } else {
     const open: StateMark = { icon: "branch", word: "Open", tone: "text-text-secondary" };
     prCell = cell("pr", "Pull request", open, `#${pr.number} into ${pr.base}`);
   }
 
   let ciCell: StripCell;
-  if (!pr || !ci || ci.checks.length === 0) {
+  if (pr?.unreadable) {
+    ciCell = cell("ci", "CI", { icon: "alert", word: "Unreadable", tone: "text-warning" }, pr.unreadable);
+  } else if (!pr || !ci || ci.checks.length === 0) {
     // A merged or closed pull request gets no new result; one without a saved result just says so.
     ciCell =
       pr && pr.state !== "open"
@@ -436,16 +442,15 @@ export function gateMode(job: Job): GateMode | null {
 }
 
 /**
- * Review and QA are settled and nobody works any more, so all that is left is the owner's Finish. The core
- * sets no prompt for this after a passed QA run, so it is read from the tasks.
+ * Review and QA are settled and nobody works any more, so all that is left is the owner's Finish: the core's
+ * `readyToFinish` prompt, or another one that outlived its question. Not after a restart, when Finish would
+ * be refused.
  */
 export function readyToFinish(job: Job): boolean {
   if (!isJobActive(job) || job.pr || gateMode(job) !== null || reviewPhase(job) !== "ready") return false;
-  const busy =
-    job.agents.some((a) => a.status === "running") ||
-    job.tasks.some((t) => t.status === "queued" || t.status === "running" || t.status === "blocked");
-  // The core sets a gate prompt only while nobody works (`gate_block`), so with one there is nothing to check.
-  return gateBlock(job) !== null || (!busy && job.tasks.some((t) => t.status === "review"));
+  // The core sets these only while nobody works (`gate_block`, `finish_block`).
+  const block = gateBlock(job);
+  return block !== null && !isRestartedBlock(block);
 }
 
 /** A prompt (not a running banner): the job waits for the owner. */

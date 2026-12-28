@@ -1,21 +1,22 @@
 // Home (T-165, mockups/home-redesign.html): what a new chat shows above its message box. First one sentence
 // with what matters now and its one button, then today's numbers in a line, then the chats to pick up again.
 // Rendered by ChatView; every number comes from the core, and one that can't be read says so.
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { ChatSummary } from "../chats/api";
 import { api as chatsApi } from "../chats/client";
 import type { Job } from "../jobs/api";
 import { jobSpan } from "../jobs/display";
 import { TaskStrip } from "../jobs/TaskStrip";
 import { formatTokens, formatUsd } from "../lib/format";
-import { formatAge, formatDuration, toTimestampMs } from "../lib/time";
+import { formatAge, formatDuration } from "../lib/time";
 import { useLoaded } from "../lib/useLoaded";
 import { useNow } from "../lib/useNow";
 import type { NeedsYouItem, NotifyTarget } from "../needsyou/api";
 import { openLabel, waitingFor } from "../needsyou/display";
-import { readyToFinish } from "../review/display";
+import { reviewApi } from "../review/client";
+import { isUnreadablePrItem } from "../review/prUnreadable";
 import { api as usageApi } from "../usage/client";
-import { Answer, Button, Icon, StatusDot, type AnswerTone, type IconName } from "../ui";
+import { Answer, Button, Icon, StatusDot, useToast, type AnswerTone, type IconName } from "../ui";
 import { awayJob, jobProgress, recentChats, runningJobs, waitingRows, type NowRow } from "./home";
 import { RecentChats, useRecentChats } from "./RecentChats";
 
@@ -98,8 +99,20 @@ function Now({
   onPickModel: () => void;
 }) {
   const now = useNow(30_000);
+  const toast = useToast();
+  const [dismissingId, setDismissingId] = useState<string | null>(null);
   const { items, loading, error } = home.needsYou;
-  const waiting = waitingRows(items, jobs.filter(readyToFinish), (j) => toTimestampMs(j.updatedAt), jobs);
+  const dismissPr = async (jobId: string) => {
+    setDismissingId(jobId);
+    try {
+      await reviewApi.dismissUnreadablePr(jobId);
+    } catch (e) {
+      toast.show({ tone: "danger", message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setDismissingId(null);
+    }
+  };
+  const waiting = waitingRows(items, jobs);
   const running = runningJobs(jobs, waiting);
   const away = awayJob(home.awayJobs, jobs, waiting);
   const runningFor = (job: Job) => formatDuration(now - jobSpan(job, now).startMs);
@@ -126,21 +139,41 @@ function Now({
   const working = running.map(runningRow);
   const rows = [...awayRow, ...working];
   const openJob = (job: Job) => home.onOpenTarget({ kind: "job", jobId: job.id });
-  const line = (rest: Omit<Parameters<typeof Sentence>[0], "now" | "onOpen">) => (
-    <Sentence {...rest} now={now} onOpen={home.onOpenTarget} />
+  const line = (rest: Omit<Parameters<typeof Sentence>[0], "now" | "onOpen" | "dismissingId" | "onDismissPr">) => (
+    <Sentence
+      {...rest}
+      now={now}
+      onOpen={home.onOpenTarget}
+      dismissingId={dismissingId}
+      onDismissPr={(id) => void dismissPr(id)}
+    />
   );
 
   if (waiting.length === 1) {
     const [one] = waiting;
+    const dismissJobId = isUnreadablePrItem(one) && one.target.kind === "job" ? one.target.jobId : null;
     return line({
       icon: "alert",
       tone: "warn",
       title: one.sentence,
       detail: `${endSentence(one.title)} ${endSentence(one.detail)} Waiting ${waitedFor(one, now)}`,
       action: (
-        <Button variant="primary" size="sm" onClick={() => home.onOpenTarget(one.target)}>
-          {openLabel(one.target)}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="primary" size="sm" onClick={() => home.onOpenTarget(one.target)}>
+            {openLabel(one.target)}
+          </Button>
+          {dismissJobId && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="x"
+              busy={dismissingId === dismissJobId}
+              onClick={() => void dismissPr(dismissJobId)}
+            >
+              Dismiss
+            </Button>
+          )}
+        </div>
       ),
       rows,
     });
@@ -259,6 +292,8 @@ function Sentence({
   rows,
   now,
   onOpen,
+  dismissingId,
+  onDismissPr,
 }: {
   icon: IconName;
   tone: AnswerTone;
@@ -269,6 +304,8 @@ function Sentence({
   rows: NowRow[];
   now: number;
   onOpen: (target: NotifyTarget) => void;
+  dismissingId: string | null;
+  onDismissPr: (jobId: string) => void;
 }) {
   const hidden = rows.length - MAX_ROWS;
   return (
@@ -282,31 +319,49 @@ function Sentence({
       {extra && <div className="mt-2.5 ml-8 max-w-65">{extra}</div>}
       {rows.length > 0 && (
         <ul className="mt-3 ml-8 divide-y divide-line border-t border-line">
-          {rows.slice(0, MAX_ROWS).map((row) => (
-            <li key={row.id}>
-              <button
-                type="button"
-                onClick={() => onOpen(row.target)}
-                className="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-md py-1.5 pr-2 pl-1 text-left text-[13px] outline-none hover:bg-surface-sunk focus-visible:shadow-focus"
-              >
-                <span className="flex w-3 shrink-0 justify-center">
-                  {row.kind === "running" ? (
-                    <StatusDot status="running" />
-                  ) : (
-                    <Icon name={row.kind === "finished" ? "check" : "alert"} size={12} className={ROW_TONE[row.kind]} />
-                  )}
-                </span>
-                {row.kind === "waiting" && <span className="sr-only">Waiting for you: </span>}
-                <span className="flex min-w-0 flex-1 flex-col @xl:flex-row @xl:items-baseline @xl:gap-2.5">
-                  <span className="max-w-full truncate text-text @xl:max-w-3/5 @xl:shrink-0">{row.title}</span>
+          {rows.slice(0, MAX_ROWS).map((row) => {
+            const dismissJobId = isUnreadablePrItem(row) && row.target.kind === "job" ? row.target.jobId : null;
+            return (
+              <li key={row.id} className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onOpen(row.target)}
+                  className="flex min-h-9.5 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-md py-1.5 pr-2 pl-1 text-left text-[13px] outline-none hover:bg-surface-sunk focus-visible:shadow-focus"
+                >
+                  <span className="flex w-3 shrink-0 justify-center">
+                    {row.kind === "running" ? (
+                      <StatusDot status="running" />
+                    ) : (
+                      <Icon
+                        name={row.kind === "finished" ? "check" : "alert"}
+                        size={12}
+                        className={ROW_TONE[row.kind]}
+                      />
+                    )}
+                  </span>
+                  {row.kind === "waiting" && <span className="sr-only">Waiting for you: </span>}
+                  <span className="flex min-w-0 flex-1 flex-col @xl:flex-row @xl:items-baseline @xl:gap-2.5">
+                    <span className="max-w-full truncate text-text @xl:max-w-3/5 @xl:shrink-0">{row.title}</span>
+                    <span className="sr-only">, </span>
+                    <span className="min-w-0 truncate text-[12px] text-text-muted">{row.detail}</span>
+                  </span>
                   <span className="sr-only">, </span>
-                  <span className="min-w-0 truncate text-[12px] text-text-muted">{row.detail}</span>
-                </span>
-                <span className="sr-only">, </span>
-                <span className="shrink-0 font-mono text-[11px] text-text-muted">{formatAge(row.sinceMs, now)}</span>
-              </button>
-            </li>
-          ))}
+                  <span className="shrink-0 font-mono text-[11px] text-text-muted">{formatAge(row.sinceMs, now)}</span>
+                </button>
+                {dismissJobId && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon="x"
+                    busy={dismissingId === dismissJobId}
+                    onClick={() => onDismissPr(dismissJobId)}
+                  >
+                    Dismiss
+                  </Button>
+                )}
+              </li>
+            );
+          })}
           {hidden > 0 && <li className="py-2 pl-6.5 text-[12px] text-text-muted">And {hidden} more</li>}
         </ul>
       )}

@@ -1,11 +1,14 @@
 // "Needs you" (T-090): everything waiting for the owner, longest first: blocked jobs and tasks and
 // approval requests. Each row says why, how long it has waited and opens the chat, job or task.
 // The list comes from the core (useNeedsYou), so it is the same after a restart.
-import { Badge, Button, Callout, EmptyState } from "../ui";
+import { useState } from "react";
+import { Badge, Button, Callout, EmptyState, useToast } from "../ui";
 import { useNow } from "../lib/useNow";
 import { BlockedActions, canResumeBlock } from "../jobs/BlockedActions";
 import { QA_FAILED_PREFIX, isGatePromptKind, isRestartedBlock } from "../jobs/display";
+import { reviewApi } from "../review/client";
 import { GateActions } from "../review/GateActions";
+import { isUnreadablePrItem } from "../review/prUnreadable";
 import type { NeedsYouItem, NotifyTarget } from "./api";
 import { kindLabel, openLabel, waitingFor } from "./display";
 
@@ -24,6 +27,18 @@ export default function NeedsYouView({
   onOpenWorkerSettings?: () => void;
 }) {
   const now = useNow(30_000, items.length > 0);
+  const toast = useToast();
+  const [dismissingId, setDismissingId] = useState<string | null>(null);
+  const dismissPr = async (jobId: string) => {
+    setDismissingId(jobId);
+    try {
+      await reviewApi.dismissUnreadablePr(jobId);
+    } catch (e) {
+      toast.show({ tone: "danger", message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setDismissingId(null);
+    }
+  };
   return (
     <main data-area="chat" className="flex min-h-0 flex-col bg-bg">
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-6">
@@ -99,6 +114,19 @@ export default function NeedsYouView({
                       live={item.liveAgentId ? { agentId: item.liveAgentId } : null}
                       onOpenWorkerSettings={onOpenWorkerSettings}
                     />
+                  )}
+                  {item.target.kind === "job" && isUnreadablePrItem(item) && (
+                    <div className="mt-1 flex">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon="x"
+                        busy={dismissingId === item.target.jobId}
+                        onClick={() => item.target.kind === "job" && void dismissPr(item.target.jobId)}
+                      >
+                        Dismiss
+                      </Button>
+                    </div>
                   )}
                 </div>
                 <Button size="sm" icon="external" onClick={() => onOpen(item.target)}>
