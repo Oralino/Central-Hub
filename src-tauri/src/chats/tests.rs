@@ -301,6 +301,25 @@ fn segment_coordinates_skip_thinking_so_saved_threads_keep_their_place() {
 }
 
 #[test]
+fn an_uncounted_step_stays_with_the_message_before_it() {
+    let m = |r: Role, uncounted: bool| Message {
+        uncounted,
+        ..Message::new(r, "x")
+    };
+    let raw = vec![
+        m(Role::User, false),
+        m(Role::Tool, false),
+        m(Role::Thinking, false),
+        m(Role::Tool, true),
+        m(Role::Thinking, false),
+        m(Role::Assistant, false),
+    ];
+    assert_eq!(counted_len(&raw), 3);
+    assert_eq!(segment_range(&raw, 0, Some(2)), (0, 4));
+    assert_eq!(segment_range(&raw, 2, None), (4, 6));
+}
+
+#[test]
 fn transcript_keeps_prompts_text_and_tool_names_and_joins_assistant_blocks() {
     let h = home();
     let p = session(
@@ -1038,11 +1057,71 @@ fn user_step(text: &str) -> (i64, Vec<u8>) {
 }
 fn reply_step(text: &str) -> (i64, Vec<u8>) {
     let mut p = pb_varint(1, 7);
-    p.extend(pb_bytes(
-        20,
-        &[pb_bytes(1, text.as_bytes()), pb_bytes(3, b"thinking")].concat(),
-    ));
+    p.extend(pb_bytes(20, &pb_bytes(1, text.as_bytes())));
     (15, p)
+}
+/// A response step that thought for 5 s first; an empty `text` leaves only the thought.
+fn thought_step(thought: &str, text: &str) -> (i64, Vec<u8>) {
+    let mut body = pb_bytes(3, thought.as_bytes());
+    if !text.is_empty() {
+        body.extend(pb_bytes(1, text.as_bytes()));
+    }
+    body.extend(pb_bytes(11, &pb_varint(1, 5)));
+    (15, pb_bytes(20, &body))
+}
+/// A finished `run_command` step, laid out as in real files.
+fn command_step(command: &str, code: u64, output: &str) -> (i64, Vec<u8>) {
+    let args = serde_json::json!({ "CommandLine": command }).to_string();
+    let call = [pb_bytes(2, b"run_command"), pb_bytes(3, args.as_bytes())].concat();
+    let mut result = pb_varint(3, code);
+    result.extend(pb_bytes(4, output.as_bytes()));
+    let shown = pb_bytes(3, &pb_bytes(10, &pb_bytes(3, &result)));
+    let mut p = pb_bytes(5, &pb_bytes(4, &call));
+    p.extend(pb_bytes(140, &pb_bytes(2, &shown)));
+    (132, p)
+}
+
+/// A saved reply shows what the live one showed: thoughts, what each step worked on and which
+/// commands failed (T-207).
+#[test]
+fn agy_history_keeps_thoughts_step_details_and_failed_commands() {
+    let h = home();
+    let db = h.path().join("c.db");
+    let long = "x".repeat(20_000);
+    agy_conversation(
+        &db,
+        &[
+            user_step("go"),
+            thought_step("Tests first.", ""),
+            command_step("npm test", 1, &format!("{long}\n1 of 43 failed\r\n")),
+            command_step("git status", 0, "clean"),
+            reply_step("One failed."),
+            thought_step("Say more.", "It is the parser."),
+        ],
+    );
+    let (msgs, _) = super::agy_history::read_transcript(&db).unwrap();
+    let got: Vec<(Role, &str, Option<&str>)> = msgs
+        .iter()
+        .map(|m| (m.role, m.text.as_str(), m.detail.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (Role::User, "go", None),
+            (Role::Thinking, "Tests first.", None),
+            (Role::Tool, "run_command", Some("npm test")),
+            (Role::Tool, "run_command", Some("git status")),
+            (Role::Assistant, "One failed.", None),
+            (Role::Thinking, "Say more.", None),
+            (Role::Assistant, "It is the parser.", None),
+        ]
+    );
+    assert_eq!(msgs[1].thought_seconds, Some(5));
+    let error = msgs[2].failed.as_deref().unwrap();
+    assert!(error.starts_with("Exit code 1\n…x") && error.ends_with("1 of 43 failed"));
+    assert_eq!(msgs[3].failed, None);
+    // The two replies were one message when older threads were saved.
+    assert_eq!(counted_len(&msgs), 4);
 }
 fn tool_step(name: &str, output_len: usize) -> (i64, Vec<u8>) {
     let meta = pb_bytes(

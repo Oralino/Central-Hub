@@ -222,8 +222,8 @@ pub enum ProviderEvent {
         detail: String,
     },
     /// A command that ran and failed (T-207): the step with the same tool and detail. `error` is
-    /// `claude_cli::command_failure`'s text. Only Claude Code sends it, because only its history
-    /// says the same, so the failure still shows after a reload.
+    /// `exit_failure`'s text. Every tool that sends it says the same in its saved history, so the
+    /// failure still shows after a reload.
     ToolFailed {
         tool: String,
         detail: String,
@@ -404,6 +404,21 @@ pub fn clip(text: &str) -> String {
     }
     let cut: String = text.chars().take(DETAIL_MAX - 1).collect();
     format!("{}…", cut.trim_end())
+}
+
+/// What the chat keeps of a command that failed (T-207): its "Exit code 1" line and the end of its
+/// output, since a whole output can be huge. Called for live replies and saved ones alike, so a
+/// failure reads the same after a reload: by the Claude Code, Codex and Antigravity parsers and by
+/// `chats::codex` and `chats::agy_history`.
+pub fn exit_failure(code: i64, output: &str) -> String {
+    const TAIL_CHARS: usize = 1000;
+    let output = output.trim();
+    let skip = output.chars().count().saturating_sub(TAIL_CHARS);
+    let tail: String = output.chars().skip(skip).collect();
+    let cut = if skip > 0 { "…" } else { "" };
+    format!("Exit code {code}\n{cut}{tail}")
+        .trim_end()
+        .to_string()
 }
 
 /// The short detail shown beside a tool step: the first of the usual "what" fields

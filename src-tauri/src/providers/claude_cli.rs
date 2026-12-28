@@ -606,22 +606,15 @@ pub struct Parser {
 /// tool input as errors; those don't start with an exit code. Called by `Parser` for a live reply
 /// and by `chats::claude` for a saved one.
 pub fn command_failure(block: &Value) -> Option<String> {
-    const TAIL_CHARS: usize = 1000;
     if block["is_error"] != true {
         return None;
     }
     let text = block["content"]
         .as_str()
         .or_else(|| block["content"][0]["text"].as_str())?;
-    if !text.starts_with("Exit code ") {
-        return None;
-    }
     let (code, output) = text.split_once('\n').unwrap_or((text, ""));
-    let output = output.trim();
-    let skip = output.chars().count().saturating_sub(TAIL_CHARS);
-    let tail: String = output.chars().skip(skip).collect();
-    let cut = if skip > 0 { "…" } else { "" };
-    Some(format!("{code}\n{cut}{tail}").trim_end().to_string())
+    let code = code.strip_prefix("Exit code ")?.trim().parse().ok()?;
+    Some(super::exit_failure(code, output))
 }
 
 impl Parser {

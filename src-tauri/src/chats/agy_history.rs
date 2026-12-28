@@ -21,15 +21,18 @@ const TOOL_STEP: i64 = 132;
 /// Field paths inside `step_payload`.
 const USER_TEXT: &[u32] = &[19, 2];
 const AGENT_TEXT: &[u32] = &[20, 1];
+/// What the agent thought before a response step, and for how many seconds (mapped 2026-12-28, T-207).
+const THOUGHT_TEXT: &[u32] = &[20, 3];
+const THOUGHT_SECONDS: &[u32] = &[20, 11, 1];
 const TOOL_NAME: &[u32] = &[5, 4, 2];
 /// The tool call's arguments as JSON, beside its name (mapped 2026-12-15, T-121).
 const TOOL_ARGS: &[u32] = &[5, 4, 3];
 /// When the step was written, whole seconds since the Unix epoch (mapped 2026-12-22, T-149).
 const STEP_SECONDS: &[u32] = &[5, 1, 1];
 
-/// Tool steps carry the tool's whole output; the name sits in the first few hundred bytes,
-/// so only this much of each tool payload is read.
-const TOOL_PREFIX_BYTES: i64 = 8192;
+/// A `run_command` step's exit code and output (mapped 2026-12-28, T-207).
+const COMMAND_EXIT: &[u32] = &[140, 2, 3, 10, 3, 3];
+const COMMAND_OUTPUT: &[u32] = &[140, 2, 3, 10, 3, 4];
 
 /// Reads a conversation file into chat messages (the newest `TRANSCRIPT_KEEP`), and
 /// whether older ones were left out. Steps it can't decode are skipped, not fatal.
@@ -67,14 +70,13 @@ fn read_transcript_inner(
     let denied = denied_steps(&conn);
     let mut stmt = conn
         .prepare(
-            "SELECT step_type, CASE WHEN step_type = ?1 THEN substr(step_payload, 1, ?2) \
-             ELSE step_payload END, idx \
-             FROM steps WHERE step_type IN (?3, ?4, ?1) AND step_format = 0 ORDER BY idx",
+            "SELECT step_type, step_payload, idx \
+             FROM steps WHERE step_type IN (?1, ?2, ?3) AND step_format = 0 ORDER BY idx",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(
-            rusqlite::params![TOOL_STEP, TOOL_PREFIX_BYTES, USER_INPUT, AGENT_RESPONSE],
+            rusqlite::params![TOOL_STEP, USER_INPUT, AGENT_RESPONSE],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
@@ -87,23 +89,9 @@ fn read_transcript_inner(
 
     let mut out: VecDeque<Message> = VecDeque::new();
     let mut hidden = 0;
-    for row in rows {
-        let Ok((kind, Some(payload), idx)) = row else {
-            continue;
-        };
-        let Some(mut message) = step_message(kind, &payload) else {
-            continue;
-        };
-        message.denied = denied.contains(&idx);
-        // An agent turn spans several response steps around its tool calls: join text
-        // that follows text, as the Claude Code reader does.
-        if let (Some(last), Role::Assistant) = (out.back_mut(), message.role)
-            && last.role == Role::Assistant
-        {
-            last.text.push_str("\n\n");
-            last.text.push_str(&message.text);
-            continue;
-        }
+    // The role of the last message that isn't a thought.
+    let mut last_role = None;
+    let mut push = |out: &mut VecDeque<Message>, message| {
         out.push_back(message);
         if let Some(window) = keep
             && window.drops(out.len(), hidden)
@@ -111,6 +99,31 @@ fn read_transcript_inner(
             out.pop_front();
             hidden += 1;
         }
+    };
+    for row in rows {
+        let Ok((kind, Some(payload), idx)) = row else {
+            continue;
+        };
+        if let Some(thought) = step_thought(kind, &payload) {
+            push(&mut out, thought);
+        }
+        let Some(mut message) = step_message(kind, &payload) else {
+            continue;
+        };
+        message.denied = denied.contains(&idx);
+        // An agent turn spans several response steps around its tool calls: join text
+        // that follows text, as the Claude Code reader does.
+        if message.role == Role::Assistant && last_role == Some(Role::Assistant) {
+            if let Some(last) = out.back_mut().filter(|m| m.role == Role::Assistant) {
+                last.text.push_str("\n\n");
+                last.text.push_str(&message.text);
+                continue;
+            }
+            // A thought came between them, so it stays apart, but saved positions count it as joined.
+            message.uncounted = true;
+        }
+        last_role = Some(message.role);
+        push(&mut out, message);
     }
     Ok((out.into(), hidden))
 }
@@ -127,6 +140,17 @@ fn denied_steps(conn: &Connection) -> HashSet<i64> {
     stmt.query_map([TOOL_STEP], |r| r.get(0))
         .map(|rows| rows.filter_map(Result::ok).collect())
         .unwrap_or_default()
+}
+
+/// The thought before a response step, or None. Called by `read_transcript_inner`.
+fn step_thought(kind: i64, payload: &[u8]) -> Option<Message> {
+    if kind != AGENT_RESPONSE {
+        return None;
+    }
+    let text = string_at(payload, THOUGHT_TEXT)?;
+    let mut m = Message::new(Role::Thinking, text.trim());
+    m.thought_seconds = number_at(payload, THOUGHT_SECONDS).filter(|s| *s > 0);
+    (!m.text.is_empty()).then_some(m)
 }
 
 /// One step as a message, or None for steps with no text to show.
@@ -149,9 +173,12 @@ pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
     if role == Role::User && text.starts_with(crate::providers::antigravity_acp::DENIED_NOTE) {
         return None;
     }
+    let args = || {
+        string_at(payload, TOOL_ARGS)
+            .and_then(|a| serde_json::from_str::<serde_json::Value>(&a).ok())
+    };
     if role == Role::Tool && text == "ask_question" {
-        let args = string_at(payload, TOOL_ARGS)
-            .and_then(|a| serde_json::from_str::<serde_json::Value>(&a).ok())?;
+        let args = args()?;
         let block = crate::providers::chat_guide::question_block(
             &crate::providers::chat_guide::antigravity_questions(&args),
         );
@@ -161,6 +188,19 @@ pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
         let mut m = Message::new(role, text);
         if role == Role::User {
             m.at_ms = number_at(payload, STEP_SECONDS).map(|s| s.saturating_mul(1000));
+        }
+        // What the step worked on and a failed command's error, as the live reply shows them (T-207).
+        if role == Role::Tool {
+            m.detail = args()
+                .map(|a| crate::providers::tool_detail(&a))
+                .filter(|d| !d.is_empty());
+            m.failed = number_at(payload, COMMAND_EXIT)
+                .filter(|code| *code != 0)
+                .map(|code| {
+                    let output = string_at(payload, COMMAND_OUTPUT).unwrap_or_default();
+                    // Windows codes such as 0xC0000005 are negative numbers.
+                    crate::providers::exit_failure(code as i64, &output)
+                });
         }
         m
     })
@@ -196,8 +236,8 @@ fn number_at(buf: &[u8], path: &[u32]) -> Option<u64> {
 }
 
 /// The first string at a field path (`[19, 2]` = field 2 inside field 19), or None.
-/// A length that runs past the buffer is clamped, so a payload cut short by
-/// `TOOL_PREFIX_BYTES` still yields the fields that fit.
+/// A length that runs past the buffer is clamped, so a payload cut short still yields the fields
+/// that fit.
 pub fn string_at(buf: &[u8], path: &[u32]) -> Option<String> {
     let mut cur = buf;
     for &want in path {

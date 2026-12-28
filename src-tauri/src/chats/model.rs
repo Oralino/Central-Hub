@@ -159,6 +159,10 @@ pub struct Message {
     /// The error of a `Tool` step whose command failed, when the history keeps it (T-207).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    /// Not counted in a switched thread's segment positions: a message its reader didn't show when
+    /// older threads were saved (T-207). See `chats::segment_range`.
+    #[serde(skip)]
+    pub uncounted: bool,
     /// A `Tool` step's call id, so its result can be matched while the history is read (T-207).
     #[serde(skip)]
     pub call_id: Option<String>,
@@ -178,6 +182,7 @@ impl Message {
             at_ms: None,
             denied: false,
             failed: None,
+            uncounted: false,
             call_id: None,
         }
     }
