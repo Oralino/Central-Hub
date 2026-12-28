@@ -80,9 +80,9 @@ function sourceStatus(s: LocalSource): { on: boolean; text: string } {
     const why = s.note ?? "Not available.";
     return { on, text: PAID.includes(s.id) ? why.replace(/^No key saved\..*/, "no key saved") : why };
   }
-  if (PAID.includes(s.id)) return { on, text: "per token · key saved" };
+  if (PAID.includes(s.id)) return { on, text: "per token, key saved" };
   if (s.id === "freellm") return { on, text: s.hint };
-  return { on, text: s.id === "ollama" ? "running · free, on this PC" : "installed · free, on this PC" };
+  return { on, text: s.id === "ollama" ? "running, free on this PC" : "installed, free on this PC" };
 }
 
 export interface ModelControlProps {
@@ -152,7 +152,7 @@ export function ModelControl(props: ModelControlProps) {
       ? baseLabel.slice(0, levelInLabel.index)
       : baseLabel;
   const main = source ? baseLabel.replace(/ via .*$/, "") : named;
-  const label = qualifier ? `${main} · ${qualifier}` : main;
+  const label = qualifier ? `${main} (${qualifier})` : main;
 
   /** Opens a group (closing the one that was open), or closes it when it is the open one. */
   const toggle = (id: GroupId) => setOpen((cur) => (cur === id ? null : id));
@@ -188,7 +188,7 @@ export function ModelControl(props: ModelControlProps) {
           <span className="flex min-w-0 items-baseline" data-fit-hide={BOTTOM_ROW.modelIcon}>
             <span className="truncate">{main}</span>
             {qualifier && (
-              <span className="shrink-0 whitespace-pre" data-fit-hide={BOTTOM_ROW.effort}>{` · ${qualifier}`}</span>
+              <span className="shrink-0 whitespace-pre" data-fit-hide={BOTTOM_ROW.effort}>{` (${qualifier})`}</span>
             )}
           </span>
           <span className="inline-flex shrink-0" data-fit-hide={BOTTOM_ROW.modelIcon}>
@@ -457,7 +457,7 @@ function ModelTab({
             <div className="flex items-center gap-2 px-2 py-1.5 text-[13px]">
               <span className="min-w-0 flex-1">
                 <span className="font-medium text-text">Fast mode</span>
-                <span className="text-[12px] text-text-muted"> · faster output, higher cost</span>
+                <span className="text-[12px] text-text-muted"> (faster output, higher cost)</span>
                 {opts.fast && (
                   <span className="block text-[11px] text-text-muted">
                     Claude Code only uses it when extra usage is turned on for your plan.

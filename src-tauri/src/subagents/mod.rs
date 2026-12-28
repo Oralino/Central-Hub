@@ -934,7 +934,7 @@ impl Subagents {
             let m = match team::find_model(a, &models) {
                 Ok(m) => m,
                 Err(e) => {
-                    away.push(format!("{who} · {}", e.reason()));
+                    away.push(format!("{who} ({})", e.reason()));
                     continue;
                 }
             };
@@ -943,8 +943,8 @@ impl Subagents {
             let tag = quota::format_quota_tag(q.as_ref());
             let idle = match (m.running, m.provider.as_str()) {
                 (true, _) => "",
-                (false, "strata") => " · not loaded: starting it may wait for the owner",
-                (false, _) => " · not running: Central starts it",
+                (false, "strata") => ", not loaded (starting it may wait for the owner)",
+                (false, _) => ", not running (Central starts it)",
             };
             let can = if role == "writer" {
                 "edits files"
@@ -953,10 +953,10 @@ impl Subagents {
             };
             let count = match a.count {
                 0 | 1 => String::new(),
-                n => format!(" · up to {n} at once"),
+                n => format!(", up to {n} at once"),
             };
             let line = format!(
-                "{who} on {} ({}, {}) · {can}{count}{tag}{idle}",
+                "{who} on {} ({}, {}): {can}{count}{tag}{idle}",
                 m.label, m.group, m.pays_from
             );
             if q.as_ref().is_some_and(|x| x.exhausted) {
@@ -2101,7 +2101,7 @@ impl Subagents {
                         label_session(
                             &self.inner.dir,
                             session_id,
-                            &format!("subagent · {} · {}", h.role, h.model),
+                            &format!("subagent: {}, {}", h.role, h.model),
                         );
                     }
                 }
@@ -3367,7 +3367,7 @@ fn subagent_from_json(v: &Value) -> Option<Subagent> {
 }
 
 /// Subagent sessions by the CLI's own session id, with a label for each
-/// ("subagent · reviewer · Haiku 5.5"). The chat lists leave them out (T-142; they showed in the
+/// ("subagent: reviewer, Haiku 5.5"). The chat lists leave them out (T-142; they showed in the
 /// sidebar before). Saved in `<dir>/sessions.json`, loaded at startup by `load_sessions`, read by
 /// `chats::without_subagents`.
 static SESSIONS: LazyLock<Mutex<VecDeque<(String, String)>>> = LazyLock::new(Default::default);
@@ -3452,7 +3452,7 @@ fn restore_labels(dir: &Path) {
             .filter_map(|e| e["session_id"].as_str())
             .filter(|id| !id.is_empty() && !known.contains_key(*id))
         {
-            label_session(dir, id, &format!("subagent · {role} · {model}"));
+            label_session(dir, id, &format!("subagent: {role}, {model}"));
         }
     }
 }
@@ -3598,7 +3598,7 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
                     chat_id: resume.map(str::to_string),
                     model: Some(model.label.clone()),
                 };
-                let asker = Some(format!("Subagent · {}", model.label));
+                let asker = Some(format!("Subagent ({})", model.label));
                 app.state::<crate::approvals::Approvals>()
                     .open_acp(source, &cmd.cwd.clone(), asker)?
                     .start_acp(cmd, parser, Limits::default())

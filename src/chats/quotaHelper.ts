@@ -136,7 +136,7 @@ export function pickBestFallback(
         poolName: q.poolName,
         remainingPct: q.remainingPct,
         target: { tool: "codex", model: model.id, effort: defaultEffort(model), source: null, engine: null },
-        label: `${model.label} · Codex`,
+        label: `${model.label} (Codex)`,
       });
     }
   }
@@ -165,7 +165,7 @@ export function pickBestFallback(
           poolName: q.poolName,
           remainingPct: q.remainingPct,
           target: { tool: "antigravity", model: model.id, effort: defaultEffort(model), source: null, engine: null },
-          label: `${model.label} · Antigravity`,
+          label: `${model.label} (Antigravity)`,
         });
       }
     }

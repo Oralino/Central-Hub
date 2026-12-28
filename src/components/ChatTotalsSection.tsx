@@ -127,11 +127,11 @@ const ChatTotalsRow = memo(function ChatTotalsRow({
       <div className="flex flex-col gap-1.5">
         <Row
           label="Cost"
-          value={stats.costUsd !== null ? `${formatUsd(stats.costUsd)} · ${billingLabel}` : `on ${billingLabel}`}
+          value={stats.costUsd !== null ? `${formatUsd(stats.costUsd)} (${billingLabel})` : `on ${billingLabel}`}
         />
         <Row
           label="Tokens"
-          value={`${formatTokens(tokens)} · ${stats.turnCount} turn${stats.turnCount === 1 ? "" : "s"}`}
+          value={`${formatTokens(tokens)} (${stats.turnCount} turn${stats.turnCount === 1 ? "" : "s"})`}
         />
         <Row label="Agent busy" value={stats.busyMs > 0 ? formatDuration(stats.busyMs) : "—"} />
       </div>
@@ -161,7 +161,7 @@ const ChatTotalsRow = memo(function ChatTotalsRow({
         <Row label="Output" value={`${formatTokens(stats.outputTokens)} tok`} />
         {stats.cacheReadTokens > 0 && <Row label="Cache read" value={`${formatTokens(stats.cacheReadTokens)} tok`} />}
         {ram?.running && ram.mb > 0 ? (
-          <Row label="Memory" value={`${formatMb(ram.mb)} · peak ${formatMb(ram.peakMb)}`} />
+          <Row label="Memory" value={`${formatMb(ram.mb)} (peak ${formatMb(ram.peakMb)})`} />
         ) : peakMb ? (
           <Row label="Memory" value={`peak ${formatMb(peakMb)}`} />
         ) : null}
@@ -179,7 +179,7 @@ const ChatTotalsRow = memo(function ChatTotalsRow({
                   {provider ? <ProviderMark provider={provider} size="sm" /> : <span className="size-5 shrink-0" />}
                   <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-text">{m.model}</span>
                   <span className="shrink-0 text-[11px] text-text-muted tabular-nums">
-                    {m.turns > 0 ? `${m.turns} turn${m.turns === 1 ? "" : "s"} · ${share}` : share}
+                    {m.turns > 0 ? `${m.turns} turn${m.turns === 1 ? "" : "s"}, ${share}` : share}
                   </span>
                 </li>
               );

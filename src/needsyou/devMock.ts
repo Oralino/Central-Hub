@@ -1,6 +1,7 @@
 // Stand-in for the "Needs you" command in a plain browser (npm run dev): a blocked job, a
 // blocked task and a chat waiting for an approval, matching the mock jobs and chats.
-import { blockedTaskRows, gatePromptRows } from "../jobs/devMock";
+import { blockedTaskRows, gatePromptRows, unreadablePrRows } from "../jobs/devMock";
+import { UNREADABLE_PR_PREFIX, unreadablePrText } from "../review/prUnreadable";
 import type { NeedsYouItem, NotifyTarget } from "./api";
 
 const minutesAgo = (n: number) => Math.floor(Date.now() / 1000) - n * 60;
@@ -16,6 +17,15 @@ export const needsYouList = async (): Promise<NeedsYouItem[]> => [
     target: { kind: "chat", chatId: "claudeCode-0" },
     blockKind: null,
   },
+  ...unreadablePrRows().map(({ jobId, jobTitle, prNumber, reason, updatedAt }): NeedsYouItem => ({
+    id: `${UNREADABLE_PR_PREFIX}${jobId}`,
+    kind: "blocked",
+    title: `PR #${prNumber} of job '${jobTitle}'`,
+    reason: unreadablePrText(reason),
+    since: updatedAt,
+    target: { kind: "job", jobId },
+    blockKind: null,
+  })),
   ...blockedTaskRows().map(({ jobId, jobTitle, task }): NeedsYouItem => ({
     id: `task:${jobId}:${task.id}`,
     kind: "blocked",

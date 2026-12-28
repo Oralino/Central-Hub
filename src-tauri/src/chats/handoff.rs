@@ -453,9 +453,15 @@ pub(super) fn spoken_text(m: &Message) -> std::borrow::Cow<'_, str> {
 }
 
 /// Strips a leading `<!-- hub-handoff -->...<!-- /hub-handoff -->` wrapper if present,
-/// returning only the user's typed message.
+/// returning only the user's typed message. In Plan mode Antigravity saves the message with
+/// `/plan ` in front of the wrapper, which goes too (T-191); a message without one is left as is.
 pub fn strip_seeded_prompt(text: &str) -> &str {
     let trimmed = text.trim_start();
+    let trimmed = trimmed
+        .strip_prefix("/plan")
+        .map(str::trim_start)
+        .filter(|rest| rest.starts_with(HANDOFF_START))
+        .unwrap_or(trimmed);
     if let Some(rest) = trimmed.strip_prefix(HANDOFF_START)
         && let Some((_, after)) = rest.split_once(HANDOFF_END)
     {
@@ -1740,6 +1746,10 @@ mod tests {
         assert!(wrapped.contains("Goal: fix bug"));
         assert_eq!(strip_seeded_prompt(&wrapped), "Continue with tests");
         assert_eq!(strip_seeded_prompt("plain message"), "plain message");
+        // Antigravity in Plan mode (T-191).
+        let plan = format!("/plan {wrapped}");
+        assert_eq!(strip_seeded_prompt(&plan), "Continue with tests");
+        assert_eq!(strip_seeded_prompt("/plan a trip"), "/plan a trip");
         assert_eq!(wrap_seeded_prompt("   ", "plain"), "plain");
     }
 

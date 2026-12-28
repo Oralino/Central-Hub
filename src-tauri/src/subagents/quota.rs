@@ -135,11 +135,11 @@ pub fn format_quota_tag(q: Option<&ModelQuota>) -> String {
     };
     if q.exhausted {
         if q.cooling && q.remaining_pct.is_none_or(|p| p > 0.0) {
-            return " · OUT OF QUOTA (rate-limited recently)".into();
+            return ", OUT OF QUOTA (rate-limited recently)".into();
         }
         return match q.resets.as_deref().filter(|r| !r.is_empty()) {
-            Some(r) => format!(" · OUT OF QUOTA (0% left, resets {r})"),
-            None => " · OUT OF QUOTA (rate-limited)".into(),
+            Some(r) => format!(", OUT OF QUOTA (0% left, resets {r})"),
+            None => ", OUT OF QUOTA (rate-limited)".into(),
         };
     }
     match q.remaining_pct {
@@ -154,9 +154,9 @@ pub fn format_quota_tag(q: Option<&ModelQuota>) -> String {
             } else {
                 String::new()
             };
-            format!(" · {pct_i}% {} quota left{low_reset}", q.window_label)
+            format!(", {pct_i}% {} quota left{low_reset}", q.window_label)
         }
-        None => " · quota unknown".into(),
+        None => ", quota unknown".into(),
     }
 }
 

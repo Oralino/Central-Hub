@@ -51,7 +51,7 @@ export const UserBubble = memo(function UserBubble({ text, steering = false }: {
       {steering && (
         <p className="flex items-center gap-1 self-end text-[11px] text-text-muted">
           <Icon name="clock" size={12} className="shrink-0" />
-          Steering · read after the current step
+          Steering: read after the current step
         </p>
       )}
     </>

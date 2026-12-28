@@ -187,6 +187,10 @@ pub(super) struct JobHandle {
     status_hook: Option<StatusHook>,
 }
 
+/// Told to the lead when it wants to merge, or calls stuck, a task that waits for review or QA:
+/// only the owner moves that on.
+const OWNER_ONLY_GATE: &str = "Only the owner can do this in Central, and the owner has been asked. The task is not stuck and its files are safe: do not call report_blocked or retry it. Stop now, unless other tasks are left to assign.";
+
 /// The reason `cancel_job` gives `stop_job`; it is the plain owner cancel.
 const OWNER_CANCEL: &str = "Cancelled by user";
 
@@ -274,6 +278,22 @@ impl JobHandle {
     pub(super) fn sync_gate(&self, job: &mut Job) -> Option<JobEvent> {
         let mut book = self.block.lock().unwrap_or_else(|e| e.into_inner());
         book.sync_gate(job, now_secs()).then(|| job_updated(job))
+    }
+
+    /// Notes whether the job's lead works. When it ends, the job may turn out to wait only for the
+    /// owner's Finish (T-162). Called around the driver thread in `start_job`.
+    fn set_lead_live(&self, live: bool) {
+        let event = {
+            let mut job = self.job.lock().unwrap_or_else(|e| e.into_inner());
+            {
+                let mut book = self.block.lock().unwrap_or_else(|e| e.into_inner());
+                book.lead_live = live;
+            }
+            self.sync_gate(&mut job)
+        };
+        if let Some(event) = event {
+            self.emit(event);
+        }
     }
 
     /// After a worker run's task was marked `Review` or `Failed`: blocks it as `Permission`
@@ -806,6 +826,8 @@ impl OrchestratorState {
             let driver_cancel = handle.job_cancel.child();
             handle.inc_active();
             let driver_handle = Arc::clone(&handle);
+            let lead_handle = Arc::clone(&handle);
+            handle.set_lead_live(true);
 
             if let (Some(orch_provider), Some(launcher)) = (custom_provider, orch_launcher) {
                 let orch_model = job.orchestrator_model.clone();
@@ -839,6 +861,7 @@ impl OrchestratorState {
                     if ran.is_none() {
                         end_crashed_driver(&engine, &job_id);
                     }
+                    lead_handle.set_lead_live(false);
                 });
             } else {
                 thread::spawn(move || {
@@ -855,6 +878,7 @@ impl OrchestratorState {
                     if ran.is_none() {
                         end_crashed_driver(&engine, &driver_job_id);
                     }
+                    lead_handle.set_lead_live(false);
                 });
             }
         }
@@ -1062,6 +1086,9 @@ impl OrchestratorState {
     /// Hub tool `report_blocked`: the orchestrator cannot get past a failure and the owner has
     /// to decide. Blocks the task (kind `Stuck`) and with it the job; the block ends when the
     /// task changes status, the job finishes or the owner cancels it.
+    /// A block that already waits for the owner keeps its kind and reason, as the owner's actions
+    /// follow the kind (T-163). A task that only waits for review or QA is not stuck: blocking it
+    /// would hide Run and Skip (T-138).
     pub fn report_blocked(
         &self,
         job_id: &str,
@@ -1074,6 +1101,20 @@ impl OrchestratorState {
         }
         let handle = self.get_handle(job_id)?;
         handle.change_block(|job, book, now| {
+            if let Some(task) = job.tasks.iter().find(|t| t.id == task_id) {
+                if task.status == TaskStatus::Review
+                    && let Err(why) = review_gate(job)
+                {
+                    return Err(format!("{why} {OWNER_ONLY_GATE}"));
+                }
+                let waits = task
+                    .blocked
+                    .as_ref()
+                    .is_some_and(|b| matches!(b.kind, BlockKind::Permission | BlockKind::Approval));
+                if waits && task.status == TaskStatus::Blocked {
+                    return Ok(Changes::default());
+                }
+            }
             book.set(job, Some(task_id), BlockKind::Stuck, reason, now)
         })?;
         handle.emit(JobEvent::HubToolCalled {
@@ -1775,6 +1816,7 @@ impl OrchestratorState {
 
                 match outcome {
                     WorkerOutcome::Done(response) => {
+                        commit_finished_work(&thread_handle, &thread_task_id);
                         mark_task_review(
                             &thread_handle,
                             &thread_job_id,
@@ -2047,7 +2089,9 @@ impl OrchestratorState {
                 .ok_or_else(|| format!("task '{}' not found", input.task_id))?;
             match task.status {
                 // The reviewer and QA gate (T-092), checked before anything is merged.
-                TaskStatus::Review => review_gate(&job)?,
+                TaskStatus::Review => {
+                    review_gate(&job).map_err(|why| format!("{why} {OWNER_ONLY_GATE}"))?
+                }
                 TaskStatus::Done => return Ok(MergeOutcome::NothingToMerge),
                 other => {
                     return Err(format!(
@@ -2784,6 +2828,19 @@ fn release_assignment(
         .unwrap_or_else(|e| e.into_inner())
         .remove(agent_id);
     handle.dec_active();
+}
+
+/// Commits what a finished worker left uncommitted, onto its own task branch (T-138). A new file
+/// is in no diff until then, so the lead saw an empty one and called the task stuck. Called before
+/// the task turns `Review`; `merge_task` still commits, so a failure here is only logged.
+fn commit_finished_work(handle: &JobHandle, task_id: &str) {
+    let ws = handle.workspace.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(ws) = ws.as_ref()
+        && let Err(e) =
+            ws.commit_task_changes(task_id, &format!("task({task_id}): save worktree changes"))
+    {
+        eprintln!("[jobs] couldn't commit the work of {task_id}: {e}");
+    }
 }
 
 fn mark_task_review(

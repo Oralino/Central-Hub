@@ -97,7 +97,14 @@ export function ChatSearch({
   const words = query.trim().split(/\s+/).filter(Boolean);
   const detail = (h: ChatHit) => (
     <>
-      {folderName(h.chat.folder)} · {h.snippet ? <Marked text={h.snippet} words={words} /> : ago(h.chat.updatedMs)}
+      {folderName(h.chat.folder)}
+      {h.snippet ? (
+        <>
+          : <Marked text={h.snippet} words={words} />
+        </>
+      ) : (
+        `, ${ago(h.chat.updatedMs)}`
+      )}
     </>
   );
   const item = (h: ChatHit) => ({

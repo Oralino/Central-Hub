@@ -1,4 +1,4 @@
-// Shared pieces for hub subagents (T-130): the provider dot, the "provider · role · access" line,
+// Shared pieces for hub subagents (T-130): the provider dot, the "provider, role, access" line,
 // the state words, and the call that opens a subagent's tab. Used by the Team row, the inline cards
 // and the subagent tab, so they all say the same thing the same way.
 import type { HubSubagentInfo, Subagent, SubagentProvider } from "../chats/api";
@@ -35,13 +35,12 @@ export function ProviderDot({ provider }: { provider: SubagentProvider }) {
 /** The team member's name; its model for logs saved before teams (T-144). */
 export const memberName = (hub: HubSubagentInfo) => hub.member || hub.model;
 
-/** "reviewer · read only": the role the main agent asked for and what that lets the subagent do. */
-export const roleAccess = (hub: HubSubagentInfo) =>
-  `${hub.role} · ${hub.access === "write" ? "can edit" : "read only"}`;
+/** "reviewer, read only": the role the main agent asked for and what that lets the subagent do. */
+export const roleAccess = (hub: HubSubagentInfo) => `${hub.role}, ${hub.access === "write" ? "can edit" : "read only"}`;
 
-/** "Antigravity · reviewer · read only", plus "own worktree" for a writer working apart. */
+/** "Antigravity, reviewer, read only", plus "own worktree" for a writer working apart. */
 export const hubLine = (hub: HubSubagentInfo) =>
-  `${PROVIDER_LABEL[hub.provider]} · ${roleAccess(hub)}${hub.place === "worktree" ? " · own worktree" : ""}`;
+  `${PROVIDER_LABEL[hub.provider]}, ${roleAccess(hub)}${hub.place === "worktree" ? ", own worktree" : ""}`;
 
 /** A subagent's state as a StatusDot status and a word. */
 export const SUBAGENT_STATE: Record<Subagent["status"], { status: Status; word: string }> = {
@@ -71,7 +70,7 @@ export function openSubagentTab(chatKey: string, sub: Subagent) {
 export const needsOwner = (s: Subagent) =>
   (s.hub?.merge === "ready" || s.hub?.merge === "merging") && !/didn't change anything/i.test(s.hub.mergeNote ?? "");
 
-/** "3 subagents done", or "2 done · 1 failed" when not all went well (T-149). */
+/** "3 subagents done", or "Subagents: 2 done, 1 failed" when not all went well (T-149). */
 export function subagentsLine(subs: Subagent[]): string {
   const count = (status: Subagent["status"]) => subs.filter((s) => s.status === status).length;
   const done = count("done");
@@ -81,8 +80,8 @@ export function subagentsLine(subs: Subagent[]): string {
     [count("failed"), "failed"],
     [count("stopped"), "stopped"],
   ] as const;
-  return `Subagents · ${words
+  return `Subagents: ${words
     .filter(([n]) => n > 0)
     .map(([n, word]) => `${n} ${word}`)
-    .join(" · ")}`;
+    .join(", ")}`;
 }

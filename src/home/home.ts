@@ -23,20 +23,24 @@ const QA_FAILED = /^QA failed/;
  * the owner may have others open elsewhere. */
 function waitingSentence(item: NeedsYouItem, jobs: Job[]): string {
   if (item.kind === "approval") return "A chat is waiting for your OK";
-  // The core's row for a failing pull request has no block kind, only this id (notify/mod.rs).
-  if (item.id.startsWith("ci:")) {
+  // The core's row for a failing or unreadable pull request has no block kind, only this id (notify/mod.rs).
+  if (item.id.startsWith("ci:") || item.id.startsWith("pr-unreadable:")) {
     const project = jobs
       .find((j) => j.id === jobIdOf(item.target))
       ?.repoPath.split(/[\\/]/)
       .filter(Boolean)
       .pop();
-    return `A pull request${project ? ` in ${project}` : ""} failed its checks`;
+    return item.id.startsWith("pr-unreadable:")
+      ? `A pull request${project ? ` in ${project}` : ""} can't be read`
+      : `A pull request${project ? ` in ${project}` : ""} failed its checks`;
   }
   switch (item.blockKind) {
     case "reviewPending":
       return "A job is ready for its review";
     case "qaPending":
       return QA_FAILED.test(item.reason) ? "A job didn't pass QA" : "A job is ready for QA";
+    case "readyToFinish":
+      return "A job is ready to finish";
     case "reviewCap":
       return "A job used all its review rounds";
     case "approval":
@@ -52,17 +56,10 @@ function waitingSentence(item: NeedsYouItem, jobs: Job[]): string {
 const jobIdOf = (target: NotifyTarget) => (target.kind === "chat" ? null : target.jobId);
 
 /**
- * Everything that waits for the owner, longest first: the "Needs you" list, and the jobs where only Finish
- * is left, which that list doesn't hold yet (T-162). `updatedMs` reads a job's last change;
- * `jobs` names the project of a pull request.
+ * Everything that waits for the owner, longest first: the "Needs you" list. `jobs` names the project of a
+ * pull request.
  */
-export function waitingRows(
-  items: NeedsYouItem[],
-  finishable: Job[],
-  updatedMs: (job: Job) => number,
-  jobs: Job[] = [],
-): NowRow[] {
-  const listed = new Set(items.map((i) => jobIdOf(i.target)));
+export function waitingRows(items: NeedsYouItem[], jobs: Job[] = []): NowRow[] {
   const rows = items.map((item): NowRow => ({
     id: item.id,
     kind: "waiting",
@@ -72,17 +69,6 @@ export function waitingRows(
     target: item.target,
     sentence: waitingSentence(item, jobs),
   }));
-  for (const job of finishable)
-    if (!listed.has(job.id))
-      rows.push({
-        id: `finish:${job.id}`,
-        kind: "waiting",
-        title: job.title,
-        detail: "Only Finish job is left",
-        sinceMs: updatedMs(job),
-        target: { kind: "job", jobId: job.id },
-        sentence: "A job is ready to finish",
-      });
   return rows.sort((a, b) => a.sinceMs - b.sinceMs);
 }
 

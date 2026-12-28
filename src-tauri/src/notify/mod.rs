@@ -113,6 +113,12 @@ pub struct Notifier {
     last_block: Mutex<HashMap<String, Option<BlockKind>>>,
 }
 
+/// Whether a job blocked as `kind` is a prompt of its own: a job can go from one to the next
+/// without leaving Blocked, and each is told once.
+fn is_new_prompt(kind: Option<BlockKind>) -> bool {
+    is_gate_prompt(kind) || kind == Some(BlockKind::ReadyToFinish)
+}
+
 /// Whether `kind` is the review or QA prompt that waits for the owner.
 fn is_gate_prompt(kind: Option<BlockKind>) -> bool {
     matches!(kind, Some(BlockKind::ReviewPending | BlockKind::QaPending))
@@ -153,7 +159,7 @@ impl Notifier {
         let next_prompt = status == JobStatus::Blocked
             && prev == Some(JobStatus::Blocked)
             && block != prev_block
-            && is_gate_prompt(block);
+            && is_new_prompt(block);
         let Some(kind) = decide(
             if next_prompt { None } else { prev },
             status,
@@ -254,9 +260,17 @@ fn job_toast(kind: ToastKind, job: &Job) -> Toast {
                 .filter(|t| t.status == TaskStatus::Blocked)
                 .min_by_key(|t| t.blocked.as_ref().map_or(u64::MAX, |b| b.since));
             let reason = job.blocked.as_ref().map(|b| &b.reason);
+            let ready = job
+                .blocked
+                .as_ref()
+                .is_some_and(|b| b.kind == BlockKind::ReadyToFinish);
             Toast {
                 kind,
-                title: format!("Job '{name}' is blocked"),
+                title: if ready {
+                    format!("Job '{name}' is ready to finish")
+                } else {
+                    format!("Job '{name}' is blocked")
+                },
                 body: first(reason, "It is waiting for you."),
                 target: match task {
                     Some(t) => Target::Task {
@@ -585,22 +599,49 @@ pub fn needs_you_items(jobs: &[Job], approvals: &[ApprovalRequest]) -> Vec<Needs
             });
         }
     }
-    // A failing pull request waits for the owner until the failure goes to the agent, the
-    // checks turn green or the PR is closed (T-091). The job itself stays finished.
+    // An open pull request that can't be read, or whose CI failed, waits for the owner until
+    // it is dismissed, sent to the agent, green or closed (T-091, T-166). The job stays finished.
     for job in jobs {
-        let open = job.pr.as_ref().is_some_and(|p| p.state == PrStatus::Open);
+        let Some(pr) = job
+            .pr
+            .as_ref()
+            .filter(|p| p.state == PrStatus::Open && !p.dismissed)
+        else {
+            continue;
+        };
+        if let Some(reason) = pr.unreadable.as_deref() {
+            items.push(NeedsYouItem {
+                id: format!("pr-unreadable:{}", job.id),
+                kind: ItemKind::Blocked,
+                title: format!(
+                    "PR #{} of job '{}'",
+                    pr.number,
+                    shorten(job.title.trim(), MAX_TITLE)
+                ),
+                reason: format!("Can't read this pull request: {reason}"),
+                since: job.updated_at,
+                target: Target::Job {
+                    job_id: job.id.clone(),
+                },
+                block_kind: None,
+                live_agent_id: None,
+                task_id: None,
+                task_title: None,
+            });
+            continue;
+        }
         let Some(ci) = job.ci.as_ref().filter(|c| c.overall == CiOverall::Failing) else {
             continue;
         };
-        if !open || ci.sent_to_agent {
+        if ci.sent_to_agent {
             continue;
         }
-        let number = job.pr.as_ref().map_or(0, |p| p.number);
         items.push(NeedsYouItem {
             id: format!("ci:{}", job.id),
             kind: ItemKind::Blocked,
             title: format!(
-                "PR #{number} of job '{}'",
+                "PR #{} of job '{}'",
+                pr.number,
                 shorten(job.title.trim(), MAX_TITLE)
             ),
             reason: ci_failed_reason(first_failing(ci).map_or("a check", |c| c.name.as_str())),

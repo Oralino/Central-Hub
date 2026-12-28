@@ -14,7 +14,7 @@
 //! take a follow-up message (see `OrchestratorState::deliver_to_worker`).
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -74,17 +74,95 @@ pub struct PrInfo {
 pub trait GitHubApi: Send + Sync {
     fn push_branch(&self, repo: &Path, branch: &str, account: &str) -> Result<(), String>;
     fn create_pr(&self, repo: &Path, account: &str, request: &PrRequest) -> Result<PrInfo, String>;
-    fn get_pr(&self, repo: &Path, account: &str, number: u64) -> Result<PrInfo, String>;
-    fn list_checks(&self, repo: &Path, account: &str, number: u64) -> Result<Vec<CiCheck>, String>;
+    fn get_pr(&self, repo: &Path, account: &str, number: u64, url: &str) -> Result<PrInfo, String>;
+    fn list_checks(
+        &self,
+        repo: &Path,
+        account: &str,
+        number: u64,
+        url: &str,
+    ) -> Result<Vec<CiCheck>, String>;
     /// The last lines of the named check's failing log, capped; empty when there is none.
     fn check_log_excerpt(
         &self,
         repo: &Path,
         account: &str,
         number: u64,
+        url: &str,
         check: &str,
     ) -> Result<String, String>;
     fn merge_pr(&self, repo: &Path, account: &str, number: u64) -> Result<(), String>;
+}
+
+const INVALID_PR_URL_ERR: &str = "The saved pull request URL is not valid.";
+
+/// Checks that `url` is strictly `https://<host>/<owner>/<repo>/pull/<number>` with `number`.
+/// Called by `pr_read_target` so a saved URL can never pass an option or bad target to `gh`.
+pub fn valid_pr_url(url: &str, number: u64) -> bool {
+    if number == 0 {
+        return false;
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let (Some(host), Some(owner), Some(repo), Some("pull"), Some(num), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    let ok_host = !host.is_empty()
+        && !host.starts_with('-')
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && !host.contains("..")
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+    let ok_owner = !owner.is_empty()
+        && !owner.starts_with('-')
+        && !owner.starts_with('.')
+        && owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    let ok_repo = !repo.is_empty()
+        && repo != "."
+        && repo != ".."
+        && !repo.starts_with('-')
+        && repo
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    ok_host && ok_owner && ok_repo && num == number.to_string()
+}
+
+/// Picks the working folder and PR reference for `gh pr view` and `gh pr checks`.
+/// Called by `GhCli` and `FakeGitHub`; falls back to the temp dir and validated URL when `repo` is gone.
+fn pr_read_target(repo: &Path, number: u64, url: &str) -> Result<(PathBuf, String), String> {
+    if repo.is_dir() {
+        return Ok((repo.to_path_buf(), number.to_string()));
+    }
+    if !valid_pr_url(url, number) {
+        return Err(INVALID_PR_URL_ERR.into());
+    }
+    Ok((std::env::temp_dir(), url.to_string()))
+}
+
+/// Extracts `<host>/<owner>/<repo>` from a validated PR URL for `gh run view --repo` when the
+/// job's folder is gone (T-166). Called by `GhCli::check_log_excerpt`.
+fn pr_repo_slug(url: &str, number: u64) -> Option<String> {
+    if !valid_pr_url(url, number) {
+        return None;
+    }
+    let mut parts = url.strip_prefix("https://")?.split('/');
+    let (Some(host), Some(owner), Some(repo)) = (parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+    Some(format!("{host}/{owner}/{repo}"))
 }
 
 /// A GitHub login: letters, digits and single hyphens, at most 39 characters. Anything else
@@ -311,10 +389,21 @@ const PR_FIELDS: &str = "number,url,headRefOid,baseRefName,state";
 const CHECK_FIELDS: &str = "name,state,bucket,startedAt,completedAt,link";
 
 impl GhCli {
-    fn raw_checks(repo: &Path, account: &str, number: u64) -> Result<Vec<GhCheck>, String> {
-        let n = number.to_string();
+    /// Reads raw JSON check rows for a pull request, falling back to `url` in temp dir if `repo` is gone.
+    /// Called by `list_checks` and `check_log_excerpt` because `gh pr checks` exits non-zero while checks fail.
+    fn raw_checks(
+        repo: &Path,
+        account: &str,
+        number: u64,
+        url: &str,
+    ) -> Result<Vec<GhCheck>, String> {
+        let (cwd, target) = pr_read_target(repo, number, url)?;
         // `gh pr checks` exits non-zero while checks fail or wait, yet still prints them.
-        let out = Self::gh(repo, account, &["pr", "checks", &n, "--json", CHECK_FIELDS])?;
+        let out = Self::gh(
+            &cwd,
+            account,
+            &["pr", "checks", &target, "--json", CHECK_FIELDS],
+        )?;
         match serde_json::from_str::<Vec<GhCheck>>(&out.stdout) {
             Ok(list) => Ok(list),
             Err(_) if out.stdout.trim().is_empty() && out.stderr.contains("no checks") => {
@@ -375,17 +464,27 @@ impl GitHubApi for GhCli {
         parse_pr(&json)
     }
 
-    fn get_pr(&self, repo: &Path, account: &str, number: u64) -> Result<PrInfo, String> {
-        let n = number.to_string();
+    /// Reads a pull request's metadata via `gh pr view`, using `url` from temp dir if `repo` is gone.
+    /// Called by `GitHub::refresh` and `GitHub::merge`.
+    fn get_pr(&self, repo: &Path, account: &str, number: u64, url: &str) -> Result<PrInfo, String> {
+        let (cwd, target) = pr_read_target(repo, number, url)?;
         parse_pr(&Self::gh_ok(
-            repo,
+            &cwd,
             account,
-            &["pr", "view", &n, "--json", PR_FIELDS],
+            &["pr", "view", &target, "--json", PR_FIELDS],
         )?)
     }
 
-    fn list_checks(&self, repo: &Path, account: &str, number: u64) -> Result<Vec<CiCheck>, String> {
-        Ok(Self::raw_checks(repo, account, number)?
+    /// Reads CI checks for a pull request via `gh pr checks`, using `url` from temp dir if `repo` is gone.
+    /// Called by `GitHub::refresh`.
+    fn list_checks(
+        &self,
+        repo: &Path,
+        account: &str,
+        number: u64,
+        url: &str,
+    ) -> Result<Vec<CiCheck>, String> {
+        Ok(Self::raw_checks(repo, account, number, url)?
             .into_iter()
             .map(|c| CiCheck {
                 state: check_state(&c.bucket, &c.state),
@@ -398,14 +497,17 @@ impl GitHubApi for GhCli {
             .collect())
     }
 
+    /// Reads the failing log of one check, falling back to the validated PR URL and `--repo` when
+    /// the job's folder is gone (T-166). Called by `GitHub::check_log`.
     fn check_log_excerpt(
         &self,
         repo: &Path,
         account: &str,
         number: u64,
+        url: &str,
         check: &str,
     ) -> Result<String, String> {
-        let checks = Self::raw_checks(repo, account, number)?;
+        let checks = Self::raw_checks(repo, account, number, url)?;
         let link = checks
             .iter()
             .find(|c| c.name == check)
@@ -420,7 +522,16 @@ impl GitHubApi for GhCli {
         let Some(run_id) = run_id else {
             return Ok(String::new());
         };
-        let out = Self::gh(repo, account, &["run", "view", run_id, "--log-failed"])?;
+        let out = if repo.is_dir() {
+            Self::gh(repo, account, &["run", "view", run_id, "--log-failed"])?
+        } else {
+            let slug = pr_repo_slug(url, number).ok_or_else(|| INVALID_PR_URL_ERR.to_string())?;
+            Self::gh(
+                &std::env::temp_dir(),
+                account,
+                &["run", "view", run_id, "--repo", &slug, "--log-failed"],
+            )?
+        };
         if !out.success() && out.stdout.trim().is_empty() {
             return Err(redact_secrets(&out.combined_error()));
         }
@@ -530,6 +641,112 @@ pub fn apply_checks(
         },
         notice,
     )
+}
+
+/// True for transient connectivity, timeout, rate-limit or 5xx errors that must keep last state.
+/// Called by `unreadable_reason` before checking permanent failures.
+fn is_transient_gh_error(low: &str) -> bool {
+    [
+        "timed out",
+        "timeout",
+        "deadline exceeded",
+        "rate limit",
+        "http 429",
+        "too many requests",
+        "abuse detection",
+        "error connecting",
+        "failed to connect",
+        "could not resolve host",
+        "no such host",
+        "network is unreachable",
+        "network unreachable",
+        "connection refused",
+        "connection reset",
+        "broken pipe",
+        "unexpected eof",
+        "dial tcp",
+        "name resolution",
+        "tls handshake",
+        "x509:",
+        "offline",
+        "http 500",
+        "http 502",
+        "http 503",
+        "http 504",
+        "bad gateway",
+        "service unavailable",
+        "gateway timeout",
+        "internal server error",
+    ]
+    .iter()
+    .any(|pat| low.contains(pat))
+}
+
+/// True when GitHub reports that the pull request or repository does not exist.
+/// Called by `unreadable_reason`; ignores local process spawn failures so missing `gh` is not a 404.
+fn is_not_found_gh_error(low: &str) -> bool {
+    if low.starts_with("failed to start ") || low.starts_with("failed to wait ") {
+        return false;
+    }
+    let named_missing = (low.contains("pull request") || low.contains("repository"))
+        && (low.contains("not found") || low.contains("does not exist"));
+    named_missing
+        || [
+            "could not resolve to a pullrequest",
+            "could not resolve to a pull request",
+            "could not resolve to a repository",
+            "no pull requests found",
+            "could not find pull request",
+            "http 404",
+            "404 not found",
+            "graphql: not found",
+        ]
+        .iter()
+        .any(|pat| low.contains(pat))
+}
+
+/// Classifies a `gh` refresh error into a short `PrState::unreadable` reason, or `None` when
+/// transient (network, timeout, rate limit) or recoverable so the last known state is kept.
+/// Called by `GitHub::refresh`.
+fn unreadable_reason(err: &str, folder_exists: bool) -> Option<String> {
+    let low = err.to_ascii_lowercase();
+    if is_transient_gh_error(&low) {
+        return None;
+    }
+    if is_not_found_gh_error(&low) {
+        return Some("The pull request or repository was not found on GitHub.".into());
+    }
+    if !folder_exists {
+        if err == INVALID_PR_URL_ERR {
+            return Some(
+                "The job's folder is gone and the saved pull request URL is not valid.".into(),
+            );
+        }
+        if low.contains("gh has no login for") {
+            return Some(
+                "The job's folder is gone and gh has no login for its GitHub account.".into(),
+            );
+        }
+        return Some(
+            "The job's folder is gone and the pull request could not be read by URL.".into(),
+        );
+    }
+    None
+}
+
+/// Compares two CI summaries ignoring `updated_at` so unchanged polls emit no redundant `PrUpdated`.
+/// Called by `GitHub::refresh`.
+fn ci_same(a: Option<&CiSummary>, b: Option<&CiSummary>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.checks == b.checks
+                && a.overall == b.overall
+                && a.notified == b.notified
+                && a.sent_to_agent == b.sent_to_agent
+        }
+        _ => false,
+    }
 }
 
 /// The reason line shown for a failing PR in "Needs you" and in the toast.
@@ -650,6 +867,8 @@ impl GitHub {
             title: title.to_string(),
             body,
             state: info.state,
+            unreadable: None,
+            dismissed: false,
         };
         let (job, ()) = self.jobs.update_pr(job_id, |j| {
             j.pr = Some(pr);
@@ -660,23 +879,75 @@ impl GitHub {
         Ok(job)
     }
 
+    /// Saves a new `PrState::unreadable` reason and emits `PrUpdated` only when the reason changed.
+    /// Called by `GitHub::refresh` on permanent read failures.
+    fn record_unreadable(&self, job_id: &str, current: Option<&str>, reason: String) {
+        if current == Some(reason.as_str()) {
+            return;
+        }
+        if let Ok((job, true)) = self.jobs.update_pr(job_id, |j| {
+            if let Some(p) = j.pr.as_mut()
+                && p.unreadable.as_deref() != Some(reason.as_str())
+            {
+                p.unreadable = Some(reason.clone());
+                return true;
+            }
+            false
+        }) {
+            self.emit_pr(&job);
+        }
+    }
+
     /// Reads the PR and its checks now, stores them and announces a new result once.
+    /// Falls back to the PR URL when the job folder is gone, records permanent read failures in
+    /// `PrState::unreadable`, clears `unreadable`/`dismissed` on success, and emits `PrUpdated`
+    /// only when something changed.
     pub fn refresh(&self, job_id: &str) -> Result<Job, String> {
         let _turn = self.lock();
         let job = self.jobs.get_job(job_id)?;
         let Some(pr) = job.pr.clone() else {
             return Err("This job has no pull request.".into());
         };
-        let account = self.need_account(&job)?;
+        let account = match self.need_account(&job) {
+            Ok(account) => account,
+            Err(e) => {
+                self.record_unreadable(
+                    job_id,
+                    pr.unreadable.as_deref(),
+                    "No GitHub account is set for this repository.".into(),
+                );
+                return Err(e);
+            }
+        };
         let repo = Path::new(&job.repo_path);
-        let info = self.api.get_pr(repo, &account, pr.number)?;
+        let folder_exists = repo.is_dir();
+        let info = match self.api.get_pr(repo, &account, pr.number, &pr.url) {
+            Ok(info) => info,
+            Err(e) => {
+                if let Some(reason) = unreadable_reason(&e, folder_exists) {
+                    self.record_unreadable(job_id, pr.unreadable.as_deref(), reason);
+                }
+                return Err(e);
+            }
+        };
         let checks = if info.state == PrStatus::Open {
-            Some(self.api.list_checks(repo, &account, pr.number)?)
+            match self.api.list_checks(repo, &account, pr.number, &pr.url) {
+                Ok(checks) => Some(checks),
+                Err(e) => {
+                    if let Some(reason) = unreadable_reason(&e, folder_exists) {
+                        self.record_unreadable(job_id, pr.unreadable.as_deref(), reason);
+                    }
+                    return Err(e);
+                }
+            }
         } else {
             None
         };
+        let was_dismissed = pr.dismissed;
         let now = now_secs();
-        let (job, notice) = self.jobs.update_pr(job_id, |j| {
+        let (job, (notice, changed)) = self.jobs.update_pr(job_id, |j| {
+            let before_pr = j.pr.clone();
+            let before_ci = j.ci.clone();
             let mut notice = None;
             if let Some(p) = j.pr.as_mut() {
                 if p.head_sha != info.head_sha {
@@ -685,18 +956,49 @@ impl GitHub {
                 }
                 p.head_sha = info.head_sha.clone();
                 p.state = info.state;
+                p.unreadable = None;
+                p.dismissed = false;
             }
             if let Some(checks) = checks {
                 let (summary, n) = apply_checks(j.ci.as_ref(), checks, now);
                 j.ci = Some(summary);
                 notice = n;
             }
-            notice
+            let changed = before_pr != j.pr || !ci_same(before_ci.as_ref(), j.ci.as_ref());
+            (notice, changed)
         })?;
-        self.emit_pr(&job);
+        if changed {
+            self.emit_pr(&job);
+        }
+        if was_dismissed && info.state == PrStatus::Open {
+            self.ensure_poller();
+        }
         if let Some(notice) = notice {
             (self.notice)(&job, &notice);
         }
+        Ok(job)
+    }
+
+    /// Marks an unreadable pull request as dismissed so it leaves Home, Needs you and the poller.
+    /// Called by `dismiss_unreadable_pr`; refused unless `PrState::unreadable` is currently set.
+    pub fn dismiss_unreadable(&self, job_id: &str) -> Result<Job, String> {
+        let _turn = self.lock();
+        let job = self.jobs.get_job(job_id)?;
+        let Some(pr) = job.pr.as_ref() else {
+            return Err("This job has no pull request.".into());
+        };
+        if pr.unreadable.is_none() {
+            return Err("Only an unreadable pull request can be dismissed.".into());
+        }
+        if pr.dismissed {
+            return Ok(job);
+        }
+        let (job, ()) = self.jobs.update_pr(job_id, |j| {
+            if let Some(p) = j.pr.as_mut() {
+                p.dismissed = true;
+            }
+        })?;
+        self.emit_pr(&job);
         Ok(job)
     }
 
@@ -705,9 +1007,13 @@ impl GitHub {
         let job = self.jobs.get_job(job_id)?;
         let pr = job.pr.as_ref().ok_or("This job has no pull request.")?;
         let account = self.need_account(&job)?;
-        let log =
-            self.api
-                .check_log_excerpt(Path::new(&job.repo_path), &account, pr.number, check)?;
+        let log = self.api.check_log_excerpt(
+            Path::new(&job.repo_path),
+            &account,
+            pr.number,
+            &pr.url,
+            check,
+        )?;
         Ok(tail_excerpt(&log, LOG_LINES, LOG_MAX_BYTES))
     }
 
@@ -774,10 +1080,12 @@ impl GitHub {
         let account = self.need_account(&job)?;
         let repo = Path::new(&job.repo_path);
         self.api.merge_pr(repo, &account, pr.number)?;
-        let info = self.api.get_pr(repo, &account, pr.number)?;
+        let info = self.api.get_pr(repo, &account, pr.number, &pr.url)?;
         let (job, ()) = self.jobs.update_pr(job_id, |j| {
             if let Some(p) = j.pr.as_mut() {
                 p.state = info.state;
+                p.unreadable = None;
+                p.dismissed = false;
             }
         })?;
         self.emit_pr(&job);
@@ -816,9 +1124,20 @@ impl GitHub {
         })
     }
 
+    /// Open pull requests that have not been dismissed, so the poller stops watching dismissed ones.
+    /// Called by `ensure_poller` and `setup` without modifying `orchestrator/engine.rs`.
+    pub(crate) fn watched_open_prs(&self) -> Vec<Job> {
+        self.jobs
+            .jobs_with_open_pr()
+            .into_iter()
+            .filter(|j| j.pr.as_ref().is_some_and(|p| !p.dismissed))
+            .collect()
+    }
+
     /// Starts the 30 second poll of open pull requests if it is not running. It looks at
-    /// every open PR each round and ends when none is open (a new PR starts it again). A
-    /// thread rather than a tokio task: the crate has no direct tokio dependency.
+    /// every open, non-dismissed PR each round and ends when none is left (a new PR or manual
+    /// refresh starts it again). A thread rather than a tokio task: the crate has no direct
+    /// tokio dependency.
     pub fn ensure_poller(&self) {
         if self.polling.swap(true, Ordering::SeqCst) {
             return;
@@ -826,11 +1145,11 @@ impl GitHub {
         let this = self.clone();
         std::thread::spawn(move || {
             loop {
-                let open = this.jobs.jobs_with_open_pr();
+                let open = this.watched_open_prs();
                 if open.is_empty() {
                     this.polling.store(false, Ordering::SeqCst);
                     // A PR opened between the check and the flag reset must not go unwatched.
-                    if this.jobs.jobs_with_open_pr().is_empty()
+                    if this.watched_open_prs().is_empty()
                         || this.polling.swap(true, Ordering::SeqCst)
                     {
                         return;
@@ -996,6 +1315,8 @@ pub struct FakeGitHub {
     pub pr_state: Mutex<Option<PrStatus>>,
     pub log: Mutex<String>,
     pub fail_push: AtomicBool,
+    pub get_pr_error: Mutex<Option<String>>,
+    pub list_checks_error: Mutex<Option<String>>,
 }
 
 #[cfg(test)]
@@ -1064,18 +1385,43 @@ impl GitHubApi for FakeGitHub {
         Ok(self.info())
     }
 
-    fn get_pr(&self, _repo: &Path, _account: &str, number: u64) -> Result<PrInfo, String> {
-        self.record(format!("get_pr {number}"));
+    fn get_pr(
+        &self,
+        repo: &Path,
+        _account: &str,
+        number: u64,
+        url: &str,
+    ) -> Result<PrInfo, String> {
+        let (_cwd, target) = pr_read_target(repo, number, url)?;
+        self.record(format!("get_pr {target}"));
+        if let Some(err) = self
+            .get_pr_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Err(err);
+        }
         Ok(self.info())
     }
 
     fn list_checks(
         &self,
-        _repo: &Path,
+        repo: &Path,
         _account: &str,
         number: u64,
+        url: &str,
     ) -> Result<Vec<CiCheck>, String> {
-        self.record(format!("list_checks {number}"));
+        let (_cwd, target) = pr_read_target(repo, number, url)?;
+        self.record(format!("list_checks {target}"));
+        if let Some(err) = self
+            .list_checks_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Err(err);
+        }
         Ok(self
             .checks
             .lock()
@@ -1085,12 +1431,14 @@ impl GitHubApi for FakeGitHub {
 
     fn check_log_excerpt(
         &self,
-        _repo: &Path,
+        repo: &Path,
         _account: &str,
         number: u64,
+        url: &str,
         check: &str,
     ) -> Result<String, String> {
-        self.record(format!("log {number} {check}"));
+        let (_cwd, target) = pr_read_target(repo, number, url)?;
+        self.record(format!("log {target} {check}"));
         Ok(self.log.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
@@ -1123,7 +1471,7 @@ pub fn setup(app: &AppHandle, jobs: OrchestratorState, notice: NoticeHook) -> Gi
         }),
         notice,
     );
-    if !github.jobs.jobs_with_open_pr().is_empty() {
+    if !github.watched_open_prs().is_empty() {
         github.ensure_poller();
     }
     github
@@ -1185,6 +1533,13 @@ pub fn create_pr(
 #[tauri::command]
 pub fn refresh_pr_checks(github: State<'_, GitHub>, job_id: String) -> Result<Job, String> {
     github.refresh(&job_id)
+}
+
+/// Hides an unreadable pull request from Home, Needs you and the poller (T-166).
+/// Refused while the pull request is readable; cleared by a successful manual refresh.
+#[tauri::command]
+pub fn dismiss_unreadable_pr(github: State<'_, GitHub>, job_id: String) -> Result<Job, String> {
+    github.dismiss_unreadable(&job_id)
 }
 
 #[tauri::command]

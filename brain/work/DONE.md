@@ -3,6 +3,14 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-28: [T-203 One unknown value resets all settings](tickets/done/T-203-settings-survive-unknown-values.md), PR #177
+- 2026-12-28: [T-191 The handoff text shows in the chat after a switch in Plan mode](tickets/done/T-191-handoff-text-after-plan-switch.md), PR #177
+- 2026-12-28: [T-166 A pull request stays "failed" when its folder is gone](tickets/done/T-166-pull-request-without-its-folder.md), PR #177
+- 2026-12-28: [T-163 Allow and retry disappears when the lead reports the task as stuck](tickets/done/T-163-allow-and-retry-disappears.md), PR #177
+- 2026-12-28: [T-162 A job that only waits for Finish isn't in Needs you](tickets/done/T-162-finish-not-in-needs-you.md), PR #177
+- 2026-12-28: [T-158 Remove the middle dot from the rest of the app](tickets/done/T-158-no-middle-dots.md), PR #177
+- 2026-12-28: [T-138 A build job blocks when a worker doesn't commit its files](tickets/done/T-138-uncommitted-worker-files.md), PR #177
+- 2026-12-28: [T-137 Rules imported with @file don't reach Codex and Antigravity](tickets/done/T-137-imports-in-codex-and-antigravity.md), PR #177
 - 2026-12-28: [T-146 A Codex member sometimes says it has no tools](tickets/done/T-146-codex-member-without-tools.md), closed without a change
 - 2026-12-28: [T-205 Central API connects your own FreeLLMAPI](tickets/done/T-205-central-api-connects-a-router.md), PR #176
 - 2026-12-28: [T-202 The roster vanished after opening an older Central](tickets/done/T-202-roster-survives-unknown-members.md), PR #176

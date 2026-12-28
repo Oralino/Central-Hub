@@ -110,7 +110,7 @@ export function ApprovalHost({
   const job = jobOf(first);
   const where =
     first.source.kind === "job"
-      ? `${job?.title ?? first.source.jobId} · ${first.source.role}`
+      ? `${job?.title ?? first.source.jobId} (${first.source.role})`
       : (first.asker ?? chatTitle(first) ?? "Another chat");
   return (
     <aside

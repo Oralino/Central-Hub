@@ -126,7 +126,7 @@ export function ThisComputerCard({
     <PanelBlock
       title={
         <>
-          {named && "This computer · "}
+          {named && "This computer: "}
           <span className="font-mono">{local.model}</span>
         </>
       }

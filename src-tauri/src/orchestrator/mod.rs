@@ -23,7 +23,7 @@ mod tests;
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 pub use driver::{OrchestratorBackend, OrchestratorContext, OrchestratorLauncher};
 pub use engine::{
@@ -57,6 +57,7 @@ pub fn start_job(
     state: State<'_, OrchestratorState>,
     request: StartJobRequest,
 ) -> Result<Job, String> {
+    app.state::<crate::store::StoreState>().check_limits()?;
     let sink: EventSink = Arc::new(move |event| {
         let _ = app.emit(JOB_EVENT_NAME, &event);
     });

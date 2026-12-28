@@ -836,7 +836,7 @@ export default function SettingsView({
             </Fragment>
           ))}
           <span className="mt-auto px-2 font-mono text-[11px] leading-relaxed text-text-muted max-sm:hidden">
-            settings.json · Windows Credential Manager
+            settings.json, Windows Credential Manager
           </span>
         </nav>
         <div className="relative flex min-h-0 flex-col">
@@ -1032,7 +1032,7 @@ export default function SettingsView({
                                 <span>
                                   Up to date
                                   {updater.snapshot.lastCheckedMs
-                                    ? ` · Last checked ${formatAge(updater.snapshot.lastCheckedMs)}`
+                                    ? `, last checked ${formatAge(updater.snapshot.lastCheckedMs)}`
                                     : ""}
                                 </span>
                               )}
@@ -1102,7 +1102,7 @@ export default function SettingsView({
               {section === "appearance" && (
                 <section className="space-y-2.5">
                   <SectionHeader
-                    title={`Appearance \u00b7 ${APPEARANCE_PAGES.find((p) => p.id === appearancePage)?.label}`}
+                    title={`Appearance: ${APPEARANCE_PAGES.find((p) => p.id === appearancePage)?.label}`}
                   />
                   {appearancePage === "themes" && (
                     <>
@@ -1581,7 +1581,7 @@ export default function SettingsView({
                                   <span
                                     className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
                                   />
-                                  {status.available ? "Installed · Plan login" : "Not installed"}
+                                  {status.available ? "Installed (Plan login)" : "Not installed"}
                                 </span>
                               </div>
                               <div className="font-mono text-[11px] text-text-muted">
@@ -1605,7 +1605,7 @@ export default function SettingsView({
                                   <span
                                     className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
                                   />
-                                  {status.available ? "Installed · agy CLI" : "Not installed"}
+                                  {status.available ? "Installed (agy CLI)" : "Not installed"}
                                 </span>
                               </div>
                               <div className="font-mono text-[11px] text-text-muted">
@@ -1711,13 +1711,12 @@ export default function SettingsView({
                                 </span>
                                 {status.models.length > 0 && (
                                   <>
-                                    {" "}
-                                    · Models: <span className="font-mono">{status.models.join(", ")}</span>
+                                    . Models: <span className="font-mono">{status.models.join(", ")}</span>
                                   </>
                                 )}
                               </div>
                             </div>
-                            <span className="shrink-0 text-[11px] text-text-muted">Local · Harness A or B</span>
+                            <span className="shrink-0 text-[11px] text-text-muted">Local (Harness A or B)</span>
                           </div>
                         );
                       }
@@ -1742,13 +1741,12 @@ export default function SettingsView({
                                   Endpoint:{" "}
                                   <span className="font-mono text-text-secondary">
                                     {status.detail ?? "http://127.0.0.1:8080"}
-                                  </span>{" "}
-                                  · Reads <span className="font-mono">strata connect claude-code --output json</span>{" "}
+                                  </span>
+                                  . Reads <span className="font-mono">strata connect claude-code --output json</span>{" "}
                                   (read-only)
                                   {status.models.length > 0 && (
                                     <>
-                                      {" "}
-                                      · Models: <span className="font-mono">{status.models.join(", ")}</span>
+                                      . Models: <span className="font-mono">{status.models.join(", ")}</span>
                                     </>
                                   )}
                                 </div>

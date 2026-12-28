@@ -89,6 +89,13 @@ pub enum Loads {
 }
 
 impl Loads {
+    /// Whether the CLI writes `@file` imports in when it loads a file itself. Only Claude Code
+    /// does: Codex and Antigravity see the bare line (probe, T-136), so `collect` sends them the
+    /// imported files (T-137).
+    fn writes_imports_in(self) -> bool {
+        matches!(self, Loads::Claude | Loads::ClaudeProject)
+    }
+
     fn loads(self, path: &Path) -> bool {
         let names: &[&str] = match self {
             Loads::Claude | Loads::ClaudeProject => &["CLAUDE.md"],
@@ -274,8 +281,7 @@ pub fn collect(
         .map(|f| {
             let mut imports = Vec::new();
             let text = read_rules(&f.path, &f.root, &mut imports)?;
-            // Only Claude Code writes imports in when it loads a file itself.
-            if f.native && loads == Loads::Claude {
+            if f.native && loads.writes_imports_in() {
                 imported.append(&mut imports);
             }
             Ok(given(f, text, who))
@@ -283,11 +289,24 @@ pub fn collect(
         .collect();
     let loaded = loaded_texts(&files, &texts, loads);
     let copies = near_copies(&files, &texts, &loaded, loads);
+    let mut seen_imports: Vec<PathBuf> = Vec::new();
+    let mut unseen: Vec<Vec<Found>> = files
+        .iter()
+        .zip(&loaded)
+        .map(|(f, text)| match text {
+            Some(text) if !loads.writes_imports_in() => {
+                imports_of(f, text, &files, &mut seen_imports, who)
+            }
+            _ => Vec::new(),
+        })
+        .collect();
+    let mut have_native = loaded.clone();
     let mut have: Vec<String> = loaded.into_iter().flatten().collect();
 
     let mut out = RuleSet::default();
     let mut bodies: Vec<String> = Vec::new();
     let extra = settings.extra.trim();
+    let only_globals = files.len() == globals;
     for (i, ((file, text), copy)) in files.into_iter().zip(texts).zip(copies).enumerate() {
         if i == globals {
             add_extra(&mut out, &mut bodies, extra);
@@ -302,9 +321,20 @@ pub fn collect(
             }),
             _ => copy,
         };
+        // What the CLI has of its own file is the bare text: its imports are listed after it.
+        let native = file.native && !loads.writes_imports_in();
+        let text = match have_native.get_mut(i).and_then(Option::take) {
+            Some(raw) if native => Ok(raw),
+            _ => text,
+        };
         add_file(&mut out, &mut bodies, &mut have, file, text, copy);
+        for import in std::mem::take(&mut unseen[i]) {
+            let text = read_rules(&import.path, &import.root, &mut Vec::new())
+                .map(|text| given(&import, text, who));
+            add_file(&mut out, &mut bodies, &mut have, import, text, None);
+        }
     }
-    if out.sources.len() == globals {
+    if only_globals {
         add_extra(&mut out, &mut bodies, extra);
     }
 
@@ -333,6 +363,75 @@ struct Found {
     native: bool,
 }
 
+/// The files that `text`, a rule file as its CLI loaded it, imports with a line of its own and the
+/// CLI doesn't have (T-137). Called by `collect` for Codex and Antigravity. One of the rule files
+/// `files` or an import already seen (`seen`) is left out, one outside `file.root` too, and a
+/// subagent gets none that only a section for the main agent asks for.
+fn imports_of(
+    file: &Found,
+    text: &str,
+    files: &[Found],
+    seen: &mut Vec<PathBuf>,
+    who: Audience,
+) -> Vec<Found> {
+    let Some(real_dir) = file
+        .path
+        .canonicalize()
+        .ok()
+        .and_then(|p| Some(p.parent()?.to_path_buf()))
+    else {
+        return Vec::new();
+    };
+    let Ok(root) = file.root.canonicalize() else {
+        return Vec::new();
+    };
+    let text = match who {
+        Audience::Subagent => without_main_only(text),
+        Audience::Main => text.to_string(),
+    };
+    let mut fence = Fence::default();
+    let mut out: Vec<Found> = Vec::new();
+    for line in text.lines() {
+        let in_code = fence.is_code(line);
+        let Some(name) = import_name(line).filter(|_| !in_code) else {
+            continue;
+        };
+        let Ok(real) = join(&real_dir, name).canonicalize() else {
+            continue;
+        };
+        // Loaded by the CLI, already imported by another native file, or sent as a rule file.
+        let has =
+            files.iter().any(|f| same_path(&f.path, &real)) || seen.iter().any(|p| p == &real);
+        if has || !real.is_file() || !real.starts_with(&root) {
+            continue;
+        }
+        seen.push(real.clone());
+        // Keep the non-verbatim path for the UI when it resolves to the same validated file.
+        let path = file
+            .path
+            .parent()
+            .map(|dir| join(dir, name))
+            .filter(|p| same_path(p, &real))
+            .unwrap_or(real);
+        out.push(Found {
+            scope: file.scope,
+            label: name.replace('\\', "/"),
+            path,
+            root: file.root.clone(),
+            folder: file.folder,
+            native: false,
+        });
+    }
+    out
+}
+
+/// The file a line imports, in Claude Code's syntax: a line that is only `@docs/style.md`.
+fn import_name(line: &str) -> Option<&str> {
+    line.trim()
+        .strip_prefix('@')
+        .filter(|p| !p.is_empty() && !p.contains(char::is_whitespace))
+}
+
 /// What the agent gets of a rule file: a CLI loads the whole of it, sections for the main agent
 /// included.
 fn given(file: &Found, text: String, who: Audience) -> String {
@@ -357,7 +456,7 @@ fn loaded_texts(
         .zip(texts)
         .map(|(file, text)| {
             let text = text.as_ref().ok().filter(|_| file.native)?;
-            if loads == Loads::Claude {
+            if loads.writes_imports_in() {
                 return Some(text.clone());
             }
             let mut bytes = std::fs::read(&file.path).ok()?;
@@ -579,12 +678,8 @@ fn read_inside(
         .lines()
         .map(|line| {
             let in_code = fence.is_code(line);
-            // Claude Code's import syntax, for a line that is only the import: other CLIs
-            // would see a bare `@docs/style.md`.
-            let import = line
-                .trim()
-                .strip_prefix('@')
-                .filter(|p| !in_code && !p.is_empty() && !p.contains(char::is_whitespace));
+            // Written in here, as other CLIs would see a bare `@docs/style.md`.
+            let import = import_name(line).filter(|_| !in_code);
             match import {
                 Some(p) if depth < MAX_IMPORT_DEPTH => {
                     read_inside(&dir.join(p), root, depth + 1, left, imports)

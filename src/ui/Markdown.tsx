@@ -59,7 +59,7 @@ const components: Components = {
         href={src}
         className="my-3 block w-fit max-w-full truncate rounded-lg border border-line px-3 py-2 text-[13px] text-text-secondary underline underline-offset-2 hover:text-text"
       >
-        {alt?.trim() || "Picture"} · image from the web, opens in your browser
+        {alt?.trim() || "Picture"} (image from the web, opens in your browser)
       </ExternalLink>
     ) : src && !/^data:/i.test(src) ? (
       <LocalImage src={src} alt={alt ?? ""} />
@@ -132,7 +132,7 @@ function LocalImage({ src, alt }: { src: string; alt: string }) {
   if (failed)
     return (
       <span className="my-3 block w-fit max-w-full truncate rounded-lg border border-line px-3 py-2 font-sans text-[13px] text-text-secondary">
-        {alt.trim() || "Picture"} · can't be shown: only pictures inside this chat's folder load here
+        {alt.trim() || "Picture"} (can't be shown: only pictures inside this chat's folder load here)
       </span>
     );
   if (state.key !== key || !state.url) return null;

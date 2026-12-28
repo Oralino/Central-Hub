@@ -1,5 +1,5 @@
 // Live activity row (T-056): what the agent is doing right now ("Editing DESIGN.md") while a reply
-// runs, and a "Worked for 45s · Ran 2 commands" line when it ends. Used by ChatView; the data is the
+// runs, and a "Worked for 45s, Ran 2 commands" line when it ends. Used by ChatView; the data is the
 // tool_use items liveRuns already keeps (all providers send them), so Claude, Codex, Qwen and Gemini
 // look the same. Tool steps stay hidden in the transcript (T-026); this is the compact view.
 import { useEffect, useState } from "react";
@@ -90,7 +90,7 @@ const PAST: Record<Kind, string> = {
   other: "Used",
 };
 
-/** What a folded section counts its steps as (T-119): "2 commands · 1 file". */
+/** What a folded section counts its steps as (T-119): "2 commands, 1 file". */
 const NOUN: Record<Kind, [string, string]> = {
   read: ["file", "files"],
   edit: ["edit", "edits"],
@@ -126,7 +126,7 @@ export function stepLine(tool: string, detail: string, state?: "running" | "deni
   return { icon: ICONS[kind], text: text.trim() };
 }
 
-/** "Edited 1 file · Ran 2 commands" for the tool steps since the last user message. */
+/** "Edited 1 file, Ran 2 commands" for the tool steps since the last user message. */
 export function summarizeSteps(items: LiveItem[]): string {
   const n: Record<Kind, number> = { read: 0, edit: 0, command: 0, search: 0, web: 0, task: 0, other: 0 };
   for (let i = items.length - 1; i >= 0 && items[i].kind !== "user"; i--) {
@@ -142,7 +142,7 @@ export function summarizeSteps(items: LiveItem[]): string {
   if (n.web) parts.push(`${plural(n.web, "web fetch", "web fetches")}`);
   if (n.task) parts.push(`Updated tasks`);
   if (n.other) parts.push(`${plural(n.other, "other step", "other steps")}`);
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 /** Steps a reply takes before the Working row offers "Jump to steps" (T-119, owner 2026-12-15). */
@@ -194,9 +194,6 @@ export function WorkingIndicator({
         </span>
         {activity && (
           <>
-            <span aria-hidden="true" className="shrink-0 text-text-tertiary">
-              ·
-            </span>
             <Icon name={activity.icon} size={12} className="shrink-0" />
             <span className="min-w-0 truncate font-mono text-[11px]">{activity.text}</span>
           </>

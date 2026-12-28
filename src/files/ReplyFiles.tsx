@@ -80,9 +80,7 @@ function Card({ root, c, probe, strict }: { root: string; c: PathCandidate; prob
   if (probe.state === "file" && probe.rel) {
     const kind = fileKind(probe.rel);
     const editable = kind === "code" || kind === "text";
-    const where = [folder || null, formatSize(probe.size), c.line ? `line ${c.line}` : null]
-      .filter(Boolean)
-      .join(" · ");
+    const where = [folder || null, formatSize(probe.size), c.line ? `line ${c.line}` : null].filter(Boolean).join(", ");
     return (
       <FileCard
         name={name}
@@ -98,7 +96,7 @@ function Card({ root, c, probe, strict }: { root: string; c: PathCandidate; prob
     return (
       <FileCard
         name={name}
-        detail={folder ? `Folder · ${folder}` : "Folder"}
+        detail={folder ? `Folder: ${folder}` : "Folder"}
         tile="DIR"
         action="Show"
         onClick={() => openFolderTree(root)}

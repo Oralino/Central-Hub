@@ -37,7 +37,7 @@ export function formatElapsed(totalSeconds: number): string {
 }
 
 /**
- * A limit's reset time in words: "Resets in 2h 14m · today at 3:30 PM". A time that is already
+ * A limit's reset time in words: "Resets in 2h 14m (today at 3:30 PM)". A time that is already
  * words (the CLI's own "Resets Thu 00:00") is returned as it is; an ISO time is turned into the
  * countdown plus the owner's local day and time.
  */
@@ -61,5 +61,5 @@ export function formatResetTime(raw: string | null, now: number = Date.now()): s
         ? "tomorrow"
         : at.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
   const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  return `Resets in ${left} · ${day} at ${time}`;
+  return `Resets in ${left} (${day} at ${time})`;
 }

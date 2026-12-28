@@ -13,7 +13,7 @@ function describe(rule: RuleSource): { text: string; problem: boolean } {
     case "sent":
       return { text: rule.tokens > 0 ? size : "Main agent only", problem: false };
     case "native":
-      return { text: `${size} · loaded by the tool itself`, problem: false };
+      return { text: `${size} (loaded by the tool itself)`, problem: false };
     case "same":
       return { text: "Same text as another file", problem: false };
     case "near":
@@ -29,12 +29,12 @@ function describe(rule: RuleSource): { text: string; problem: boolean } {
 export function RulesList({ rules }: { rules: RuleSource[] }) {
   return (
     <ul className="flex flex-col gap-2">
-      {rules.map((rule) => {
+      {rules.map((rule, i) => {
         const { text, problem } = describe(rule);
         const cut = rule.path ? Math.max(rule.path.lastIndexOf("\\"), rule.path.lastIndexOf("/")) : -1;
         const { path } = rule;
         return (
-          <li key={`${rule.scope}:${rule.label}`} className="flex min-w-0 flex-col text-[12px]">
+          <li key={`${rule.scope}:${rule.path ?? rule.label}:${i}`} className="flex min-w-0 flex-col text-[12px]">
             {path && rule.state !== "missing" ? (
               <Button
                 size="sm"
@@ -52,7 +52,7 @@ export function RulesList({ rules }: { rules: RuleSource[] }) {
             )}
             <span className={`flex items-center gap-1.5 text-[11px] ${problem ? "text-warning" : "text-text-muted"}`}>
               {problem && <Icon name="alert" size={12} className="shrink-0" />}
-              {rule.scope === "global" ? "Global" : "Project"} · {text}
+              {rule.scope === "global" ? "Global" : "Project"}, {text}
             </span>
           </li>
         );

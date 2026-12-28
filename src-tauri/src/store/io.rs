@@ -73,9 +73,33 @@ pub fn write_atomic_verified(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// The timestamp (plus a counter on a clash) keeps every earlier `.bad` copy instead of
 /// overwriting it.
 pub fn quarantine_corrupt(path: &Path) {
-    let Some(name) = path.file_name() else {
+    let Some(bad_path) = next_bad_path(path) else {
         return;
     };
+    let _ = std::fs::rename(path, bad_path);
+    prune_bad_copies(path);
+}
+
+/// Keeps a `.bad` copy of a file that stays in place, before a save replaces it; a missing file
+/// needs none. Read and written anew, so pruning sees it as the newest. Called by
+/// `settings_file::persist`.
+pub fn copy_aside(path: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("Couldn't keep a copy of {}: {e}.", path.display());
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(failed(e)),
+    };
+    let bad_path = next_bad_path(path).ok_or("Couldn't name a copy of the store file.")?;
+    write_synced(&bad_path, &bytes).map_err(failed)?;
+    prune_bad_copies(path);
+    Ok(())
+}
+
+/// The first free `<name>.<unix ms>.bad` next to `path`. Called by `quarantine_corrupt` and
+/// `copy_aside`.
+fn next_bad_path(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -88,21 +112,21 @@ pub fn quarantine_corrupt(path: &Path) {
             bad_name.push(format!(".{stamp}-{n}.bad"));
         }
         let bad_path = path.with_file_name(bad_name);
-        if bad_path.exists() {
-            continue;
+        if !bad_path.exists() {
+            return Some(bad_path);
         }
-        let _ = std::fs::rename(path, bad_path);
-        prune_bad_copies(path, name);
-        return;
     }
+    None
 }
 
 /// How many quarantined copies of one store file are kept.
 const MAX_BAD_COPIES: usize = 5;
 
 /// Deletes all but the newest `MAX_BAD_COPIES` `<name>.<stamp>.bad` files next to `path`,
-/// so repeated corruption can't fill the data folder. Called by `quarantine_corrupt`.
-fn prune_bad_copies(path: &Path, name: &std::ffi::OsStr) {
+/// so repeated corruption can't fill the data folder. Called by `quarantine_corrupt` and
+/// `copy_aside`.
+fn prune_bad_copies(path: &Path) {
+    let Some(name) = path.file_name() else { return };
     let Some(dir) = path.parent() else { return };
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;

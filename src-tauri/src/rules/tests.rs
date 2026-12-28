@@ -185,6 +185,47 @@ fn imports_stay_inside_the_project() {
     assert!(set.text.contains("END"));
 }
 
+/// Codex and Antigravity load the file but not what it imports (T-137).
+#[test]
+fn imports_of_a_file_the_cli_loads_are_sent_when_it_does_not_write_them_in() {
+    let w = world();
+    fs::create_dir_all(w.repo.join("docs")).unwrap();
+    fs::write(w.repo.join("docs/rules.md"), "IMPORTED\n@more.md\n").unwrap();
+    fs::write(w.repo.join("docs/more.md"), "NESTED").unwrap();
+    fs::write(w.home.join("secret.md"), "SECRET").unwrap();
+    let text = "OWN\n@docs/rules.md\n@docs/rules.md\n@../../secret.md\n@docs/none.md\n";
+    fs::write(w.repo.join("AGENTS.md"), text).unwrap();
+    let s = RulesSettings::default();
+    for loads in [Loads::Codex, Loads::Antigravity] {
+        let set = collect(&s, &w.home, &w.repo, loads, Audience::Main);
+        for word in ["IMPORTED", "NESTED"] {
+            assert_eq!(set.text.matches(word).count(), 1, "{loads:?} {word}");
+        }
+        // Its own text is loaded by the CLI, and nothing outside the project is read.
+        assert!(!set.text.contains("OWN") && !set.text.contains("SECRET"));
+        let find = |label: &str| set.sources.iter().find(|r| r.label == label).unwrap();
+        assert_eq!(find("AGENTS.md").state, "native");
+        assert_eq!(find("AGENTS.md").tokens, estimate_tokens(text.trim()));
+        assert_eq!(find("docs/rules.md").state, "sent");
+    }
+    // The import is a rule file of its own: sent once, not twice.
+    fs::write(w.repo.join("AGENTS.md"), "OWN\n@CLAUDE.md\n").unwrap();
+    fs::write(w.repo.join("CLAUDE.md"), "SHARED").unwrap();
+    let set = collect(&s, &w.home, &w.repo, Loads::Codex, Audience::Main);
+    assert_eq!(set.text.matches("SHARED").count(), 1);
+    // One the CLI loads too isn't sent at all.
+    fs::write(w.repo.join("GEMINI.md"), "@AGENTS.md\n").unwrap();
+    let set = collect(&s, &w.home, &w.repo, Loads::Antigravity, Audience::Main);
+    assert!(!set.text.contains("OWN"));
+    // A subagent doesn't get what only the main agent's section imports.
+    let text = format!("# A\n{MAIN_ONLY}\n@docs/rules.md\n# B\nEND\n");
+    fs::write(w.repo.join("AGENTS.md"), text).unwrap();
+    let sub = collect(&s, &w.home, &w.repo, Loads::Codex, Audience::Subagent);
+    assert!(!sub.text.contains("IMPORTED"));
+    let main = collect(&s, &w.home, &w.repo, Loads::Codex, Audience::Main);
+    assert!(main.text.contains("IMPORTED"));
+}
+
 #[test]
 fn a_subagent_keeps_its_tools_own_global_file_and_dot_claude_rules() {
     let w = world();
@@ -335,11 +376,12 @@ fn a_copy_is_only_left_out_for_text_the_tool_really_loads() {
         let source = set.sources.iter().find(|s| s.label == "CLAUDE.md");
         source.unwrap().state.clone()
     };
-    // Codex and Antigravity see the bare `@docs/a.md`: near and exact copies must be sent.
-    for changed in [0, 1] {
+    // Codex and Antigravity see the bare `@docs/a.md`, so the hub sends that file (T-137): an exact
+    // copy of it is not needed again, a near one is no copy of what the tool loads.
+    for (changed, want) in [(0, "same"), (1, "sent")] {
         fs::write(w.repo.join("CLAUDE.md"), drifted(changed, "X")).unwrap();
-        assert_eq!(state(Loads::Codex), "sent");
-        assert_eq!(state(Loads::Antigravity), "sent");
+        assert_eq!(state(Loads::Codex), want);
+        assert_eq!(state(Loads::Antigravity), want);
     }
     assert_eq!(state(Loads::Nothing), "near");
     fs::write(w.repo.join("AGENTS.md"), drifted(0, "")).unwrap();
@@ -369,4 +411,24 @@ fn central_api_gets_the_projects_rules_without_the_global_ones() {
         states(&set),
         pairs(&[("AGENTS.md", "sent"), ("CLAUDE.md", "native")])
     );
+}
+
+#[test]
+fn shared_import_between_native_files_is_listed_once_without_verbatim_prefix() {
+    let w = world();
+    fs::create_dir_all(w.repo.join("docs")).unwrap();
+    fs::write(w.repo.join("docs/extra.md"), "CODEWORD-SHARED").unwrap();
+    fs::write(w.repo.join("AGENTS.md"), "@docs/extra.md\n").unwrap();
+    fs::write(w.repo.join("GEMINI.md"), "@docs/extra.md\n").unwrap();
+    let s = RulesSettings::default();
+    let set = collect(&s, &w.home, &w.repo, Loads::Antigravity, Audience::Main);
+    let extras: Vec<_> = set
+        .sources
+        .iter()
+        .filter(|src| src.label == "docs/extra.md")
+        .collect();
+    assert_eq!(extras.len(), 1);
+    assert_eq!(extras[0].state, "sent");
+    assert!(!extras[0].path.as_deref().unwrap_or("").starts_with(r"\\?\"));
+    assert!(set.text.contains("CODEWORD-SHARED"));
 }

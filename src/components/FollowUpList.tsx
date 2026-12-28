@@ -24,8 +24,8 @@ export function FollowUpList({
   const [open, setOpen] = useState(true);
   if (items.length === 0) return null;
   const heading = paused
-    ? `Queued · held, the last reply was ${paused === "failed" ? "not finished" : "stopped"}. Sent after your next reply`
-    : "Queued · sent when this turn ends";
+    ? `Queued: held, the last reply was ${paused === "failed" ? "not finished" : "stopped"}. Sent after your next reply`
+    : "Queued: sent when this turn ends";
   return (
     <section
       aria-label="Queued messages"

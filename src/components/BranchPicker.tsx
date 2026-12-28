@@ -21,7 +21,7 @@ export function branchNote(b: BranchInfo, base: string | null, dirty: number): s
   else if (b.relation === "merged") parts.push(`Merged into ${base ?? "default"}`);
   else if (b.relation === "same") parts.push(`Same as ${base ?? "default"}`);
   if (b.current && dirty > 0) parts.push(plural(dirty, "uncommitted change"));
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 const reason = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : "Something went wrong.");

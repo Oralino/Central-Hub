@@ -1485,7 +1485,7 @@ fn multi_segment_thread_folds_sidebar_and_stitches_transcript_with_switch_marker
     assert_eq!(tr.messages[1].model_label.as_deref(), Some("Opus 5.5"));
     assert_eq!(
         tr.messages[2].text,
-        "Opus 5.5 → qwen3:8b via Ollama · Handoff, 5 tokens"
+        "Opus 5.5 → qwen3:8b via Ollama (Handoff, 5 tokens)"
     );
     assert_eq!(
         tr.messages[2].handoff_text.as_deref(),
@@ -1498,7 +1498,7 @@ fn multi_segment_thread_folds_sidebar_and_stitches_transcript_with_switch_marker
     );
     assert_eq!(
         tr.messages[5].text,
-        "qwen3:8b via Ollama → Opus 5.5 · Switch back, 12 tokens"
+        "qwen3:8b via Ollama → Opus 5.5 (Switch back, 12 tokens)"
     );
     assert_eq!(tr.messages[6].text, "Back to opus");
     assert_eq!(tr.messages[7].model_label.as_deref(), Some("Opus 5.5"));
@@ -1828,7 +1828,7 @@ fn subagent_sessions_are_left_out_of_the_lists() {
         chat(Tool::Codex, "helper", None, 2),
     ];
     let sessions =
-        std::collections::HashMap::from([("helper".to_string(), "subagent · qa · M".to_string())]);
+        std::collections::HashMap::from([("helper".to_string(), "subagent: qa, M".to_string())]);
     super::without_subagents(&mut chats, &sessions);
     assert_eq!(
         chats.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),

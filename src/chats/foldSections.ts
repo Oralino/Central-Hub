@@ -18,7 +18,7 @@ export function foldSections<T extends { kind: string }>(items: T[]): FoldSectio
   return out;
 }
 
-/** "2 commands · 1 file", in the order the kinds first appear. */
+/** "2 commands, 1 file", in the order the kinds first appear. */
 export function stepCount(steps: Pick<StepLike, "noun">[]): string {
   const counts = new Map<string, { n: number; noun: [string, string] }>();
   for (const s of steps) {
@@ -26,5 +26,5 @@ export function stepCount(steps: Pick<StepLike, "noun">[]): string {
     if (c) c.n++;
     else counts.set(s.noun[0], { n: 1, noun: s.noun });
   }
-  return [...counts.values()].map(({ n, noun }) => `${n} ${n === 1 ? noun[0] : noun[1]}`).join(" · ");
+  return [...counts.values()].map(({ n, noun }) => `${n} ${n === 1 ? noun[0] : noun[1]}`).join(", ");
 }

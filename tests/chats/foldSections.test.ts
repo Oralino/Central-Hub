@@ -39,7 +39,7 @@ test("a fold that starts with a text has an empty lead section", () => {
 });
 
 test("stepCount counts by kind in first-seen order, singular and plural", () => {
-  assert.equal(stepCount([cmd("a"), read("b"), cmd("c")] as never), "2 commands · 1 file");
+  assert.equal(stepCount([cmd("a"), read("b"), cmd("c")] as never), "2 commands, 1 file");
   assert.equal(stepCount([read("b")] as never), "1 file");
   assert.equal(stepCount([]), "");
 });

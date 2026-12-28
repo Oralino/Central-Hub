@@ -65,6 +65,8 @@ pub enum BlockKind {
     /// the latest QA run failed (the reason then starts with "QA failed"), so the owner picks
     /// between running it again, sending the failure to the agent and skipping.
     QaPending,
+    /// Review and QA are settled and the lead has ended: only the owner's Finish is left (T-162).
+    ReadyToFinish,
     Other,
 }
 
@@ -245,6 +247,14 @@ pub struct PrState {
     pub title: String,
     pub body: String,
     pub state: PrStatus,
+    /// Set when Central can no longer read this pull request on GitHub (T-166): a short reason
+    /// shown instead of stale CI checks. Cleared on any successful refresh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<String>,
+    /// The owner dismissed an unreadable pull request so it leaves Home, Needs you and the
+    /// poller (T-166). Cleared by a successful manual refresh.
+    #[serde(default)]
+    pub dismissed: bool,
 }
 
 /// One CI check of a pull request as the UI shows it.

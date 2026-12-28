@@ -77,7 +77,7 @@ export function ViewerBar({ probe, children }: { probe: FileProbe; children?: Re
   return (
     <div className="flex h-10 shrink-0 items-center gap-3 border-b border-line bg-surface-sunk px-3 text-[12px] text-text-muted">
       <span className="min-w-0 flex-1 truncate font-mono" title={probe.rel ?? ""}>
-        {probe.rel} · {formatSize(probe.size)}
+        {probe.rel} ({formatSize(probe.size)})
       </span>
       <div className="flex shrink-0 items-center gap-1.5">{children}</div>
     </div>
@@ -140,7 +140,7 @@ export function InfoView({
             {probe?.state === "file" ? formatSize(probe.size) : (probe?.reason ?? "")}
             {probe?.state === "file" &&
               probe.modifiedMs > 0 &&
-              ` · changed ${new Date(probe.modifiedMs).toLocaleString()}`}
+              `, changed ${new Date(probe.modifiedMs).toLocaleString()}`}
           </p>
         </div>
         {reason && (

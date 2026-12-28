@@ -811,7 +811,7 @@ fn non_git_folders_fall_back_to_single_writer_in_the_chat_folder() {
 fn session_labels_keep_the_newest() {
     let dir = tempfile::tempdir().unwrap();
     for n in 0..(MAX_SESSION_LABELS + 5) {
-        label_session(dir.path(), &format!("t130-label-{n}"), "subagent · qa · M");
+        label_session(dir.path(), &format!("t130-label-{n}"), "subagent: qa, M");
     }
     let labels = session_labels();
     assert!(!labels.contains_key("t130-label-0"), "the oldest went");
@@ -823,8 +823,8 @@ fn session_labels_keep_the_newest() {
 fn session_labels_keep_what_another_central_saved() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("sessions.json");
-    std::fs::write(&file, r#"[["t168-other","subagent · qa · M"]]"#).unwrap();
-    label_session(dir.path(), "t168-mine", "subagent · qa · M");
+    std::fs::write(&file, r#"[["t168-other","subagent: qa, M"]]"#).unwrap();
+    label_session(dir.path(), "t168-mine", "subagent: qa, M");
     let saved = std::fs::read_to_string(&file).unwrap();
     assert!(
         saved.contains("t168-other") && saved.contains("t168-mine"),
@@ -847,7 +847,7 @@ fn lost_session_labels_come_back_from_the_saved_logs() {
     restore_labels(dir.path());
     let saved = std::fs::read_to_string(dir.path().join("sessions.json")).unwrap();
     assert!(
-        saved.contains(r#"["t168-lost","subagent · writer · M"]"#),
+        saved.contains(r#"["t168-lost","subagent: writer, M"]"#),
         "{saved}"
     );
     assert!(!saved.contains(r#"["","#), "{saved}");

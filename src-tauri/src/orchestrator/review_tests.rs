@@ -506,8 +506,7 @@ fn round_three_still_asking_for_changes_blocks_the_live_job_and_notifies() {
         .unwrap();
     assert_eq!(state.override_.as_ref().unwrap().by, "user");
     let job = rig.job();
-    assert_eq!(job.status, JobStatus::Running);
-    assert!(job.blocked.is_none());
+    assert_eq!(rig.prompt().1, Some(BlockKind::ReadyToFinish));
     assert!(review_gate(&job).is_ok());
 }
 
@@ -1192,15 +1191,20 @@ fn running_the_review_clears_the_prompt_and_an_approval_asks_for_qa_without_star
     rig.prompted(3);
 
     rig.qa_run();
-    assert_eq!(rig.prompt(), (JobStatus::Running, None));
+    // Only the owner's Finish is left (T-162).
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::ReadyToFinish))
+    );
     assert!(review_gate(&rig.job()).is_ok());
-    // Review prompt, running, QA prompt, running: one prompt per step.
+    rig.prompted(4);
+    // Each step is a prompt of its own, with a run between them.
     rig.wait_until("the last change is reported", |r| {
-        r.status_changes().last() == Some(&JobStatus::Running)
+        r.status_changes().last() == Some(&JobStatus::Blocked)
     });
     let changes = rig.status_changes();
     let blocked = changes.iter().filter(|s| **s == JobStatus::Blocked).count();
-    assert_eq!(blocked, 3, "{changes:?}");
+    assert_eq!(blocked, 4, "{changes:?}");
 }
 
 #[test]
@@ -1254,7 +1258,10 @@ fn skipping_the_review_is_recorded_satisfies_the_step_and_asks_for_qa() {
     let state = rig.state.skip_qa(&rig.job_id, &task_id).unwrap();
     assert_eq!(state.skips.len(), 2);
     assert_eq!(state.skips[1].step, GateStep::Qa);
-    assert_eq!(rig.prompt(), (JobStatus::Running, None));
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::ReadyToFinish))
+    );
     assert!(review_gate(&rig.job()).is_ok());
     // The skipped task can be merged and the job finished.
     assert!(rig.merge(&task_id).is_ok());
@@ -1304,7 +1311,10 @@ fn review_off_asks_nothing_and_qa_off_ends_the_gate_after_the_approval() {
     rig.work();
     assert_eq!(rig.prompt().1, Some(BlockKind::ReviewPending));
     rig.review();
-    assert_eq!(rig.prompt(), (JobStatus::Running, None));
+    assert_eq!(
+        rig.prompt(),
+        (JobStatus::Blocked, Some(BlockKind::ReadyToFinish))
+    );
     assert!(review_gate(&rig.job()).is_ok());
     // Turning review off for a pending prompt lifts it; QA on then asks for QA.
     let rig = Rig::new(vec![]);
@@ -1393,6 +1403,41 @@ fn a_blocked_task_that_is_resumed_into_review_gets_the_prompt_back() {
     assert_eq!(
         rig.prompt(),
         (JobStatus::Blocked, Some(BlockKind::ReviewPending))
+    );
+}
+
+/// The lead can't turn "waits for the owner's review" into a stuck task (T-138), and its own report
+/// doesn't take Allow and retry away (T-163).
+#[test]
+fn a_lead_report_never_replaces_what_the_owner_is_asked() {
+    let rig = Rig::new(vec![]);
+    let task_id = rig.work();
+    let err = rig.merge(&task_id).unwrap_err();
+    assert!(
+        err.starts_with(REVIEW_PENDING) && err.contains("not stuck"),
+        "{err}"
+    );
+    let err = rig
+        .state
+        .report_blocked(&rig.job_id, &task_id, "the diff is empty")
+        .unwrap_err();
+    assert!(err.starts_with(REVIEW_PENDING), "{err}");
+    assert_eq!(rig.job().tasks[0].status, TaskStatus::Review);
+    assert_eq!(rig.prompt().1, Some(BlockKind::ReviewPending));
+
+    let why = "2 steps refused. Allow full access for this task only.";
+    rig.state
+        .set_blocked(&rig.job_id, Some(&task_id), BlockKind::Permission, why)
+        .unwrap();
+    let out = rig
+        .state
+        .report_blocked(&rig.job_id, &task_id, "git commit was refused")
+        .unwrap();
+    assert_eq!(out["blocked"], true);
+    let block = rig.job().tasks[0].blocked.clone().unwrap();
+    assert_eq!(
+        (block.kind, block.reason.as_str()),
+        (BlockKind::Permission, why)
     );
 }
 

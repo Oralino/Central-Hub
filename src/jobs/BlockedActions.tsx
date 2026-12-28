@@ -8,16 +8,17 @@ import { Button, Callout, ConfirmDialog } from "../ui";
 import { api as settingsApi } from "../settings/client";
 import type { WorkerPermissions } from "../settings/api";
 import { api } from "./client";
+import { isGateBlockKind } from "./display";
 import type { BlockKind, Task } from "./api";
 
 type Action = "retry" | "allow" | "dismiss" | "cancel" | "takeOver";
 
 /**
  * Block kinds with a button of their own: approvals go through the broker, the cap and the review and QA
- * prompts through the gate (GateActions).
+ * prompts through the gate (GateActions), Finish through the job.
  */
 export const canResumeBlock = (kind: BlockKind | null | undefined): kind is BlockKind =>
-  !!kind && kind !== "approval" && kind !== "reviewCap" && kind !== "reviewPending" && kind !== "qaPending";
+  !!kind && kind !== "approval" && !isGateBlockKind(kind);
 
 /** The mode names the block reason uses (see `permission_block_reason` in the core). */
 const MODE_LABEL: Record<WorkerPermissions, string> = {

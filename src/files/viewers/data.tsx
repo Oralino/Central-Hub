@@ -124,7 +124,7 @@ function Grid({ rows, title, cut }: { rows: string[][]; title: string; cut: bool
           className={`${inputClass({ size: "sm" })} max-w-56`}
         />
         <span className="font-mono text-[12px] text-text-muted">
-          {view.length.toLocaleString("en-US")} of {body.length.toLocaleString("en-US")} rows · {cols} columns
+          {view.length.toLocaleString("en-US")} of {body.length.toLocaleString("en-US")} rows, {cols} columns
         </span>
       </div>
       {cut && (

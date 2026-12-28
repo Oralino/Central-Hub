@@ -27,7 +27,7 @@ function SubagentCard({ sub, now, onOpen }: { sub: Subagent; now: number; onOpen
   if (!hub) return null;
   const state = SUBAGENT_STATE[sub.status];
   const brief = hub.brief.split("\n").find((l) => l.trim()) ?? "";
-  const time = isLive(sub) && sub.startedMs > 0 ? ` · ${formatDuration(now - sub.startedMs)}` : "";
+  const time = isLive(sub) && sub.startedMs > 0 ? ` ${formatDuration(now - sub.startedMs)}` : "";
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface-card px-3 py-2.5 text-[12px]">
       <div className="flex items-center gap-2">
@@ -36,7 +36,7 @@ function SubagentCard({ sub, now, onOpen }: { sub: Subagent; now: number; onOpen
           {memberName(hub)}
         </span>
         <span className="min-w-0 flex-1 truncate text-text-muted" title={hubLine(hub)}>
-          · {hubLine(hub)}
+          {hubLine(hub)}
         </span>
         <Badge dot={state.status} tone={sub.status === "failed" ? "danger" : "neutral"}>
           {state.word}

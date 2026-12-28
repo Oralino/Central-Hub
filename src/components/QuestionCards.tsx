@@ -100,7 +100,7 @@ export function AnsweredGroup({ records }: { records: QuestionRecord[] }) {
     missed > 0 && `${plural(missed)} with no answer`,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
   return (
     <div className="flex flex-col gap-1.5">
       <button

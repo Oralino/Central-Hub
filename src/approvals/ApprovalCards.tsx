@@ -60,7 +60,7 @@ export function DecidedGroup({ records }: { records: DecisionRecord[] }) {
   const plural = (n: number) => `${n} ${n === 1 ? noun : `${noun}s`}`;
   const label = [allowed > 0 && `Allowed ${plural(allowed)}`, denied > 0 && `Denied ${plural(denied)}`]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
   return (
     <div className="flex flex-col gap-1.5">
       <button
@@ -341,7 +341,7 @@ function DecidedLine({ record }: { record: DecisionRecord }) {
             <code className="font-mono text-[12px] text-text-secondary">{shortAction(record.request)}</code>
           </>
         )}
-        {record.note && <span className="text-text-muted">{` · "${short(record.note, 80)}"`}</span>}
+        {record.note && <span className="text-text-muted">{`: "${short(record.note, 80)}"`}</span>}
       </span>
       {tag && <Badge className="ml-auto shrink-0">{tag}</Badge>}
     </div>
