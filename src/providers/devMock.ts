@@ -929,10 +929,10 @@ export const apiRanking = (): Promise<ApiRankingSnapshot> => {
   return pause(clone({ mode: mockRoutingMode, rows: buildMockRankingRows(mockRoutingMode), qualityAt }));
 };
 
-export const setApiRouting = (mode: ApiRoutingMode): Promise<void> => {
+export const setApiRouting = (mode: ApiRoutingMode): Promise<ApiRankingSnapshot> => {
   mockRoutingMode = mode;
   notify();
-  return pause(undefined);
+  return apiRanking();
 };
 
 export const onApiProvidersChanged = (handler: () => void) => {

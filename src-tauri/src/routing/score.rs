@@ -212,6 +212,15 @@ impl Scores {
         self.note(entry, model, now, |d| d.failed = d.failed.saturating_add(1));
     }
 
+    /// True when the model answered in the days that are kept. Called by `route::row_status`.
+    pub fn has_answered(&self, entry: &str, model: &str) -> bool {
+        self.data()
+            .saved
+            .stats
+            .get(&format!("{entry}/{model}"))
+            .is_some_and(|days| days.values().any(|d| d.ok > 0))
+    }
+
     /// The model said a request of about `tokens` is too large.
     pub fn too_large(&self, entry: &str, model: &str, tokens: u64) {
         let mut data = self.data();
@@ -440,7 +449,15 @@ fn names(model: &str) -> Vec<String> {
             .iter()
             .find_map(|e| name.strip_suffix(e))
             .or_else(|| {
-                // A date or build number.
+                // A date (2024-08-06) or build number.
+                if let Some((at, _)) = name.rmatch_indices('-').nth(2)
+                    && name[at + 1..].len() == 10
+                    && name[at + 1..]
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || b == b'-')
+                {
+                    return Some(&name[..at]);
+                }
                 let (head, tail) = name.rsplit_once('-')?;
                 (tail.len() >= 4 && tail.bytes().all(|b| b.is_ascii_digit())).then_some(head)
             })
@@ -600,6 +617,7 @@ mod tests {
         assert_eq!(names("google/gemini-3.5-flash:free")[0], "gemini-3-5-flash");
         assert!(names("llama-3.3-70b-versatile").contains(&"llama-3-3-70b".to_string()));
         assert!(names("gemini-3-flash-preview-0514").contains(&"gemini-3-flash".to_string()));
+        assert_eq!(names("gpt-4o-2024-08-06").last().unwrap(), "gpt-4o");
         assert_eq!(names("-it").last().unwrap(), "-it");
         assert_eq!(names(""), [""]);
     }

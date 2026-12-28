@@ -341,6 +341,15 @@ impl Quota {
         self.data().blocked(who, own, now)
     }
 
+    /// True when the provider said that the key's plan gives this model no quota at all. Believed
+    /// for `LIMIT_AGE_MS`, so a changed plan is noticed. Called by `route::row_status`.
+    pub fn not_in_plan(&self, who: (&str, &str, &str), now: u64) -> bool {
+        self.data()
+            .limits
+            .iter()
+            .any(|l| l.limit == 0 && l.covers(who) && !l.old(now))
+    }
+
     /// The share left of the limit that is closest to being reached; None without a known one.
     pub fn left(&self, who: (&str, &str, &str), own: &[OwnLimit], now: u64) -> Option<f64> {
         let (entry, key, model) = who;
@@ -805,6 +814,9 @@ fn read_refusal(
         v = v.get_mut(0).map(Value::take).unwrap_or_default();
     }
     let error = &v["error"];
+    let text = error["message"].as_str().unwrap_or_default();
+    let lower = text.to_ascii_lowercase();
+    let no_quota = lower.contains("limit: 0,");
     let mut out = Refusal::default();
     for detail in error["details"].as_array().into_iter().flatten() {
         if let Some(delay) = detail["retryDelay"].as_str() {
@@ -817,7 +829,10 @@ fn read_refusal(
             let value = &q["quotaValue"];
             let limit = value
                 .as_u64()
-                .or_else(|| value.as_str().and_then(|s| s.parse().ok()));
+                .or_else(|| value.as_str().and_then(|s| s.parse().ok()))
+                // Google leaves out a limit of 0 (the plan doesn't have the model) and only
+                // says it in the sentence.
+                .or_else(|| (value.is_null() && no_quota).then_some(0));
             let period = if id.contains("PerDay") {
                 Period::Day
             } else {
@@ -833,8 +848,6 @@ fn read_refusal(
             }
         }
     }
-    let text = error["message"].as_str().unwrap_or_default();
-    let lower = text.to_ascii_lowercase();
     if out.wait.is_none() {
         out.wait = said_wait(&lower, now);
     }
@@ -1080,6 +1093,23 @@ mod tests {
         let now = at(2026, 12, 28, 20);
         let body = google("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "0");
         q.refused(who, &[], &body, None, now);
+        assert!(q.blocked(who, &[], now + 2 * DAY_MS).is_some());
+        assert!(q.not_in_plan(who, now + 2 * DAY_MS));
+        assert!(!q.not_in_plan(who, now + 8 * DAY_MS), "asked again");
+
+        // What Google really sends: the 0 only in the sentence.
+        let who = ("google", "k", "neon");
+        let body = json!([{"error": {"code": 429,
+        "message": "You exceeded your current quota.\n* Quota exceeded for metric: free_tier_requests, limit: 0, model: neon\nPlease retry in 5h4m45.3s.",
+        "details": [
+            {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [
+                {"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"},
+                {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"},
+            ]},
+            {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "18285s"},
+        ]}}]);
+        q.refused(who, &[], body.to_string().as_bytes(), None, now);
+        assert!(q.not_in_plan(who, now));
         assert!(q.blocked(who, &[], now + 2 * DAY_MS).is_some());
     }
 

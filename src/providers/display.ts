@@ -165,10 +165,18 @@ export function rankingRowState(
 
 /** Explanation line under the ranking table naming the active mode's score weights. */
 export function rankingWeightsNote(mode: "best" | "fastest"): string {
+  const source =
+    " Quality is from Artificial Analysis tests, else Design Arena votes, both in OpenRouter's public model list.";
   if (mode === "fastest") {
-    return "Score combines public quality (15%), your reliability (25%) and speed (60%) over the last 7 days, reduced below 20% quota left.";
+    return (
+      "Score combines public quality (15%), your reliability (25%) and speed (60%) over the last 7 days, reduced below 20% quota left." +
+      source
+    );
   }
-  return "Score combines public quality (50%), your reliability (30%) and speed (20%) over the last 7 days, reduced below 20% quota left.";
+  return (
+    "Score combines public quality (50%), your reliability (30%) and speed (20%) over the last 7 days, reduced below 20% quota left." +
+    source
+  );
 }
 
 /** Headline ("Next: <model>") and mode description shown at the top of the Central API tab. */

@@ -19,6 +19,9 @@ const LONGEST_REST: Duration = Duration::from_secs(60 * 60);
 const LONGEST_TOLD: Duration = Duration::from_secs(24 * 60 * 60);
 /// Rest after a 5xx, a refused connection or a timeout.
 const ERROR_REST: Duration = Duration::from_secs(30);
+/// Rest of a model that took a request and said nothing: longer, as each try costs the wait again
+/// and an agent sends a request per step.
+const SILENT_REST: Duration = Duration::from_secs(10 * 60);
 const LIST_MAX_AGE: Duration = Duration::from_secs(600);
 /// A failed read is kept this long, so being offline doesn't ask on every call.
 const LIST_FAILED_AGE: Duration = Duration::from_secs(60);
@@ -228,7 +231,7 @@ impl Health {
     }
 
     /// Takes note of a failed request to `model` (empty: to the provider itself): a 429 rests it
-    /// (`Retry-After`, else 60 s doubling to 1 h), an unreachable or failing provider 30 s. The
+    /// (`Retry-After`, else 60 s doubling to 1 h), an unreachable or failing provider 30 s, a silent model 10 minutes. The
     /// key's other models go on: limits and overload are mostly per model. A 401 or 403 refuses
     /// the whole key; a rejected request says nothing. Called by `relay` and the checks.
     pub fn record(&self, entry: &str, key: &str, model: &str, failure: &Failure) -> bool {
@@ -263,6 +266,9 @@ impl Health {
             }),
             Failure::Unavailable(why) => self.change(entry, key, model, |s, now| {
                 s.rest(now, ERROR_REST, &format!("The provider failed: {why}"));
+            }),
+            Failure::Silent(_) => self.change(entry, key, model, |s, now| {
+                s.rest(now, SILENT_REST, &failure.text());
             }),
             Failure::Rejected(..) => false,
         }

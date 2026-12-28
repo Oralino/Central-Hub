@@ -852,3 +852,65 @@ fn central_api_picks_by_score_and_keeps_a_conversation_on_its_model() {
             .is_empty()
     );
 }
+
+/// A model that takes the request and then says nothing, or only keeps the connection open, is
+/// given up while another can answer; the last one gets its time, as does one picked by name.
+#[test]
+fn a_silent_model_is_given_up_while_another_can_answer() {
+    let fake = Fake::new(|request, stream| {
+        if request.starts_with("GET ") {
+            return answer(stream, 200, "", MODELS);
+        }
+        if provider_of(request) == "alpha" {
+            if body_of(request)["stream"] != true {
+                return std::thread::sleep(Duration::from_millis(2500));
+            }
+            let head =
+                "HTTP/1.1 200 X\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(head.as_bytes());
+            for _ in 0..25 {
+                let _ = stream.write_all(b": keep-alive\n\n");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        by_key(request, stream);
+    });
+    let s = setup(&fake);
+    s.add("alpha", &[GOOD]);
+    s.add("beta", &[OTHER]);
+    s.auto(&[("alpha", "m1"), ("beta", "m1")]);
+    let (relay, token) = s.relay();
+    let ask = |model: &str| {
+        let mut body = hi(model);
+        body["stream"] = true.into();
+        let began = std::time::Instant::now();
+        (chat(&relay, &token, body), began.elapsed())
+    };
+    let (reply, took) = ask("auto");
+    assert!(reply.contains("beta") && reply.contains("hello"), "{reply}");
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    let status = s.router.health.model_status("alpha", "k0", "m1");
+    assert_eq!(status.state, State::Limited);
+    assert!(status.detail.unwrap().contains("said nothing"));
+    let rest = status.retry_at.unwrap() - crate::providers::now_ms();
+    assert!(
+        rest > 9 * 60 * 1000,
+        "an agent's next steps don't wait again"
+    );
+
+    // The same for an answer in one piece.
+    s.router.health.reset("alpha", "k0");
+    let reply = chat(&relay, &token, hi("auto"));
+    assert!(reply.contains("beta"), "{reply}");
+    let status = s.router.health.model_status("alpha", "k0", "m1");
+    assert!(status.detail.unwrap().contains("said nothing"));
+
+    // Alone in the list, and by name: waited for.
+    for model in ["auto", "alpha/m1"] {
+        s.router.health.reset("alpha", "k0");
+        s.auto(&[("alpha", "m1")]);
+        let (_, took) = ask(model);
+        assert!(took > Duration::from_secs(2), "{model}: {took:?}");
+        assert_eq!(fake.chats().last().unwrap(), &format!("alpha {GOOD}"));
+    }
+}

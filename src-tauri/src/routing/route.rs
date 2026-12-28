@@ -35,6 +35,8 @@ pub enum Failure {
     Refused(String),
     /// 5xx, a refused connection, a timeout or an answer that can't be read.
     Unavailable(String),
+    /// It took the request and said nothing for this long, while another model could answer.
+    Silent(Duration),
     /// The request itself was turned down (400, 404, 413, 422 and other 4xx).
     Rejected(u16, String),
 }
@@ -44,6 +46,7 @@ impl Failure {
     pub fn text(&self) -> String {
         match self {
             Failure::Limited(_) => "It's out of quota.".into(),
+            Failure::Silent(waited) => format!("It said nothing for {} seconds.", waited.as_secs()),
             Failure::Refused(why) | Failure::Unavailable(why) | Failure::Rejected(_, why) => {
                 why.clone()
             }
@@ -631,6 +634,18 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
             } else {
                 name.clone()
             };
+            if auto
+                && router
+                    .quota
+                    .not_in_plan((&entry.id, &key_id, model), now_ms())
+            {
+                plan.skipped.push(Skip {
+                    label,
+                    why: "not in this plan".into(),
+                    retry_at: None,
+                });
+                continue;
+            }
             let status = router.health.model_status(&entry.id, &key_id, model);
             let why = match status.state {
                 State::Failed => Some("its key was refused"),
@@ -692,12 +707,30 @@ pub fn plan(router: &Router, requested: &str, need: &Need) -> Result<Plan, (u16,
     Ok(plan)
 }
 
+/// A model the provider gives this key no quota for.
+pub const NOT_IN_PLAN: &str = "Not in this plan.";
+
 /// The state of an Auto row's model on one key: the key's own, the model's rest, or a limit that
 /// is reached.
 pub fn row_status(router: &Router, entry: &Entry, key: &str, model: &str) -> Status {
-    let status = router.health.model_status(&entry.id, key, model);
-    if matches!(status.state, State::Failed | State::Limited) {
+    let mut status = router.health.model_status(&entry.id, key, model);
+    if status.state == State::Failed {
         return status;
+    }
+    if router.quota.not_in_plan((&entry.id, key, model), now_ms()) {
+        return Status {
+            state: State::Limited,
+            detail: Some(NOT_IN_PLAN.into()),
+            checked_at: status.checked_at,
+            retry_at: None,
+        };
+    }
+    if status.state == State::Limited {
+        return status;
+    }
+    // The key works, which says nothing about a model that hasn't answered yet.
+    if status.state == State::Working && !router.scores.has_answered(&entry.id, model) {
+        status.state = State::Unchecked;
     }
     match router
         .quota

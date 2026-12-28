@@ -123,6 +123,7 @@ export function CentralApiView({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const reqSeqRef = useRef(0);
+  const pickRef = useRef(0);
 
   const load = useCallback(async () => {
     const seq = ++reqSeqRef.current;
@@ -182,18 +183,25 @@ export function CentralApiView({
     setShowAll(false);
     setSaveError(null);
     onModeChange(next);
+    // A load that is still on its way carries the old mode.
+    const seq = ++reqSeqRef.current;
+    const pick = ++pickRef.current;
     try {
-      await api.setApiRouting(next);
-      void load();
+      const data = await api.setApiRouting(next);
+      if (seq === reqSeqRef.current) setSnapshot(data);
       onChanged();
     } catch (e) {
+      setSaveError(errorText(e));
+      // Another mode was picked meanwhile: that one stays.
+      if (pick !== pickRef.current) return;
       setMode(prev);
       onModeChange(prev);
-      setSaveError(errorText(e));
     }
   }
 
-  const rows = useMemo(() => snapshot?.rows ?? [], [snapshot]);
+  // The rows of another mode say nothing about this one: "My order" has none.
+  const current = snapshot?.mode === mode ? snapshot : null;
+  const rows = useMemo(() => current?.rows ?? [], [current]);
   const headline = useMemo(() => rankingHeadline(mode, rows, auto), [mode, rows, auto]);
   const rankedRows = useMemo(() => {
     let rank = 0;
@@ -223,7 +231,9 @@ export function CentralApiView({
 
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="text-xl leading-snug font-normal tracking-tight text-text">{headline.title}</h2>
+          <h2 className="text-xl leading-snug font-normal tracking-tight text-text">
+            {current || mode === "order" ? headline.title : "Central API"}
+          </h2>
           <p className="text-xs text-text-secondary">{headline.subtitle}</p>
         </div>
         <Segmented
@@ -248,7 +258,7 @@ export function CentralApiView({
           onOpenAdd={onOpenAdd}
           onShowProviders={onShowProviders}
         />
-      ) : snapshot === null ? (
+      ) : current === null ? (
         !loadError && <p className="text-text-muted">Loading Central API</p>
       ) : entries.length === 0 ? (
         <EmptyState

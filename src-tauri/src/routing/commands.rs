@@ -230,6 +230,7 @@ fn test_message(
             Err(Failure::Refused(why)) => refused = Some(why),
             Err(Failure::Rejected(_, why)) => unsure = Some(why),
             Err(Failure::Unavailable(why)) => return Ok(Checked::Unsure(why)),
+            Err(f @ Failure::Silent(_)) => return Ok(Checked::Unsure(f.text())),
         }
     }
     if let Some(f) = limited {

@@ -464,7 +464,7 @@ type ExpandRowProps = { open: boolean; onToggle: () => void; details: ReactNode;
 `trailing` is a control that sits before the chevron, such as a switch. It goes beside the row's button because buttons cannot nest, and the rest of the line still opens the row. `itemId` becomes `data-row-id`, so a list can move focus between rows.
 
 ### SelectRow
-A hairline-separated row that opens a detail panel beside the list (T-193, API providers). Mirrors [ExpandRow](#expandrow) without an inline body: a right chevron always stays at the end, `selected` lifts the row to `--surface-raised` and sets `aria-current="true"`, and `trailing` holds a switch or action button beside the stretched row trigger so buttons never nest.
+A hairline-separated row that opens a detail panel beside the list (T-193, Central API page). Mirrors [ExpandRow](#expandrow) without an inline body: a right chevron always stays at the end, `selected` lifts the row to `--surface-raised` and sets `aria-current="true"`, and `trailing` holds a switch or action button beside the stretched row trigger so buttons never nest.
 
 #### Props
 ```ts

@@ -9,8 +9,8 @@
 use std::collections::HashSet;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -37,6 +37,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 /// The longest silence of a provider before the next one is tried (or the stream fails).
 const STREAM_IDLE: Duration = Duration::from_secs(5 * 60);
+/// How long Central API waits for a model's first words while another one could still answer: some
+/// take a request and then say nothing for minutes.
+const FIRST_WORDS: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 45 });
+/// The same for an answer that isn't streamed, which comes only when it is complete.
+const FIRST_WHOLE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3 * 60 });
 /// An answer that isn't streamed arrives only when it is complete.
 const WHOLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How much of a provider's failure is told in the sentence that names what was tried.
@@ -231,7 +236,7 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
     let mut rejected: Option<(u16, String)> = None;
     let mut rejected_rows = HashSet::<usize>::new();
     let mut only_rejected = skipped.is_empty();
-    for c in &plan.candidates {
+    for (i, c) in plan.candidates.iter().enumerate() {
         if rejected_rows.contains(&c.row) {
             continue;
         }
@@ -246,7 +251,18 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             });
             continue;
         }
-        let failure = match attempt(client, router, &ask, c, &cancel) {
+        // The last one that can answer gets all the time it wants.
+        let others = plan.auto
+            && plan.candidates[i + 1..].iter().any(|o| {
+                o.row != c.row && !rejected_rows.contains(&o.row) && {
+                    let state = router
+                        .health
+                        .model_status(&o.entry_id, &o.key_id, &o.model)
+                        .state;
+                    !matches!(state, State::Failed | State::Limited)
+                }
+            });
+        let failure = match attempt(client, router, &ask, c, others, &cancel) {
             Attempt::Answered => {
                 if plan.auto
                     && let Some(id) = need.conversation
@@ -270,7 +286,7 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             Failure::Rejected(status, message) if too_large(*status, message) => {
                 router.scores.too_large(&c.entry_id, &c.model, need.tokens);
             }
-            Failure::Rejected(..) | Failure::Unavailable(_) => {
+            Failure::Rejected(..) | Failure::Unavailable(_) | Failure::Silent(_) => {
                 router.scores.failed(&c.entry_id, &c.model, now_ms());
             }
             Failure::Limited(_) | Failure::Refused(_) => {}
@@ -287,6 +303,7 @@ fn serve(client: &mut TcpStream, router: &Router, dialect: Dialect, body: &Value
             }
             Failure::Limited(_) => "out of quota".into(),
             Failure::Refused(_) => "its key was refused".into(),
+            Failure::Silent(_) => "said nothing".into(),
             Failure::Unavailable(why) => {
                 format!("failed: {}", why.chars().take(MAX_WHY).collect::<String>())
             }
@@ -381,12 +398,13 @@ fn chat_body(
 }
 
 /// One candidate. A provider that rejects `stream_options`, which the relay added, is asked once
-/// more without it.
+/// more without it. `others`: another model can still answer, so a silent one is given up sooner.
 fn attempt(
     client: &mut TcpStream,
     router: &Router,
     ask: &Ask,
     c: &Candidate,
+    others: bool,
     cancel: &Cancel,
 ) -> Attempt {
     let stream = ask.body["stream"] == true;
@@ -412,9 +430,11 @@ fn attempt(
         attempt
     };
     if !stream {
-        return done(whole(client, router, ask, c, &chat, cancel));
+        let patience = others.then_some(FIRST_WHOLE);
+        return done(whole(client, router, ask, c, &chat, patience, cancel));
     }
-    let first = streamed(client, router, ask, c, &chat, cancel);
+    let patience = others.then_some(FIRST_WORDS);
+    let first = streamed(client, router, ask, c, &chat, patience, cancel);
     let refused_options = matches!(
         &first,
         Attempt::Failed(Failure::Rejected(400 | 422, why)) if why.contains("stream_options")
@@ -423,7 +443,7 @@ fn attempt(
         return done(first);
     }
     match build(false) {
-        Ok((plain, _)) => done(streamed(client, router, ask, c, &plain, cancel)),
+        Ok((plain, _)) => done(streamed(client, router, ask, c, &plain, patience, cancel)),
         Err(e) => Attempt::Invalid(e),
     }
 }
@@ -435,6 +455,7 @@ fn whole(
     ask: &Ask,
     c: &Candidate,
     chat: &str,
+    patience: Option<Duration>,
     cancel: &Cancel,
 ) -> Attempt {
     let began = Instant::now();
@@ -443,13 +464,16 @@ fn whole(
         &c.url,
         c.key.as_ref(),
         Some(chat.as_bytes()),
-        WHOLE_TIMEOUT,
+        patience.unwrap_or(WHOLE_TIMEOUT),
         cancel,
     );
     let sent = match sent {
         _ if cancel.is_cancelled() => return Attempt::Cancelled,
         Ok(s) => s,
-        Err(f) => return Attempt::Failed(f),
+        Err(f) => {
+            let silent = patience.filter(|p| began.elapsed() >= *p);
+            return Attempt::Failed(silent.map_or(f, Failure::Silent));
+        }
     };
     if !(200..=299).contains(&sent.status) {
         return Attempt::Failed(router.failed(c, sent.status, &sent.headers, &sent.body));
@@ -555,6 +579,47 @@ impl Translator {
     }
 }
 
+/// Whether a streamed answer began in time: set once, by its first chunk or by the watchdog
+/// (`give_up_after`), so an answer that comes at the last moment is never also given up.
+#[derive(Default)]
+struct Opening(AtomicU8);
+
+impl Opening {
+    const BEGAN: u8 = 1;
+    const GIVEN_UP: u8 = 2;
+
+    /// True for the one that came first.
+    fn settle(&self, to: u8) -> bool {
+        self.0
+            .compare_exchange(0, to, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    fn given_up(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == Self::GIVEN_UP
+    }
+}
+
+/// Ends the call in `slot` when no answer began within `patience`. The watch ends when the returned
+/// sender is dropped. Called by `streamed`; the HTTP layer's own timeout can't do this, as comment
+/// lines that only keep the connection open count for it as an answer.
+fn give_up_after(
+    patience: Duration,
+    opening: &Arc<Opening>,
+    slot: &Arc<http::CancelSlot>,
+) -> mpsc::Sender<()> {
+    let (watch, over) = mpsc::channel();
+    let (opening, slot) = (Arc::clone(opening), Arc::clone(slot));
+    std::thread::spawn(move || {
+        if over.recv_timeout(patience) == Err(mpsc::RecvTimeoutError::Timeout)
+            && opening.settle(Opening::GIVEN_UP)
+        {
+            slot.abort();
+        }
+    });
+    watch
+}
+
 /// The state of one streamed answer.
 struct Streaming<'a> {
     client: &'a mut TcpStream,
@@ -565,6 +630,7 @@ struct Streaming<'a> {
     /// What came that wasn't a `data:` line, before the answer started: an error sent as plain
     /// JSON.
     other: String,
+    opening: Arc<Opening>,
     /// Bytes went to the client.
     started: bool,
     ended: bool,
@@ -635,6 +701,9 @@ impl Streaming<'_> {
             return false;
         }
         if !self.started {
+            if !self.opening.settle(Opening::BEGAN) {
+                return false;
+            }
             self.started = true;
             self.first = Some(Instant::now());
             if self
@@ -659,13 +728,15 @@ impl Streaming<'_> {
 }
 
 /// A streamed answer: each chunk is passed on as it arrives. The client's head is sent with the
-/// first chunk, so a provider that fails before it leaves the next candidate free to answer.
+/// first chunk, so a provider that fails before it, or is silent for all of `patience`, leaves the
+/// next candidate free to answer.
 fn streamed(
     client: &mut TcpStream,
     router: &Router,
     ask: &Ask,
     c: &Candidate,
     chat: &str,
+    patience: Option<Duration>,
     cancel: &Cancel,
 ) -> Attempt {
     let Some((flag, slot)) = cancel.begin() else {
@@ -686,6 +757,7 @@ fn streamed(
         translator: Translator::new(ask),
         line: Vec::new(),
         other: String::new(),
+        opening: Arc::default(),
         started: false,
         ended: false,
         client_gone: false,
@@ -694,6 +766,8 @@ fn streamed(
         began: Instant::now(),
         first: None,
     };
+    let opening = Arc::clone(&state.opening);
+    let watch = patience.map(|p| give_up_after(p, &opening, &slot));
     let answer = http::exchange(
         "POST",
         &c.url,
@@ -704,13 +778,18 @@ fn streamed(
         STREAM_IDLE,
         &mut |chunk| state.chunk(chunk),
     );
+    drop(watch);
     // Counted as soon as it answered, also when the client left before the end.
     if state.started {
         let headers = answer.as_ref().map_or(&[][..], |x| &x.headers);
         router.answered(c, used_tokens(&state.usage, chat), headers);
-        // One that broke off counts as a failure instead, further down.
+        // One that broke off counts as a failure instead, further down; one the client stopped
+        // says nothing.
         if state.failure.is_none()
-            && answer.is_ok()
+            && answer
+                .as_ref()
+                .is_ok_and(|x| x.outcome == http::StreamOutcome::Completed)
+            && !state.client_gone
             && let Some(first) = state.first
         {
             router.scores.answered(
@@ -725,6 +804,9 @@ fn streamed(
     }
     if state.client_gone || cancel.is_cancelled() {
         return Attempt::Cancelled;
+    }
+    if opening.given_up() {
+        return Attempt::Failed(Failure::Silent(patience.unwrap_or_default()));
     }
     match answer {
         Err(e) => {

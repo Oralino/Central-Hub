@@ -128,7 +128,7 @@ export interface ApiRankingSnapshot {
 }
 
 export const apiRanking = () => invoke<ApiRankingSnapshot>("api_ranking");
-export const setApiRouting = (mode: ApiRoutingMode) => invoke<void>("set_api_routing", { mode });
+export const setApiRouting = (mode: ApiRoutingMode) => invoke<ApiRankingSnapshot>("set_api_routing", { mode });
 
 /** How much command output the router takes out before a request is sent. */
 export type CompressionLevel = "off" | "standard" | "strong";
