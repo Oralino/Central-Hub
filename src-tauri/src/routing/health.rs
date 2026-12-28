@@ -530,12 +530,13 @@ impl Health {
     }
 }
 
-/// Reads a model list: OpenAI's `{data: [...]}`, a bare array, or Cloudflare's `{result: [...]}`.
+/// Reads a model list: OpenAI's `{data: [...]}`, a bare array, Cloudflare's `{result: [...]}`, or
+/// Zylo's `{text: [...], image: [...]}`.
 /// Ids a chat can't use are left out: not text chat, or refused by `valid_model` once joined
 /// to the provider's id. None when the reply isn't a list. Called by `route::fetch_models`.
 pub fn parse_models(entry: &str, body: &[u8]) -> Option<Vec<ModelInfo>> {
     let root: Value = serde_json::from_slice(body).ok()?;
-    let rows = ["data", "result", "models"]
+    let rows = ["data", "result", "models", "text"]
         .iter()
         .find_map(|k| root[*k].as_array())
         .or_else(|| root.as_array())?;
@@ -600,7 +601,14 @@ fn model_info(entry: &str, m: &Value) -> Option<ModelInfo> {
         .map(|l| l.iter().any(|v| v == "tools"))
         .or_else(|| capabilities["function_calling"].as_bool())
         .or_else(|| m["supports_tools"].as_bool())
-        .or_else(|| property("function_calling").map(|v| v == "true" || v == true));
+        .or_else(|| property("function_calling").map(|v| v == "true" || v == true))
+        // Zylo lists what a model can do by name.
+        .or_else(|| {
+            capabilities
+                .as_array()
+                .filter(|_| entry == "zylo")
+                .map(|l| l.iter().any(|v| v == "tool-use"))
+        });
     let price = |k: &str| number(&m["pricing"][k]);
     let free = price("prompt").or_else(|| price("input")) == Some(0.0)
         && price("completion").or_else(|| price("output")) == Some(0.0);
@@ -759,6 +767,13 @@ mod tests {
         assert_eq!(got[0].context_window, Some(131072));
         assert!(got[2].free && got[2].tools == Some(true));
         assert_eq!(got[4].tools, Some(false));
+        let zylo = br#"{"text":[{"id":"free","capabilities":["chat","tool-use"],
+            "pricing":{"prompt":"0","completion":"0"}},{"id":"plain","capabilities":["chat"]}],
+            "image":[{"id":"picture"}]}"#;
+        let got = parse_models("zylo", zylo).unwrap();
+        assert_eq!(got.len(), 2);
+        assert!(got[0].free && got[0].tools == Some(true));
+        assert_eq!(got[1].tools, Some(false));
         let cloudflare = br#"{"result":[
             {"id":"uuid","name":"@cf/meta/llama","task":{"name":"Text Generation"},
              "properties":[{"property_id":"context_window","value":"24000"},

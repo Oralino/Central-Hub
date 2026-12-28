@@ -107,7 +107,7 @@
     "keyUrl": "https://open.bigmodel.cn/usercenter/apikeys",
     "docsUrl": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -151,7 +151,7 @@
     "keyUrl": "https://enter.pollinations.ai/",
     "docsUrl": "https://enter.pollinations.ai/api/docs",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -195,7 +195,7 @@
     "keyUrl": "https://longcat.chat/platform/api_keys",
     "docsUrl": "https://longcat.chat/platform/docs/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -206,7 +206,7 @@
     "keyUrl": "https://modelscope.cn/my/myaccesstoken",
     "docsUrl": "https://modelscope.cn/docs/model-service/API-Inference/intro",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -217,7 +217,7 @@
     "keyUrl": "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
     "docsUrl": "https://www.volcengine.com/docs/82379/1330626",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -228,7 +228,7 @@
     "keyUrl": "https://console.cloud.tencent.com/hunyuan/api-key",
     "docsUrl": "https://cloud.tencent.com/document/product/1729/111007",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -239,7 +239,7 @@
     "keyUrl": "https://console.xfyun.cn/services/bm35",
     "docsUrl": "https://www.xfyun.cn/doc/spark/HTTP%E8%B0%83%E7%94%A8%E6%96%87%E6%A1%A3.html",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -250,7 +250,7 @@
     "keyUrl": "https://developer.amd.com.cn/radeon/",
     "docsUrl": "https://developer.amd.com.cn/radeon/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -272,7 +272,7 @@
     "keyUrl": "https://www.orcarouter.ai/",
     "docsUrl": "https://docs.orcarouter.ai/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -283,7 +283,7 @@
     "keyUrl": "https://unorouter.com/",
     "docsUrl": "https://unorouter.com/docs",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -327,7 +327,7 @@
     "keyUrl": "https://www.electronhub.ai/",
     "docsUrl": "https://docs.electronhub.ai/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -338,7 +338,7 @@
     "keyUrl": "https://www.experientiallabs.ai/",
     "docsUrl": "https://www.experientiallabs.ai/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -349,7 +349,7 @@
     "keyUrl": "https://api.navy/",
     "docsUrl": "https://api.navy/docs",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -360,7 +360,7 @@
     "keyUrl": "https://www.aionlabs.ai/",
     "docsUrl": "https://www.aionlabs.ai/docs",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -371,7 +371,7 @@
     "keyUrl": "https://llm.kiwi/",
     "docsUrl": "https://llm.kiwi/docs",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -382,7 +382,7 @@
     "keyUrl": "https://naga.ac/dashboard/keys",
     "docsUrl": "https://docs.naga.ac/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -404,7 +404,7 @@
     "keyUrl": "https://agnes-ai.com/",
     "docsUrl": "https://agnes-ai.com/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -437,7 +437,7 @@
     "keyUrl": "https://hanzo.ai/",
     "docsUrl": "https://docs.hanzo.ai/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -448,7 +448,7 @@
     "keyUrl": "https://dgrid.ai/",
     "docsUrl": "https://docs.dgrid.ai/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -459,7 +459,7 @@
     "keyUrl": "https://composite.lucidity.sh/",
     "docsUrl": "https://composite.lucidity.sh/docs",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -470,7 +470,7 @@
     "keyUrl": "https://chat.ant-ling.com/open",
     "docsUrl": "https://developer.ant-ling.com/en/docs/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -481,7 +481,7 @@
     "keyUrl": "https://internlm.intern-ai.org.cn/api/tokens",
     "docsUrl": "https://internlm.intern-ai.org.cn/api/document",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -492,7 +492,7 @@
     "keyUrl": "https://platform.ifm.ai/",
     "docsUrl": "https://docs.ifm.ai/",
     "keyless": false,
-    "freeTier": true,
+    "freeTier": false,
     "modelsPath": "/models",
     "fields": []
   },
@@ -1459,8 +1459,8 @@
     "id": "zylo",
     "name": "Zylo",
     "baseUrl": "https://api.zyloai.net/v1",
-    "keyUrl": "https://zyloai.net/",
-    "docsUrl": "https://zyloai.net/",
+    "keyUrl": "https://console.zyloai.net/",
+    "docsUrl": "https://zyloai.net/docs",
     "keyless": false,
     "freeTier": true,
     "modelsPath": "/models",
