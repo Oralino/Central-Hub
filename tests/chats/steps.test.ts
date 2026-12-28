@@ -68,6 +68,7 @@ test("stepLine never ends empty or in a space", () => {
       assert.ok(text.length > 0 && text === text.trim(), `"${text}" for ${tool}`);
     }
   assert.equal(stepLine(step("Bash", "")).text, "Ran a command");
+  assert.equal(stepLine(step("Bash", ""), "running").text, "Running a command");
   assert.equal(stepLine(step("TodoWrite", "3 items")).text, "Updated tasks");
   assert.equal(stepLine(step("mcp__team-progress__progress", "")).text, "Used progress");
 });

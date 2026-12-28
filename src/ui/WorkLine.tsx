@@ -54,7 +54,7 @@ export function WorkLine({ items, attached = false }: { items: WorkItem[]; attac
       <div
         id={bodyId}
         hidden={!open}
-        className="mt-1 ml-1 flex w-full min-w-0 flex-col gap-1 border-l border-line-strong pr-1 pl-3"
+        className="relative mt-1 ml-1 flex w-full min-w-0 flex-col gap-1 border-l border-line-strong pr-1 pl-3"
       >
         {open &&
           shown.map((i, n) => (i.kind === "step" ? <StepRow key={n} step={i} /> : <ThoughtRow key={n} thought={i} />))}

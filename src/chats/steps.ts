@@ -100,7 +100,7 @@ export function stepLine(
   const what = s.summary ?? shortDetail(kind, s.tool, s.detail);
   if (state === "denied") return { icon: ICONS[kind], text: `Denied ${what || shortToolName(s.tool)}`.trim() };
   if (s.summary) return { icon: ICONS[kind], text: s.summary };
-  if (kind === "command" && !what) return { icon: ICONS[kind], text: "Ran a command" };
+  if (kind === "command" && !what) return { icon: ICONS[kind], text: `${state === "running" ? "Running" : "Ran"} a command` };
   return { icon: ICONS[kind], text: `${(state === "running" ? PRESENT : PAST)[kind]} ${what}`.trim() };
 }
 
