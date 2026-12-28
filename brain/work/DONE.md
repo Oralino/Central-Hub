@@ -3,6 +3,10 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2026-12-28: [T-205 Central API connects your own FreeLLMAPI](tickets/done/T-205-central-api-connects-a-router.md), PR #176
+- 2026-12-28: [T-202 The roster vanished after opening an older Central](tickets/done/T-202-roster-survives-unknown-members.md), PR #176
+- 2026-12-28: [T-196 One fixed Rust version](tickets/done/T-196-fixed-rust-version.md), PR #173, kept in #176
+- 2026-12-28: [T-194 Plain chats don't get the rule files](tickets/done/T-194-plain-chats-without-rules.md), PR #173, kept in #176
 - 2026-12-27: [T-192 A Phone button with a QR code](tickets/done/T-192-phone-qr-button.md), PR #170
 - 2026-12-27: [T-190 Notifications on the phone](tickets/done/T-190-phone-notifications.md), PR #168
 - 2026-12-27: [T-189 Central's screens and tools on the phone](tickets/done/T-189-phone-screens-and-tools.md), PR #168

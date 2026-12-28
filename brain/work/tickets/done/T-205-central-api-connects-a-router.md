@@ -1,8 +1,8 @@
 # T-205: Central API connects your own router
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-28 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-28 · **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
@@ -23,6 +23,16 @@ Central's own router over 21 providers (T-193 to T-201) was slow and unreliable 
 
 ## Changes
 Branch `feat/T-205-central-api-connects-a-router`. New: `providers/central_api.rs`, `src/settings/CentralApiSection.tsx`. Changed: `providers/freellm.rs`, `claude_backend.rs`, `chats/` (`runs.rs`, `backends.rs`, `hub.rs`, `threads.rs`), `store/` (`model.rs`, `rosters_file.rs`), `orchestrator/launchers.rs`, the phone policy, the model menu, roster, job and usage names.
+
+Merged in PR #176. Commits:
+- `13738ea` chore: start the 0.1.16 release notes after the removed router (T-205)
+- `929f244` fix: keep the team choice and the stop rule in slim chats (T-205)
+- `80d6380` feat: start Claude Code chats on Central API slim (T-205)
+- `90dfd3a` feat: move the roster to Central API and document it (T-205)
+- `778a480` fix: keep the router's key with its address, and offer FreeLLMAPI only (T-205)
+- `d068441` feat: connect FreeLLMAPI or OmniRoute as Central API (T-205)
+- `662f916` docs: plan Central API as a connected router, with a mockup (T-205)
+- `c762b26` revert: remove Central's own API router (T-193 to T-200) (T-205)
 
 ## Verification
 - **Dev app over the debug port, with a stand-in for FreeLLMAPI on 127.0.0.1:31415** (both of its APIs, wants one key): a wrong key is refused, nothing is saved and what was typed stays; the right key connects, and only its last four characters show. Claude Code tools and plain chats both answer through it with model `auto`. The model menu shows one entry and picks it. With the stand-in stopped, the menu and Settings say so. Another address without a new key gets no key; a plain `http://` address on the network is refused; disconnecting deletes the key, and a chat then says to connect. The owner's roster member moved over, in the file too, and its editor offers only `auto`. Test chats archived.

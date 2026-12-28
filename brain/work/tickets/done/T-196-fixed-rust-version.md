@@ -1,8 +1,8 @@
 # T-196: One fixed Rust version
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-27, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-27, **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
@@ -13,6 +13,9 @@ CI installed the newest stable Rust on each run. Rust 1.101 came out with a stri
 
 ## Changes
 `rust-toolchain.toml`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `README.md`, `CLAUDE.md`. Branch `feat/T-193-routers`, PR #173.
+
+Merged in PR #173, kept in #176. Commits:
+- `0b5338b` ci: use one fixed Rust version everywhere (T-196)
 
 ## Verification
 - On the PC with 1.101.0 from the file: fmt, clippy and cargo test (1,275) pass; the dev app builds, starts and answers commands.
