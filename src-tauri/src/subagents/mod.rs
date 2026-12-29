@@ -34,7 +34,7 @@ use crate::providers::{
 };
 use crate::rules::deliver::{Job, arm_subagent};
 use crate::store::io::{load_or_default, write_atomic_verified};
-use crate::store::model::{BudgetOut, RosterPreset, SubagentSettings};
+use crate::store::model::{BudgetOut, MemberPermissions, RosterPreset, SubagentSettings};
 use catalog::SubagentModel;
 
 /// Events kept per subagent for its tab; text deltas are merged, so this is plenty.
@@ -188,6 +188,8 @@ pub struct LaunchSpec {
     pub cwd: PathBuf,
     pub prompt: String,
     pub job: Job,
+    /// What it may do without asking (T-209).
+    pub mode: PermissionMode,
     /// How hard it should think; the nearest level its model offers is used.
     pub effort: Option<Effort>,
     /// A follow-up (T-135): the session it goes on with, and how many tokens that already holds.
@@ -394,6 +396,7 @@ struct Sub {
     write: bool,
     /// What it is started for: its tools and prompt (T-134).
     job: Job,
+    mode: PermissionMode,
     effort: Option<Effort>,
     /// The session a follow-up goes on with, until it has been launched.
     resume: Option<String>,
@@ -701,6 +704,16 @@ impl Subagents {
                 team,
             },
         );
+    }
+
+    /// The run's chat moved to Auto while it replied (T-209): writers started from here on follow it.
+    pub fn switch_to_auto(&self, run_id: &str) {
+        let mut st = self.state();
+        if let Some(token) = st.by_run.get(run_id).cloned()
+            && let Some(p) = st.parents.get_mut(&token)
+        {
+            p.mode = PermissionMode::Auto;
+        }
     }
 
     /// Binds a brand-new chat's `session_id` once `Started` arrives, flushing any tokens spent
@@ -1376,6 +1389,13 @@ impl Subagents {
                     rules: Vec::new(),
                 })),
             };
+            let mode = member_mode(
+                write,
+                st.parents
+                    .get(token)
+                    .map_or(PermissionMode::AcceptEdits, |p| p.mode),
+                settings.permissions,
+            );
             let prompt = match (&follow_up, &inherited_handoff) {
                 (Some(_), _) => brief_follow_up(&full_task),
                 (None, Some(h)) => brief_with_handoff(role, &full_task, h),
@@ -1411,6 +1431,7 @@ impl Subagents {
                     prompt,
                     gpu,
                     job,
+                    mode,
                     effort,
                     resume,
                     follows,
@@ -1883,6 +1904,7 @@ impl Subagents {
                 cwd: s.cwd.clone(),
                 prompt: s.prompt.clone(),
                 job: s.job,
+                mode: s.mode,
                 effort: s.effort,
                 // Taken: a reset after a full context starts a session of its own.
                 resume: s.resume.take(),
@@ -1983,12 +2005,13 @@ impl Subagents {
                             s.model.clone(),
                             s.cwd.clone(),
                             s.job,
+                            s.mode,
                             s.effort,
                             s.worktree_start.clone(),
                         ))
                     })
                 };
-                let Some((model, retry_cwd, job, effort, wt_start)) = retry_info else {
+                let Some((model, retry_cwd, job, mode, effort, wt_start)) = retry_info else {
                     break;
                 };
                 let wt_summary = if let Some(start) = wt_start.as_deref() {
@@ -2046,6 +2069,7 @@ impl Subagents {
                     cwd: retry_cwd,
                     prompt: next_prompt,
                     job,
+                    mode,
                     effort,
                     resume: None,
                     history: 0,
@@ -3466,9 +3490,46 @@ pub fn session_labels() -> HashMap<String, String> {
     list.iter().cloned().collect()
 }
 
+/// The mode a member runs in: read only unless it writes, else what the Roster says, which follows
+/// the chat by default (T-209). A chat that asks every time gives its writers Accept edits: starting
+/// them was the owner's yes. Called by `Subagents::start`.
+fn member_mode(write: bool, chat: PermissionMode, setting: MemberPermissions) -> PermissionMode {
+    match (write, setting, chat) {
+        (false, ..) => PermissionMode::Plan,
+        (true, MemberPermissions::Auto, _) => PermissionMode::Auto,
+        (true, MemberPermissions::AcceptEdits, _) => PermissionMode::AcceptEdits,
+        (true, MemberPermissions::Chat, PermissionMode::Auto | PermissionMode::FullAccess) => chat,
+        (true, MemberPermissions::Chat, _) => PermissionMode::AcceptEdits,
+    }
+}
+
+/// Opens the approval cards of a Claude Code writer on Auto and starts it (T-209): what Claude Code's
+/// checker leaves open, or on a local model what isn't on Central's list, asks the owner.
+fn start_asking_claude(
+    app: &AppHandle,
+    mut cmd: CliCommand,
+    parser: LineParser,
+    label: &str,
+    resume: Option<&str>,
+    local: bool,
+) -> Result<std::io::Result<RunningTask>, String> {
+    let approvals = app.state::<crate::approvals::Approvals>();
+    let source = crate::approvals::ApprovalSource::Chat {
+        chat_id: resume.map(str::to_string),
+        model: Some(label.to_string()),
+    };
+    let session = approvals.open(source, &cmd.cwd.clone(), None)?;
+    session.name_asker("Claude Code", &format!("Subagent ({label})"));
+    session.arm_commands(&mut cmd);
+    if local {
+        session.use_safe_list();
+    }
+    Ok(session.start_steerable(cmd, parser, crate::providers::process::Limits::default()))
+}
+
 /// Starts a subagent on the real CLIs through the same builders as a new chat
 /// (`chats::runs::plan_new*`), in `cwd`: read only (Plan mode / read-only sandbox), or for a
-/// writer Accept edits (workspace-write for Codex), then cut down to its rules and the tools
+/// writer what `member_mode` says, then cut down to its rules and the tools
 /// its job needs (`rules::deliver::arm_subagent`). Its session is saved like any chat's, and a
 /// follow-up continues it as a chat's next message would (`chats::runs::plan_run`).
 fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
@@ -3482,6 +3543,7 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
         cwd,
         prompt,
         job,
+        mode,
         effort,
         resume,
         history,
@@ -3493,11 +3555,7 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
     let folder = cwd
         .to_str()
         .ok_or("This chat's folder has a name the hub can't pass on.")?;
-    let mode = if job == Job::Write {
-        PermissionMode::AcceptEdits
-    } else {
-        PermissionMode::Plan
-    };
+    let mode = *mode;
     let failed = |e: std::io::Error| format!("Couldn't start {}: {e}.", model.label);
     let (kind, rest) = model
         .key
@@ -3564,11 +3622,12 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
             let parser = arm(Tool::ClaudeCode, &mut cmd, parser, None)?;
             // Its input stays open while it works, so it can be asked to wrap up (T-144).
             claude_cli::make_interactive(&mut cmd);
-            (
-                process::start_steerable(cmd, parser, Limits::default()).map_err(failed)?,
-                Tool::ClaudeCode,
-                None,
-            )
+            let task = if mode == PermissionMode::Auto {
+                start_asking_claude(app, cmd, parser, &model.label, resume, false)?
+            } else {
+                process::start_steerable(cmd, parser, Limits::default())
+            };
+            (task.map_err(failed)?, Tool::ClaudeCode, None)
         }
         "agy" => {
             let families = runs::agy_models(roots, &chat_runs, false)?;
@@ -3593,15 +3652,21 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
             let parser = arm(Tool::Antigravity, &mut cmd, parser, None)?;
             // A writer asks the owner what its mode doesn't allow, on a card (T-140); reviewers
             // and QA are read only, so what they ask is refused.
-            let task = if job == Job::Write {
+            let task = if job == Job::Write && mode != PermissionMode::FullAccess {
                 let source = crate::approvals::ApprovalSource::Chat {
                     chat_id: resume.map(str::to_string),
                     model: Some(model.label.clone()),
                 };
                 let asker = Some(format!("Subagent ({})", model.label));
-                app.state::<crate::approvals::Approvals>()
-                    .open_acp(source, &cmd.cwd.clone(), asker)?
-                    .start_acp(cmd, parser, Limits::default())
+                let session = app.state::<crate::approvals::Approvals>().open_acp(
+                    source,
+                    &cmd.cwd.clone(),
+                    asker,
+                )?;
+                if mode == PermissionMode::AcceptEdits {
+                    session.offer_auto();
+                }
+                session.start_acp(cmd, parser, Limits::default())
             } else {
                 process::start_interactive_plain(cmd, parser, Limits::default())
             };
@@ -3661,6 +3726,7 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
             };
             // The session remembers its local model, so it reopens and continues on it (as a
             // chat started on it would, `chats::runs::launch`).
+            let handle = app.clone();
             let app = app.clone();
             let mut parser = arm(Tool::ClaudeCode, &mut cmd, parser, Some((source, name)))?;
             let parser: crate::providers::process::LineParser = Box::new(move |line: &str| {
@@ -3678,8 +3744,13 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
                 events
             });
             claude_cli::make_interactive(&mut cmd);
+            let task = if mode == PermissionMode::Auto {
+                start_asking_claude(&handle, cmd, parser, &model.label, resume, true)?
+            } else {
+                process::start_steerable(cmd, parser, Limits::default())
+            };
             (
-                process::start_steerable(cmd, parser, Limits::default()).map_err(failed)?,
+                task.map_err(failed)?,
                 Tool::ClaudeCode,
                 Some(source.to_string()),
             )

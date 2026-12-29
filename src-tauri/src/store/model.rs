@@ -1021,6 +1021,17 @@ pub enum BudgetOut {
     Lead,
 }
 
+/// What a chat's writers may do without asking (T-209). Reviewers and QA are always read only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MemberPermissions {
+    /// Whatever the chat may do.
+    #[default]
+    Chat,
+    Auto,
+    AcceptEdits,
+}
+
 /// How chats use the owner's team (T-130, T-144; set in the Roster). Which members and models is
 /// the team's own business (`RosterPreset`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1036,6 +1047,7 @@ pub struct SubagentSettings {
     /// 2026-12-20); off, the card's "Merge into chat" button does it.
     pub auto_merge: bool,
     pub on_budget_out: BudgetOut,
+    pub permissions: MemberPermissions,
     /// What Settings › Subagents allowed before T-144, by model key. The Roster offers these
     /// models once and then empties it.
     pub models: std::collections::BTreeMap<String, SubagentAccess>,
@@ -1049,6 +1061,7 @@ impl Default for SubagentSettings {
             budget_tokens: 400_000,
             auto_merge: true,
             on_budget_out: BudgetOut::Ask,
+            permissions: MemberPermissions::Chat,
             models: Default::default(),
         }
     }

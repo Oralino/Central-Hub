@@ -698,6 +698,7 @@ impl Parser {
             next += 1;
         }
         let mode = match self.mode {
+            PermissionMode::Auto => Some("auto"),
             PermissionMode::AcceptEdits => Some("accept-edits"),
             PermissionMode::Plan => Some("plan"),
             // Ask keeps "default", which asks; the owner answers each on a card (T-140). Full

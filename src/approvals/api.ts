@@ -32,6 +32,8 @@ export interface ApprovalRequest {
   rule: string | null;
   /** Why it can only be allowed once. */
   ruleBlocked: string | null;
+  /** The card offers "Allow and switch to Auto" (T-209). */
+  canSwitchAuto: boolean;
   createdAtMs: number;
   /** When it is denied unanswered; null when the owner chose never. */
   expiresAtMs: number | null;
@@ -48,6 +50,8 @@ export interface ApprovalResolved {
 export type ApprovalAnswer =
   | { kind: "allowOnce" }
   | { kind: "allowAlways" }
+  /** Allow, and answer the rest of this reply from Central's safe list; the next message runs on Auto. */
+  | { kind: "allowSwitchAuto" }
   | { kind: "approvePlanAcceptEdits" }
   /** The choices for an AskUserQuestion (T-089): each question's text to the chosen label(s) or own words. */
   | { kind: "question"; answers: Record<string, string> }

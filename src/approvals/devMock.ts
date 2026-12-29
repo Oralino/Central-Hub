@@ -49,6 +49,7 @@ function fileEdit(now: number, chatId: string | null): ApprovalRequest {
     target: `${CWD}\\src\\utils\\format.ts`,
     rule: `Edit(${CWD}\\src\\utils\\format.ts)`,
     ruleBlocked: null,
+    canSwitchAuto: true,
   };
 }
 
@@ -66,6 +67,7 @@ function command(now: number, chatId: string | null): ApprovalRequest {
     target: cmd,
     rule: `PowerShell(${cmd})`,
     ruleBlocked: null,
+    canSwitchAuto: true,
   };
 }
 
@@ -95,6 +97,7 @@ function plan(now: number, chatId: string | null): ApprovalRequest {
     target: "",
     rule: null,
     ruleBlocked: "A plan is approved one at a time.",
+    canSwitchAuto: false,
   };
 }
 
@@ -123,6 +126,7 @@ function question(now: number, chatId: string | null): ApprovalRequest {
     target: "",
     rule: null,
     ruleBlocked: "A question is answered once.",
+    canSwitchAuto: false,
   };
 }
 
@@ -142,6 +146,7 @@ function jobQueue(now: number): ApprovalRequest[] {
       target: cmd,
       rule: `Bash(${cmd})`,
       ruleBlocked: null,
+      canSwitchAuto: false,
     },
     {
       ...base(now + 1, 9),
@@ -155,6 +160,7 @@ function jobQueue(now: number): ApprovalRequest[] {
       target: "tests/csv.test.ts",
       rule: "Edit(tests/csv.test.ts)",
       ruleBlocked: null,
+      canSwitchAuto: false,
     },
     {
       ...base(now + 2, 9.5),
@@ -168,6 +174,7 @@ function jobQueue(now: number): ApprovalRequest[] {
       target: "docs/export.md",
       rule: "Write(docs/export.md)",
       ruleBlocked: null,
+      canSwitchAuto: false,
     },
   ];
 }

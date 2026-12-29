@@ -474,13 +474,19 @@ pub fn add_approval_tool(
 /// tool (see `allow_question_tool`). In a mode that never asks the owner the broker refuses
 /// everything but questions.
 pub fn add_question_tool(cmd: &mut CliCommand, mcp_config: &std::path::Path, with_plan: bool) {
+    add_prompt_tool(cmd, mcp_config);
+    allow_question_tool(cmd, with_plan);
+}
+
+/// Only the permission requests, without the tools that ask the owner a question or for a plan's
+/// approval: for a subagent (T-209).
+pub fn add_prompt_tool(cmd: &mut CliCommand, mcp_config: &std::path::Path) {
     cmd.args.extend([
         "--mcp-config".into(),
         mcp_config.as_os_str().to_owned(),
         "--permission-prompt-tool".into(),
         format!("mcp__{APPROVAL_SERVER}__{APPROVAL_TOOL}").into(),
     ]);
-    allow_question_tool(cmd, with_plan);
 }
 
 /// The default tool list the hub narrows a chat to has neither `AskUserQuestion` nor
@@ -520,6 +526,7 @@ fn build(
         // This CLI has no `default` mode: `manual` asks for every edit and risky command,
         // through the permission prompt tool in headless runs (T-065).
         PermissionMode::Ask => "manual",
+        PermissionMode::Auto => "auto",
         PermissionMode::AcceptEdits => "acceptEdits",
         PermissionMode::Plan => "plan",
         PermissionMode::FullAccess => "bypassPermissions",
@@ -2663,6 +2670,7 @@ else if(m.method==='tools/list')r({tools:[]});else if(m.id!==undefined)r({});}})
             }
             let expected = match mode {
                 PermissionMode::Ask => "manual",
+                PermissionMode::Auto => "auto",
                 PermissionMode::AcceptEdits => "acceptEdits",
                 PermissionMode::Plan => "plan",
                 PermissionMode::FullAccess => "bypassPermissions",

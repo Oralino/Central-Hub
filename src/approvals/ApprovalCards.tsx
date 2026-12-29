@@ -24,13 +24,13 @@ export function useDecided(chatId: string | null, runStartedAt: number | null): 
 }
 
 /** The requests waiting in this chat. `chatId` null is a chat with no id yet (its first reply). */
-export function ApprovalCards({ chatId }: { chatId: string | null }) {
+export function ApprovalCards({ chatId, onSwitchAuto }: { chatId: string | null; onSwitchAuto: () => void }) {
   const { pending } = useApprovals();
   const waiting = pending.filter((r) => isMine(r, chatId));
   return (
     <>
       {waiting.map((r, i) => (
-        <PendingCard key={r.id} request={r} first={i === 0} more={waiting.length - 1 - i} />
+        <PendingCard key={r.id} request={r} first={i === 0} more={waiting.length - 1 - i} onSwitchAuto={onSwitchAuto} />
       ))}
     </>
   );
@@ -78,7 +78,18 @@ function titleOf(request: ApprovalRequest): string {
 
 const ICON: Record<string, IconName> = { command: "terminal", file: "file", plan: "check", other: "tool" };
 
-function PendingCard({ request, first, more }: { request: ApprovalRequest; first: boolean; more: number }) {
+function PendingCard({
+  request,
+  first,
+  more,
+  onSwitchAuto,
+}: {
+  request: ApprovalRequest;
+  first: boolean;
+  more: number;
+  /** "Allow and switch to Auto" went through: the message box shows the chat's new mode. */
+  onSwitchAuto: () => void;
+}) {
   const [reason, setReason] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -95,6 +106,7 @@ function PendingCard({ request, first, more }: { request: ApprovalRequest; first
     setError(null);
     try {
       await answer(request, a);
+      if (a.kind === "allowSwitchAuto") onSwitchAuto();
       // Back to the message box, so the owner can carry on typing.
       document.querySelector<HTMLTextAreaElement>('textarea[aria-label^="Reply"]')?.focus({ preventScroll: true });
     } catch (e) {
@@ -143,13 +155,14 @@ function PendingCard({ request, first, more }: { request: ApprovalRequest; first
       if (key === "n") denyRef.current();
       else if (key === "y") void sendRef.current(plan ? { kind: "approvePlanAcceptEdits" } : { kind: "allowOnce" });
       else if (key === "s" && plan) void sendRef.current({ kind: "allowOnce" });
+      else if (key === "a" && request.canSwitchAuto) void sendRef.current({ kind: "allowSwitchAuto" });
       else if (key === "a" && !plan && request.rule) void sendRef.current({ kind: "allowAlways" });
       else return;
       e.preventDefault();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [first, plan, request.rule]);
+  }, [first, plan, request.rule, request.canSwitchAuto]);
 
   return (
     <div
@@ -192,7 +205,9 @@ function PendingCard({ request, first, more }: { request: ApprovalRequest; first
         )}
         {!plan && (
           <p className="m-0 text-[12px] text-text-muted">
-            {request.rule ? (
+            {request.canSwitchAuto ? (
+              "On Auto, edits and safe commands run without asking. Risky ones still ask you."
+            ) : request.rule ? (
               <>
                 Allow for this chat saves the rule{" "}
                 <code className="rounded-sm border border-line-strong bg-surface-raised px-1.5 py-0.5 font-mono text-[11px] break-all text-text-secondary">
@@ -250,11 +265,14 @@ function PendingCard({ request, first, more }: { request: ApprovalRequest; first
         <Button
           variant="ghost"
           icon="comment"
+          // Only the icon beside the wider "Allow and switch to Auto", so the buttons stay on one row.
+          iconOnly={request.canSwitchAuto}
+          aria-label="Add note"
           onClick={() => setNoteOpen((o) => !o)}
           aria-expanded={noteOpen}
           disabled={busy}
         >
-          Add note
+          {request.canSwitchAuto ? undefined : "Add note"}
         </Button>
         <span className="flex-1" />
         {plan ? (
@@ -279,7 +297,17 @@ function PendingCard({ request, first, more }: { request: ApprovalRequest; first
           </>
         ) : (
           <>
-            {request.rule && (
+            {request.canSwitchAuto && (
+              <Button
+                icon="shield"
+                shortcut={first ? "A" : undefined}
+                onClick={() => void send({ kind: "allowSwitchAuto" })}
+                disabled={busy}
+              >
+                Allow and switch to Auto
+              </Button>
+            )}
+            {!request.canSwitchAuto && request.rule && (
               <Button
                 icon="shield"
                 shortcut={first ? "A" : undefined}
@@ -308,6 +336,7 @@ function PendingCard({ request, first, more }: { request: ApprovalRequest; first
 const WORDS: Record<DecisionRecord["outcome"], { verb: string; tag: string }> = {
   allowedOnce: { verb: "Allowed", tag: "once" },
   allowedRule: { verb: "Allowed", tag: "rule for this chat" },
+  allowedAuto: { verb: "Allowed", tag: "switched to Auto" },
   denied: { verb: "Denied", tag: "" },
   planApproved: { verb: "Approved the plan", tag: "" },
   planKept: { verb: "Kept planning", tag: "" },

@@ -2725,7 +2725,7 @@ pub(super) fn permission_block_reason(
     }
     let label = match mode? {
         PermissionMode::Ask | PermissionMode::FullAccess => return None,
-        PermissionMode::AcceptEdits => "File edits",
+        PermissionMode::Auto | PermissionMode::AcceptEdits => "File edits",
         PermissionMode::Plan => "Plan (read only)",
     };
     let steps = if refusals.count == 1 {

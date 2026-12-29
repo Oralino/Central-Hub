@@ -338,13 +338,17 @@ impl ProviderEvent {
 pub use crate::chats::claude::shorten;
 
 /// What a continued chat's agent may do without asking (T-010). The owner picks it per
-/// chat; each adapter maps it to its CLI's flag. Default: accept edits (owner, 2026-12-10).
+/// chat; each adapter maps it to its CLI's flag. Chats start on Auto (owner, 2026-12-28, set in the
+/// UI); the default here is what build-job workers get, which can't ask.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionMode {
     /// "Ask every time": Claude Code asks the owner for each edit and risky command through
     /// the approval broker (T-065); Antigravity can't ask, so it refuses and lists them.
     Ask,
+    /// Edits and safe commands run, and the tool's own checker decides what is risky (T-209). A model
+    /// whose tool has none runs on Central's list (`approvals::safe`).
+    Auto,
     /// File edits yes, risky commands refused.
     #[default]
     AcceptEdits,
@@ -354,6 +358,17 @@ pub enum PermissionMode {
     /// Antigravity `--dangerously-skip-permissions`). Opt-in for build-job workers in
     /// Settings and per-chat in the permission picker; never the default.
     FullAccess,
+}
+
+impl PermissionMode {
+    /// The mode Claude Code itself runs in on a local or API model: its auto mode only works with
+    /// Claude models, so there Central's own list decides (T-209, `chats::runs::cli_start`).
+    pub fn without_own_checker(self) -> Self {
+        match self {
+            Self::Auto => Self::AcceptEdits,
+            other => other,
+        }
+    }
 }
 
 /// Thinking level for a new chat (T-011). Claude Code takes it as `--effort`; for

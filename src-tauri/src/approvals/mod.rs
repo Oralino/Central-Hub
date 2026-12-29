@@ -7,6 +7,7 @@
 //! "Allow for this chat/job" saves the exact rule (tool + exact command or path) in memory.
 
 mod acp;
+mod safe;
 pub mod server;
 pub(crate) mod session;
 
@@ -104,6 +105,8 @@ pub struct ApprovalRequest {
     pub rule: Option<String>,
     /// Why it can only be allowed once, when it can't be saved.
     pub rule_blocked: Option<String>,
+    /// The card can offer "Allow and switch to Auto" (T-209).
+    pub can_switch_auto: bool,
     pub created_at_ms: u64,
     /// When it is denied unanswered; `None` when the owner chose never.
     pub expires_at_ms: Option<u64>,
@@ -116,6 +119,9 @@ pub enum Answer {
     AllowOnce,
     /// Allow and save the exact rule for this chat or worker.
     AllowAlways,
+    /// Allow, and let Central's list answer the rest of this run (T-209); the chat's next message
+    /// runs on Auto.
+    AllowSwitchAuto,
     /// Approve a plan and let the rest of the run edit files without asking.
     ApprovePlanAcceptEdits,
     /// The owner's choices for an `AskUserQuestion` (T-089): question text -> the chosen option
@@ -269,6 +275,10 @@ struct Session {
     /// tool is armed only so the agent can ask a question, so every other request is refused,
     /// as a headless run with no prompt tool would.
     questions_only: bool,
+    /// Requests on Central's list (`safe`) pass without asking (T-209).
+    auto: bool,
+    /// Its cards offer "Allow and switch to Auto".
+    can_switch_auto: bool,
     waiting: Arc<AtomicUsize>,
 }
 
@@ -337,6 +347,8 @@ impl Broker {
                 token: token.clone(),
                 accept_edits: false,
                 questions_only: false,
+                auto: false,
+                can_switch_auto: false,
                 waiting: Arc::clone(&waiting),
             },
         );
@@ -355,6 +367,21 @@ impl Broker {
     pub(crate) fn set_questions_only(&self, session: &str) {
         if let Some(s) = self.lock().sessions.get_mut(session) {
             s.questions_only = true;
+        }
+    }
+
+    /// Lets what is on Central's list through (see `Session::auto`).
+    pub(crate) fn set_auto(&self, session: &str) {
+        if let Some(s) = self.lock().sessions.get_mut(session) {
+            s.auto = true;
+            s.can_switch_auto = false;
+        }
+    }
+
+    /// Offers "Allow and switch to Auto" on this run's cards.
+    pub(crate) fn offer_auto(&self, session: &str) {
+        if let Some(s) = self.lock().sessions.get_mut(session) {
+            s.can_switch_auto = !s.auto;
         }
     }
 
@@ -456,6 +483,12 @@ impl Broker {
                     updated_input: input,
                 });
             }
+            if s.auto && safe::is_safe(tool_name, &input, &cwd) {
+                return Waiter::ready(Decision::Allow {
+                    updated_input: input,
+                });
+            }
+            let can_switch_auto = s.can_switch_auto && !plan && !question;
             let timeouts = (self.inner.timeouts)();
             // People think about a question as long as about a plan.
             let timeout = if plan || question {
@@ -477,6 +510,7 @@ impl Broker {
                 target,
                 rule: rule.as_ref().ok().map(Rule::text),
                 rule_blocked: rule.as_ref().err().cloned(),
+                can_switch_auto,
                 created_at_ms: now,
                 expires_at_ms: timeout.map(|t| now + t.as_millis() as u64),
             };
@@ -522,12 +556,18 @@ impl Broker {
                 Answer::Question { .. } if !is_question => {
                     return Err("Only a question can be answered with choices.".into());
                 }
-                Answer::AllowOnce | Answer::AllowAlways | Answer::ApprovePlanAcceptEdits
+                Answer::AllowOnce
+                | Answer::AllowAlways
+                | Answer::AllowSwitchAuto
+                | Answer::ApprovePlanAcceptEdits
                     if is_question =>
                 {
                     return Err("A question needs an answer or Skip.".into());
                 }
                 _ => {}
+            }
+            if answer == Answer::AllowSwitchAuto && !p.request.can_switch_auto {
+                return Err("This request can't switch to Auto.".into());
             }
             let save = match &answer {
                 Answer::AllowAlways => Some(p.rule.clone().ok_or_else(|| {
@@ -572,6 +612,29 @@ impl Broker {
                 && let Some(s) = st.sessions.get_mut(&p.session)
             {
                 s.accept_edits = true;
+                s.can_switch_auto = true;
+            }
+            if answer == Answer::AllowSwitchAuto {
+                // What this run already waits on and the list covers passes too.
+                let cwd = st.sessions.get_mut(&p.session).map(|s| {
+                    s.auto = true;
+                    s.can_switch_auto = false;
+                    s.cwd.clone()
+                });
+                if let Some(cwd) = cwd {
+                    let (pass, keep): (Vec<Pending>, Vec<Pending>) =
+                        std::mem::take(&mut st.pending).into_iter().partition(|q| {
+                            q.session == p.session
+                                && safe::is_safe(&q.request.tool_name, &q.request.input, &cwd)
+                        });
+                    st.pending = keep;
+                    for q in pass {
+                        let _ = q.tx.send(Decision::Allow {
+                            updated_input: q.request.input.clone(),
+                        });
+                        events.push(resolved(q.request, Outcome::Allowed));
+                    }
+                }
             }
             if let Some(rule) = save {
                 let scope = st
@@ -1160,10 +1223,28 @@ pub fn list_approvals(state: tauri::State<'_, Approvals>) -> Vec<ApprovalRequest
 #[tauri::command]
 pub fn answer_approval(
     state: tauri::State<'_, Approvals>,
+    runs: tauri::State<'_, crate::chats::runs::ChatRuns>,
+    subagents: tauri::State<'_, crate::subagents::Subagents>,
     id: String,
     answer: Answer,
 ) -> Result<(), String> {
-    state.broker().answer(&id, answer)
+    let broker = state.broker();
+    // The chat whose reply moves to Auto; a subagent's card moves only that subagent (T-209).
+    let chat = (answer == Answer::AllowSwitchAuto)
+        .then(|| broker.pending().into_iter().find(|r| r.id == id))
+        .flatten()
+        .filter(|r| r.asker.is_none())
+        .and_then(|r| match r.source {
+            ApprovalSource::Chat { chat_id, .. } => chat_id,
+            ApprovalSource::Job { .. } => None,
+        });
+    broker.answer(&id, answer)?;
+    if let Some(chat) = chat {
+        for run in runs.switch_to_auto(&chat) {
+            subagents.switch_to_auto(&run);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

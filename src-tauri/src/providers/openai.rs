@@ -782,7 +782,7 @@ fn codex_exec(
     args.push("shell_environment_policy.ignore_default_excludes=false".into());
     let sandbox = match mode {
         PermissionMode::Ask | PermissionMode::Plan => "read-only",
-        PermissionMode::AcceptEdits => "workspace-write",
+        PermissionMode::Auto | PermissionMode::AcceptEdits => "workspace-write",
         PermissionMode::FullAccess => "danger-full-access",
     };
     if let ChatRun::Resume(id) = run {
@@ -793,7 +793,7 @@ fn codex_exec(
         // apply on resume. The folder is the process's working directory.
         let profile = match mode {
             PermissionMode::Ask | PermissionMode::Plan => ":read-only",
-            PermissionMode::AcceptEdits => ":workspace",
+            PermissionMode::Auto | PermissionMode::AcceptEdits => ":workspace",
             PermissionMode::FullAccess => ":danger-full-access",
         };
         args.push("-c".into());

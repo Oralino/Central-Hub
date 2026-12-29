@@ -329,7 +329,17 @@ function ApprovalRequestCard({ request, onDone }: { request: ApprovalRequest; on
               Allow once
             </Button>
           </div>
-          {request.rule !== null ? (
+          {request.canSwitchAuto ? (
+            <Button
+              size="touch"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void send({ kind: "allowSwitchAuto" })}
+              className="w-full justify-center"
+            >
+              Allow and switch to Auto
+            </Button>
+          ) : request.rule !== null ? (
             <Button
               size="touch"
               variant="secondary"

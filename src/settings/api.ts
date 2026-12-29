@@ -164,6 +164,8 @@ export interface SubagentSettings {
   autoMerge: boolean;
   /** When a chat's budget runs out: ask the owner, or let the chat's own model finish. */
   onBudgetOut: "ask" | "lead";
+  /** What writers may do without asking; "chat" follows the chat (T-209). Reviewers and QA only read. */
+  permissions: "chat" | "auto" | "acceptEdits";
   /** What Settings > Subagents allowed before T-144, by model key; the Roster offers these once. */
   models: Record<string, "off" | "read" | "write">;
 }
@@ -174,6 +176,7 @@ export const DEFAULT_SUBAGENTS: SubagentSettings = {
   budgetTokens: 400_000,
   autoMerge: true,
   onBudgetOut: "ask",
+  permissions: "chat",
   models: {},
 };
 

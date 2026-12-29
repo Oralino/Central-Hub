@@ -43,9 +43,10 @@ fn full_access(args: &Value) -> bool {
     !is_safe_mode(&args["mode"])
 }
 
-/// Also used by `server` on the workers' setting.
+/// Auto counts as safe: its checker decides, and a phone can allow a command from its card anyway
+/// (T-209). Also used by `server` on the workers' setting.
 pub fn is_safe_mode(mode: &Value) -> bool {
-    matches!(mode.as_str(), Some("ask" | "acceptEdits" | "plan"))
+    matches!(mode.as_str(), Some("auto" | "ask" | "acceptEdits" | "plan"))
 }
 
 /// A blocked task can be retried with Full access for that run.
@@ -401,6 +402,7 @@ mod tests {
             assert!(risky(&json!({ "mode": { "fullAccess": null } })));
             assert!(risky(&json!({})));
             assert!(!risky(&json!({ "mode": "acceptEdits" })));
+            assert!(!risky(&json!({ "mode": "auto" })));
         }
     }
 }
