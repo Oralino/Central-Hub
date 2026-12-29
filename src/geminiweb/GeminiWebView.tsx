@@ -10,7 +10,7 @@ import { geminiWebApi as api, type WebRect } from "./api";
 import { continuePrompt } from "./chat";
 import GeminiChatScreen from "./GeminiChatScreen";
 import { displayGeminiUrl, isGeminiLogin, isGoogleSignInRejected } from "./urls";
-import { lastGeminiChat, leaveGemini, stayOnGemini, useGeminiChat } from "./useGeminiChat";
+import { geminiVisit, lastGeminiChat, leaveGemini, stayOnGemini, useGeminiChat } from "./useGeminiChat";
 
 /** Hub UI drawn over the page: the native webview would cover it, so it is parked while present. */
 const OVERLAYS = '[role="dialog"],[role="menu"],[role="listbox"],[data-hub-overlay],[data-hub-toasts] > *';
@@ -47,7 +47,7 @@ export default function GeminiWebView({ onStart }: { onStart: (seed: Omit<ChatSe
     if (created.current) void api.go("reload").catch((e) => setFailed(String(e)));
     else {
       created.current = true;
-      api.open(PARKED, false, lastGeminiChat()).catch((e) => {
+      api.open(PARKED, false, lastGeminiChat(), geminiVisit()).catch((e) => {
         created.current = false;
         setFailed(String(e));
       });
@@ -67,12 +67,23 @@ export default function GeminiWebView({ onStart }: { onStart: (seed: Omit<ChatSe
     const r = visible ? rect() : null;
     if (!created.current) {
       created.current = true;
-      api.open(r ?? PARKED, !!r, lastGeminiChat()).catch((e) => {
+      api.open(r ?? PARKED, !!r, lastGeminiChat(), geminiVisit()).catch((e) => {
         created.current = false;
         setFailed(String(e));
       });
     } else void api.bounds(r ?? PARKED, !!r).catch(() => {});
   }, [inTauri, rect, visible]);
+
+  // Leaving the view closes the webview to free RAM (after a running reply); the sign-in stays.
+  // Runs before the page is opened below, which needs this visit's number.
+  useEffect(() => {
+    if (!inTauri) return;
+    stayOnGemini();
+    return () => {
+      created.current = false;
+      leaveGemini();
+    };
+  }, [inTauri]);
 
   useEffect(() => {
     sync();
@@ -125,16 +136,6 @@ export default function GeminiWebView({ onStart }: { onStart: (seed: Omit<ChatSe
     return () => {
       gone = true;
       off?.();
-    };
-  }, [inTauri]);
-
-  // Leaving the view closes the webview to free RAM (after a running reply); the sign-in stays.
-  useEffect(() => {
-    if (!inTauri) return;
-    stayOnGemini();
-    return () => {
-      created.current = false;
-      leaveGemini();
     };
   }, [inTauri]);
 

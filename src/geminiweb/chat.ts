@@ -99,7 +99,7 @@ export function statusOf(page: GeminiPage | null, sinceMs: number, hadChat = fal
 }
 
 /** Why an action didn't work, as src-tauri/src/gemini_web/chat.rs names it. */
-export type GeminiFailure = "dialog" | "changed" | "unsure" | "too_long" | "unavailable" | "none";
+export type GeminiFailure = "dialog" | "changed" | "unsure" | "too_long" | "unavailable" | "none" | "moved";
 
 /** What the owner reads when an action didn't work. Says whether anything was sent. */
 export function noticeFor(action: string, reason: string | undefined): string {
@@ -107,6 +107,7 @@ export function noticeFor(action: string, reason: string | undefined): string {
   if (reason === "too_long") return "This message is too long for Gemini. Nothing was sent.";
   if (reason === "unsure")
     return "Google's page didn't confirm this message. Check the chat there before you send it again.";
+  if (reason === "moved") return "Google's page was at another chat. Nothing was sent; send it again.";
   if (reason === "dialog") return "Google's page is showing a message that needs your answer first. Nothing was sent.";
   if (reason === "unavailable") return "Gemini doesn't offer that model right now.";
   if (sending)

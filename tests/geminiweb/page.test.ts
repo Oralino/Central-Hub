@@ -109,13 +109,13 @@ describe("Gemini page script: replies as Markdown", () => {
         "table",
         {},
         h("tr", {}, h("th", {}, "A"), h("th", {}, "B")),
-        h("tr", {}, h("td", {}, "1|2"), h("td", {}, h("code", {}, "x|y"))),
+        h("tr", {}, h("td", {}, "1|2"), h("td", {}, h("code", {}, "x||y"))),
       ),
       h("div", {}, h("gem-icon-button", {}, "Export")),
     );
     assert.equal(
       markdown(h("response-element", {}, code), h("div", {}, h("response-element", {}, table))),
-      "```python\nprint(1)\n```\n\n| A | B |\n| --- | --- |\n| 1\\|2 | `x\\|y` |",
+      "```python\nprint(1)\n```\n\n| A | B |\n| --- | --- |\n| 1\\|2 | `x\\|\\|y` |",
     );
   });
 

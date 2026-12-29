@@ -70,6 +70,10 @@ struct StateEvent {
     loading: bool,
 }
 
+/// The owner's latest visit to the view, a number the UI raises on each one. A close from an
+/// earlier visit arrives late when they come right back, and must not close their page.
+static VISIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Serialises open and close so a close arriving while open is running sees the webview.
 fn gate() -> &'static tauri::async_runtime::Mutex<()> {
     static GATE: std::sync::OnceLock<tauri::async_runtime::Mutex<()>> = std::sync::OnceLock::new();
@@ -152,6 +156,7 @@ fn valid_id(id: &str) -> bool {
 /// it when it already exists. Without `visible` it is parked. `chat` is the chat a new webview
 /// starts in. Called by `GeminiWebView` on mount and resize.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn gemini_web_open(
     app: AppHandle,
     x: f64,
@@ -160,9 +165,11 @@ pub async fn gemini_web_open(
     h: f64,
     visible: bool,
     chat: Option<String>,
+    visit: u64,
 ) -> Result<(), String> {
     crate::guard::answered(async move {
         let _turn = gate().lock().await;
+        VISIT.fetch_max(visit, std::sync::atomic::Ordering::SeqCst);
         let start = chat_url(chat.as_deref())?;
         let place = if visible { rect(x, y, w, h) } else { parked() };
         if let Some(wv) = app.get_webview(LABEL) {
@@ -284,9 +291,12 @@ pub async fn gemini_web_open_external(app: AppHandle) -> Result<(), String> {
 
 /// Closes the webview when the owner leaves the view (frees RAM; sign-in stays in the profile).
 #[tauri::command]
-pub async fn gemini_web_close(app: AppHandle) -> Result<(), String> {
+pub async fn gemini_web_close(app: AppHandle, visit: u64) -> Result<(), String> {
     crate::guard::answered(async move {
         let _turn = gate().lock().await;
+        if visit < VISIT.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(());
+        }
         if let Some(wv) = app.get_webview(LABEL) {
             wv.close().map_err(|e| e.to_string())?;
         }

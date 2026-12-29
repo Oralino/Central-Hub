@@ -17,6 +17,9 @@ const LEAVE_MS = 10 * 60_000;
 /** Kept while the view is closed: the chat to come back to and whether a reply was running. */
 const last = { chat: null as string | null, replying: false };
 let leaving: ReturnType<typeof setTimeout> | null = null;
+/** Rises with every visit, also across a reload of the UI, so Rust can drop a close that is late. */
+let visit = 0;
+export const geminiVisit = () => visit;
 
 /** The chat a newly opened page starts in. */
 export const lastGeminiChat = () => last.chat;
@@ -25,18 +28,19 @@ export const lastGeminiChat = () => last.chat;
 export function stayOnGemini() {
   if (leaving) clearTimeout(leaving);
   leaving = null;
+  visit = Math.max(Date.now(), visit + 1);
 }
 
 /** Closes the page to free its memory, once a running reply is done. The short delay also covers
  * React's remount in development. */
 export function leaveGemini() {
-  stayOnGemini();
+  if (leaving) clearTimeout(leaving);
+  const mine = visit;
   const until = Date.now() + LEAVE_MS;
   const check = async () => {
-    const mine = leaving;
     if (last.replying && Date.now() < until) {
       const page = await api.read().catch(() => null);
-      if (leaving !== mine) return; // the owner came back meanwhile
+      if (visit !== mine) return; // the owner came back meanwhile
       last.replying = page?.replying ?? false;
       // A new chat gets its id only once Gemini has started to answer.
       if (page?.onGemini && page.chatId) last.chat = page.chatId;
@@ -46,7 +50,7 @@ export function leaveGemini() {
       return;
     }
     leaving = null;
-    void api.close().catch(() => {});
+    void api.close(mine).catch(() => {});
   };
   leaving = setTimeout(() => void check(), 400);
 }
@@ -135,10 +139,10 @@ export function useGeminiChat({
     };
   }, []);
 
-  const act = useCallback(async (action: GeminiAct, value?: string) => {
+  const act = useCallback(async (action: GeminiAct, value?: string, chat?: string | null) => {
     setNotice(null);
     try {
-      const done = await api.act(action, value);
+      const done = await api.act(action, value, chat);
       if (!done.ok && done.reason !== "none") setNotice(noticeFor(action, done.reason));
       return done;
     } catch (e) {
@@ -152,7 +156,9 @@ export function useGeminiChat({
   const send = useCallback(
     async (text: string) => {
       setPending({ text, had: asked(pageRef.current) });
-      const done = await act("send", text);
+      // For the chat on screen, also when Google's page is still opening it.
+      const chat = openingRef.current ? openingRef.current.id : (pageRef.current?.chatId ?? null);
+      const done = await act("send", text, chat);
       // The page shows the message now, so read it before the copy on its way goes.
       if (done.ok) {
         const got = await api.read().catch(() => null);

@@ -72,10 +72,49 @@ fn failed(reason: &str) -> Value {
     json!({ "ok": false, "reason": reason })
 }
 
+/// Whether the page is at chat `want` (None: a new chat) and has drawn it.
+fn at_chat(now: &Value, want: Option<&str>) -> bool {
+    now["ready"] == true
+        && now["chatId"].as_str() == want
+        && (now["questions"].as_u64() > Some(0)) == want.is_some()
+}
+
+/// Opens a chat and waits until the page shows it, so the next message can't land in the old one.
+async fn open(app: &AppHandle, id: Option<&str>) -> Result<Value, String> {
+    let op = if id.is_some() {
+        "open_chat"
+    } else {
+        "new_chat"
+    };
+    if !ok(&step(app, op, id.unwrap_or_default()).await?) {
+        // Not in Google's list (or the list isn't there): load its address instead.
+        let wv = app
+            .get_webview(LABEL)
+            .ok_or("The Gemini page isn't open.")?;
+        wv.navigate(super::chat_url(id)?)
+            .map_err(|e| e.to_string())?;
+    }
+    for _ in 0..60 {
+        pause().await;
+        // A page that is still loading answers with an error, which just means "not yet".
+        if step(app, "count", "")
+            .await
+            .is_ok_and(|now| at_chat(&now, id))
+        {
+            return Ok(done());
+        }
+    }
+    Ok(failed("changed"))
+}
+
 /// Types the message, presses Send once and waits until the page shows it. If the page doesn't
-/// take it, Google's box is emptied again, so the owner's next try can't send it twice.
-async fn send(app: &AppHandle, text: &str) -> Result<Value, String> {
+/// take it, Google's box is emptied again, so the owner's next try can't send it twice. `chat` is
+/// the chat the owner sees in Central; the message is refused when the page is at another one.
+async fn send(app: &AppHandle, text: &str, chat: Option<&str>) -> Result<Value, String> {
     let before = step(app, "count", "").await?;
+    if before["onGemini"] != true || before["chatId"].as_str() != chat {
+        return Ok(failed("moved"));
+    }
     if before["dialog"].is_string() {
         return Ok(failed("dialog"));
     }
@@ -165,12 +204,14 @@ pub async fn gemini_web_read(app: AppHandle) -> Result<Value, String> {
     crate::guard::answered(async move { step(&app, "read", "").await }).await
 }
 
-/// One thing the owner did in Central's Gemini chat. `value` is the message, chat id or mode id.
+/// One thing the owner did in Central's Gemini chat. `value` is the message, chat id or mode id;
+/// `chat` is the chat a message is for (none: a new one).
 #[tauri::command]
 pub async fn gemini_web_act(
     app: AppHandle,
     action: String,
     value: Option<String>,
+    chat: Option<String>,
 ) -> Result<Value, String> {
     crate::guard::answered(async move {
         let value = value.unwrap_or_default();
@@ -183,32 +224,15 @@ pub async fn gemini_web_act(
         match action.as_str() {
             "send" if value.trim().is_empty() => Err("The message is empty.".into()),
             "send" if value.len() > MAX_MESSAGE => Ok(failed("too_long")),
-            "send" => send(&app, &value).await,
+            "send" => send(&app, &value, chat.as_deref()).await,
             "retry" => retry(&app).await,
             "older" => older(&app).await,
             "modes" => modes(&app, None).await,
             "set_mode" => modes(&app, Some(&value)).await,
             "show_chats" => Ok(json!({ "ok": ok(&step(&app, "show_chats", "").await?) })),
-            "new_chat" | "open_chat" => {
-                let id = (action == "open_chat").then_some(value.as_str());
-                if id.is_some_and(|i| !valid_id(i)) {
-                    return Err("That isn't a Gemini chat.".into());
-                }
-                let op = if id.is_some() {
-                    "open_chat"
-                } else {
-                    "new_chat"
-                };
-                if !ok(&step(&app, op, &value).await?) {
-                    // Not in Google's list (or the list isn't there): load its address instead.
-                    let wv = app
-                        .get_webview(LABEL)
-                        .ok_or("The Gemini page isn't open.")?;
-                    wv.navigate(super::chat_url(id)?)
-                        .map_err(|e| e.to_string())?;
-                }
-                Ok(done())
-            }
+            "new_chat" => open(&app, None).await,
+            "open_chat" if !valid_id(&value) => Err("That isn't a Gemini chat.".into()),
+            "open_chat" => open(&app, Some(&value)).await,
             other => Err(format!("Unknown action: {other}.")),
         }
     })
@@ -224,6 +248,20 @@ mod tests {
         let js = script("type", "\"); alert(1); (\"\n");
         assert!(js.ends_with(r#"("type", "\"); alert(1); (\"\n")"#), "{js}");
         assert!(js.starts_with('('));
+    }
+
+    #[test]
+    fn a_chat_counts_as_open_only_once_it_is_drawn() {
+        let page = |id: Value, n: u64| json!({ "ready": true, "chatId": id, "questions": n });
+        assert!(at_chat(&page(json!("aaaaaaaa"), 3), Some("aaaaaaaa")));
+        assert!(!at_chat(&page(json!("aaaaaaaa"), 0), Some("aaaaaaaa")));
+        assert!(!at_chat(&page(json!("bbbbbbbb"), 3), Some("aaaaaaaa")));
+        assert!(at_chat(&page(Value::Null, 0), None));
+        assert!(
+            !at_chat(&page(Value::Null, 3), None),
+            "the old chat is still drawn"
+        );
+        assert!(!at_chat(&json!({ "onGemini": false }), None));
     }
 
     #[test]

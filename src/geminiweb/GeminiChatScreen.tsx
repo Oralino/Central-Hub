@@ -143,7 +143,7 @@ export default function GeminiChatScreen({
               </div>
             </Card>
             {draft.length > 0 && (
-              <div className="w-full max-w-md rounded-xl border border-line bg-surface-card p-3">
+              <div className="w-full max-w-md rounded-xl border border-line bg-surface-card p-3 focus-within:border-accent focus-within:shadow-focus">
                 <p className="mb-1.5 text-[11px] font-medium text-text-muted">Your unsent message</p>
                 <textarea
                   readOnly

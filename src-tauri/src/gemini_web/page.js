@@ -70,7 +70,7 @@
   function cell(n) {
     // A bar inside code would end the cell; elsewhere `plain` has escaped it already.
     const text = blocks(n).join(" ").replace(/\s*\n\s*/g, " ");
-    return text.replace(/(^|[^\\])\|/g, "$1\\|").trim();
+    return text.replace(/(?<!\\)\|/g, "\\|").trim();
   }
 
   function table(n) {
@@ -219,8 +219,14 @@
       return { ok: squash(box.textContent || "") === squash(arg || "") };
     },
     press_send: () => ({ ok: click(SEND) }),
-    /** Whether the page took the message: one more question than before. */
-    count: () => ({ questions: all("user-query").length, dialog: dialog() }),
+    /** Which chat is open and how far it is: tells whether the page took a message or changed chat. */
+    count: () => ({
+      onGemini: true,
+      chatId: chatId(),
+      ready: !!one(BOX),
+      questions: all("user-query").length,
+      dialog: dialog(),
+    }),
     /** Google adds the exchanges before the shown ones when its chat is scrolled to the top. */
     older() {
       const box = one("infinite-scroller.chat-history");

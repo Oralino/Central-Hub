@@ -32,15 +32,18 @@ export interface GeminiActResult {
 
 export const geminiWebApi = {
   /** `chat` is the chat a page that isn't open yet starts in. */
-  open: (r: WebRect, visible: boolean, chat: string | null) =>
-    invoke<void>("gemini_web_open", { x: r.x, y: r.y, w: r.w, h: r.h, visible, chat }),
+  open: (r: WebRect, visible: boolean, chat: string | null, visit: number) =>
+    invoke<void>("gemini_web_open", { x: r.x, y: r.y, w: r.w, h: r.h, visible, chat, visit }),
   bounds: (r: WebRect, visible: boolean) =>
     invoke<void>("gemini_web_bounds", { x: r.x, y: r.y, w: r.w, h: r.h, visible }),
   go: (action: GeminiWebAction) => invoke<void>("gemini_web_go", { action }),
   read: () => invoke<GeminiPage>("gemini_web_read"),
-  act: (action: GeminiAct, value?: string) => invoke<GeminiActResult>("gemini_web_act", { action, value }),
+  /** `chat` is the chat a message is for; null for a new one. */
+  act: (action: GeminiAct, value?: string, chat?: string | null) =>
+    invoke<GeminiActResult>("gemini_web_act", { action, value, chat }),
   openExternal: () => invoke<void>("gemini_web_open_external"),
-  close: () => invoke<void>("gemini_web_close"),
+  /** Ignored when the owner has started a later visit meanwhile. */
+  close: (visit: number) => invoke<void>("gemini_web_close", { visit }),
   onState: (cb: (s: GeminiWebState) => void): Promise<UnlistenFn> =>
     listen<GeminiWebState>("gemini-web://state", (e) => cb(e.payload)),
 };
