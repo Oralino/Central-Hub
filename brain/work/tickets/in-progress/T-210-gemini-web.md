@@ -9,6 +9,10 @@
 Add an embedded `gemini.google.com` view under a "From Google" section in the sidebar so the owner can use their separate consumer Gemini web quota inside Central without spending Antigravity quota. Mockup approved by the owner with Option B (separate "From Google" sidebar section): [gemini-web-proposal.html](../../../design/mockups/gemini-web-proposal.html).
 
 ## Decision
+- **Central's own chat on top of Google's page** (owner, 2026-12-28, mockup [gemini-chat-native.html](../../../design/mockups/gemini-chat-native.html)): the owner types and reads in Central; `page.js` reads Google's page and passes on what they do. Google's page stays one click away ("Show Google's page"). The owner accepted the risk that Google's terms forbid automated access against its `robots.txt` and that a page redesign can break it. Rejected: the official Gemini API, which doesn't use the web quota.
+- **Limits that follow from it**: a message leaves only on the owner's Send or Enter, only to the chat on screen, and is never retried by itself; no agent tool reaches the page; no chat is stored in Central.
+- **The page is parked outside the window, not hidden**: a hidden webview pauses Google's animations, and then a finished reply never gets its "Redo" button.
+- **Not drawn by Central in this version**: uploads, generated images and other rich items (a line points to Google's page), and formulas (shown as LaTeX source).
 - **Isolated WebView2 child webview (`src-tauri/src/gemini_web/mod.rs`), matching `claude_web/`**: own profile folder (`<app data>/gemini-web-profile`), kept out of `BrowserState` so agents cannot see or drive the owner's Google session. No Tauri IPC, no cookie extraction, no downloads, navigation restricted to Gemini and Google auth hosts (unit-tested); external links open in the default browser.
 - **Separate "From Google" sidebar box (Option B, approved by owner 2026-12-28)**: sits below "From Claude" with a `Gemini` item (`sparkle` icon).
 - **Toolbar and fallback states**: Back, Forward, Reload, address pill, New chat (`gemini.google.com/app`), and Open in browser. Shows a hub-drawn sign-in card on `accounts.google.com` and a fallback card if Google redirects to `/signin/rejected` or `/v3/signin/rejected`. Hides whenever a hub overlay (dialog, menu, listbox, popover, toast) opens and closes 400 ms after unmounting to stay within the 200 MB idle RAM budget.
@@ -21,7 +25,18 @@ Branch `feat/T-210-gemini-web`.
 - UI and tests: `src/geminiweb/{api.ts,urls.ts,GeminiWebView.tsx}`, `src/components/Sidebar.tsx`, `src/App.tsx`, `tests/geminiweb/urls.test.ts`.
 - Mockup and docs: `brain/design/mockups/gemini-web-proposal.{html,png}`, `brain/design/DESIGN.md`, `brain/engineering/ARCHITECTURE.md`, `brain/work/TASKS.md`.
 
+- Native chat: `src-tauri/src/gemini_web/{page.js,chat.rs,mod.rs}`, `src/geminiweb/{chat.ts,useGeminiChat.ts,GeminiChatScreen.tsx,GeminiTranscript.tsx,GeminiComposer.tsx,GeminiWebView.tsx,api.ts}`, `src/App.tsx`, `tests/geminiweb/{page,chat}.test.ts`.
+
 ## Verification
+### Native chat (2026-12-28)
+- Checks: typecheck, lint, format, build, 259 unit tests, `cargo fmt --check`, clippy, `cargo test` (1,241 passed).
+- Dev app, signed out in a throwaway browser folder: sending with real typing, streaming, table, code and formula, model list, Try again, Stop, a message with line breaks and HTML-like text, Continue in a Central chat, a Google dialog blocking a send (nothing sent, message kept), a missing message box ("Gemini's page has changed", message kept), leaving during a reply (the page closes when it ends).
+- Dev app, signed in, chats opened read-only and nothing of them printed: chat list, opening three chats, Load older messages (10 to 20 to 21, place kept), returning to the same chat, picking a model and back. Two short test messages went to two new chats ("Central Test Response" and one more), with the owner's offer to test signed in.
+- Narrow (960 x 640, emulated) and light theme: header fixed to fit. Idle: about 2% of one core and 400 MB while the view is open, freed on leaving.
+- Review: QA and Reviewer (Gemini Hydrogen, `hub-407e338b1d9f`, follow-up `hub-e9d32cbd67cb`). Fixed: a message sent right after switching chats could reach the previous chat; a late close could close a page just reopened; a missing focus ring; `||` in table code. Skipped: message keys (one extra redraw). Both bugs retested in the dev app.
+- Not tested: signing in from Central's card through to the end, dictation, a chat with images or files, Gemini's usage-limit message.
+
+### Web view (first part)
 - Checks: `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test` (including new `tests/geminiweb/urls.test.ts`), `npm run build`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (1,237 passed, 0 failed, including 3 new `gemini_web` host-allowlist tests and `phone::policy::tests::every_command_has_a_phone_decision`).
 - Dev app (`npm run dev:debug` + `scripts/cdp/cdp.mjs`):
   - Verified "From Google" sidebar section appears below "From Claude" with `Gemini`.
