@@ -1284,19 +1284,41 @@ export function useRunningChatKeys(): ReadonlySet<string> {
 
 const MODE_KEY = "hub.chatPermission";
 
-/** The owner's last permission choice for a chat; "acceptEdits" by default. */
+const MODES: readonly PermissionMode[] = ["auto", "ask", "acceptEdits", "plan", "fullAccess"];
+
+/** Once per device: chats saved on the old default, Accept edits, move to Auto (T-209). */
+function moveOldDefaultToAuto() {
+  const done = `${MODE_KEY}.auto`;
+  if (localStorage.getItem(done)) return;
+  const all = JSON.parse(localStorage.getItem(MODE_KEY) ?? "{}") as Record<string, PermissionMode>;
+  const kept = Object.entries(all).filter(([, mode]) => mode !== "acceptEdits");
+  localStorage.setItem(MODE_KEY, JSON.stringify(Object.fromEntries(kept)));
+  localStorage.setItem(done, "1");
+}
+
+/** The owner's last permission choice for a chat; "auto" by default (owner, 2026-12-28). */
 export function savedMode(chat: ChatRef): PermissionMode {
   try {
+    moveOldDefaultToAuto();
     const all = JSON.parse(localStorage.getItem(MODE_KEY) ?? "{}") as Record<string, PermissionMode>;
     const m = all[chatKey(chat)];
-    return m === "ask" || m === "plan" || m === "acceptEdits" || m === "fullAccess" ? m : "acceptEdits";
+    return m && MODES.includes(m) ? m : "auto";
   } catch {
-    return "acceptEdits";
+    return "auto";
   }
+}
+
+/** "Allow and switch to Auto" was picked on a card of this chat (T-209): its running reply counts as on
+ * Auto and its next message runs there. Called by the approvals store. */
+export function chatSwitchedToAuto(chat: ChatRef) {
+  saveMode(chat, "auto");
+  const key = chatKey(chat);
+  if (chats.has(key)) update(key, (c) => ({ ...c, runMode: "auto" }));
 }
 
 export function saveMode(chat: ChatRef, mode: PermissionMode) {
   try {
+    moveOldDefaultToAuto();
     const all = JSON.parse(localStorage.getItem(MODE_KEY) ?? "{}") as Record<string, PermissionMode>;
     all[chatKey(chat)] = mode;
     localStorage.setItem(MODE_KEY, JSON.stringify(all));

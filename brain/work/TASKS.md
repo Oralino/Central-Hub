@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-209 Auto permission mode, the default for every chat](tickets/in-progress/T-209-auto-permission-mode.md): safe work runs without asking, and the team follows the chat
 - [T-207 The agent's messages move into the steps while a reply runs](tickets/in-progress/T-207-messages-stay-put.md): messages keep their place, with one line of work between them
 
 - [T-208 The phone's chat jumps to the top, scrolls sideways and forgets the task list](tickets/in-progress/T-208-phone-chat-position.md): the chat stays at its newest message, and the files tab no longer covers the tasks

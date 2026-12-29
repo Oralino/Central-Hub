@@ -1041,3 +1041,42 @@ fn an_antigravity_request_names_its_agent_and_another_folder_is_once_only() {
     b.answer(&id, Answer::Deny { reason: None }).unwrap();
     assert!(matches!(h.join().unwrap(), Decision::Deny { .. }));
 }
+
+#[test]
+fn on_auto_the_safe_list_passes_and_the_rest_asks() {
+    let (b, _) = broker();
+    let s = b.open_session(chat("c1"), cwd()).unwrap();
+    b.offer_auto(&s.id);
+    b.set_auto(&s.id);
+    assert!(b.request(&s.id, "Bash", bash("npm test")).id().is_none());
+    let (id, h) = ask(&b, &s.id, "Bash", bash("git push --force"));
+    assert!(!b.pending()[0].can_switch_auto, "it is on Auto already");
+    assert!(b.answer(&id, Answer::AllowSwitchAuto).is_err());
+    b.answer(&id, Answer::Deny { reason: None }).unwrap();
+    assert!(matches!(h.join().unwrap(), Decision::Deny { .. }));
+}
+
+#[test]
+fn allow_and_switch_to_auto_answers_the_safe_requests_of_that_run_only() {
+    let (b, _) = broker();
+    let s = b.open_session(chat("c1"), cwd()).unwrap();
+    let other = b.open_session(chat("c2"), cwd()).unwrap();
+    b.offer_auto(&s.id);
+    let (first, first_h) = ask(&b, &s.id, "Bash", bash("npm install"));
+    let (_, safe_h) = ask(&b, &s.id, "Bash", bash("npm test"));
+    let (risky, risky_h) = ask(&b, &s.id, "Bash", bash("git push"));
+    let (elsewhere, other_h) = ask(&b, &other.id, "Bash", bash("npm test"));
+    assert!(
+        b.answer(&elsewhere, Answer::AllowSwitchAuto).is_err(),
+        "not offered there"
+    );
+    b.answer(&first, Answer::AllowSwitchAuto).unwrap();
+    assert!(matches!(first_h.join().unwrap(), Decision::Allow { .. }));
+    assert!(matches!(safe_h.join().unwrap(), Decision::Allow { .. }));
+    let left: Vec<String> = b.pending().into_iter().map(|r| r.id).collect();
+    assert_eq!(left, vec![risky, elsewhere]);
+    assert!(b.request(&s.id, "Bash", bash("git status")).id().is_none());
+    b.cancel_session(&s.id);
+    b.cancel_session(&other.id);
+    let _ = (risky_h.join(), other_h.join());
+}

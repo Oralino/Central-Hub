@@ -39,6 +39,22 @@ export function ChatLimits({
       </Answer>
       <section>
         <SectionHeader title="In every chat" className="mb-2" />
+        <Row
+          title="What members may do without asking"
+          hint="Same as the chat: a chat on Auto gives its writers Auto. Reviewers and QA stay read only."
+        >
+          <Segmented
+            size="sm"
+            aria-label="What members may do without asking"
+            value={value.permissions}
+            onChange={(permissions) => onChange({ permissions })}
+            options={[
+              { value: "chat", label: "Same as the chat" },
+              { value: "auto", label: "Auto" },
+              { value: "acceptEdits", label: "Accept edits" },
+            ]}
+          />
+        </Row>
         <Row title="Working at once" hint="Up to 8. Others wait their turn. Local models run one at a time.">
           <NumberField
             label="Working at once"

@@ -71,6 +71,7 @@ fn build(
     ];
     match mode {
         PermissionMode::Ask => {}
+        PermissionMode::Auto => args.push("--mode=auto".into()),
         PermissionMode::AcceptEdits => args.push("--mode=accept-edits".into()),
         PermissionMode::Plan => args.push("--mode=plan".into()),
         PermissionMode::FullAccess => args.push("--dangerously-skip-permissions".into()),

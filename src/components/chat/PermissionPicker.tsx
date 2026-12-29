@@ -1,18 +1,24 @@
 // The chat box's permission menu. Used by ChatView.
 import { type PermissionMode } from "../../chats/api";
 import { TOP_ROW } from "../composer/fitRow";
-import { Menu, MenuButton, MenuItem, MenuNote, MenuSeparator } from "../../ui";
+import { Badge, Menu, MenuButton, MenuItem, MenuNote, MenuSeparator } from "../../ui";
 
 /** `short` is the one-word form the chat box uses when it is tight, before it shows only the icon. */
 const MODES: { mode: PermissionMode; label: string; short: string; hint: string }[] = [
-  { mode: "ask", label: "Ask every time", short: "Ask", hint: "Asks you before each edit and risky command" },
-  { mode: "acceptEdits", label: "Accept edits", short: "Edits", hint: "File edits yes, risky commands ask you" },
+  {
+    mode: "auto",
+    label: "Auto",
+    short: "Auto",
+    hint: "Edits and safe commands run. Asks only before risky ones",
+  },
+  { mode: "acceptEdits", label: "Accept edits", short: "Edits", hint: "Edits run. Asks before commands" },
+  { mode: "ask", label: "Ask every time", short: "Ask", hint: "Asks before each edit and command" },
   { mode: "plan", label: "Plan only", short: "Plan", hint: "Reads and plans, changes nothing" },
-  { mode: "fullAccess", label: "Full access", short: "Full", hint: "Edits and runs any command without asking" },
+  { mode: "fullAccess", label: "Full access", short: "Full", hint: "Runs everything, nothing is checked" },
 ];
 
 export function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onChange: (m: PermissionMode) => void }) {
-  const current = MODES.find((m) => m.mode === mode) ?? MODES[1];
+  const current = MODES.find((m) => m.mode === mode) ?? MODES[0];
   return (
     <Menu
       label="Permissions"
@@ -36,7 +42,14 @@ export function PermissionPicker({ mode, onChange }: { mode: PermissionMode; onC
         <span key={m.mode} className="contents">
           {m.mode === "fullAccess" && <MenuSeparator />}
           <MenuItem checked={m.mode === mode} description={m.hint} onSelect={() => onChange(m.mode)}>
-            {m.label}
+            {m.mode === "auto" ? (
+              <span className="flex items-center gap-2">
+                {m.label}
+                <Badge>Recommended</Badge>
+              </span>
+            ) : (
+              m.label
+            )}
           </MenuItem>
         </span>
       ))}

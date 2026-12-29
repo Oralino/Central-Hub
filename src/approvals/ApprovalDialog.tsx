@@ -80,13 +80,14 @@ export function ApprovalDialog({
       if (key === "n") denyRef.current();
       else if (key === "y") void sendRef.current(plan ? { kind: "approvePlanAcceptEdits" } : { kind: "allowOnce" });
       else if (key === "s" && plan) void sendRef.current({ kind: "allowOnce" });
+      else if (key === "a" && request.canSwitchAuto) void sendRef.current({ kind: "allowSwitchAuto" });
       else if (key === "a" && !plan && request.rule) void sendRef.current({ kind: "allowAlways" });
       else return;
       e.preventDefault();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [plan, request.rule]);
+  }, [plan, request.rule, request.canSwitchAuto]);
 
   const rel = relativePath(request.target, request.cwd);
   const who = isJob && request.source.kind === "job" ? request.source.role : (request.asker ?? request.agent);
@@ -150,7 +151,18 @@ export function ApprovalDialog({
               <Button size="sm" icon="x" shortcut="N" onClick={deny} disabled={busy} data-autofocus>
                 Deny
               </Button>
-              {request.rule && (
+              {request.canSwitchAuto && (
+                <Button
+                  size="sm"
+                  icon="shield"
+                  shortcut="A"
+                  onClick={() => void send({ kind: "allowSwitchAuto" })}
+                  disabled={busy}
+                >
+                  Allow and switch to Auto
+                </Button>
+              )}
+              {!request.canSwitchAuto && request.rule && (
                 <Button
                   size="sm"
                   icon="shield"

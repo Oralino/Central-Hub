@@ -149,6 +149,7 @@ fn request(id: &str, source: ApprovalSource) -> ApprovalRequest {
         target: "git push".into(),
         rule: None,
         rule_blocked: None,
+        can_switch_auto: false,
         created_at_ms: 5_000,
         expires_at_ms: None,
     }

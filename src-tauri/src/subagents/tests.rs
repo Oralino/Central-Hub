@@ -2118,3 +2118,20 @@ fn an_answer_given_before_the_request_to_wrap_up_stays_the_answer() {
         "{out}"
     );
 }
+
+#[test]
+fn writers_follow_the_chat_unless_the_roster_says_otherwise() {
+    use crate::providers::PermissionMode::{AcceptEdits, Ask, Auto, FullAccess, Plan};
+    use crate::store::model::MemberPermissions as Set;
+    for chat in [Auto, FullAccess, AcceptEdits, Ask] {
+        for set in [Set::Chat, Set::Auto, Set::AcceptEdits] {
+            assert_eq!(member_mode(false, chat, set), Plan, "readers never write");
+        }
+        assert_eq!(member_mode(true, chat, Set::Auto), Auto);
+        assert_eq!(member_mode(true, chat, Set::AcceptEdits), AcceptEdits);
+    }
+    assert_eq!(member_mode(true, Auto, Set::Chat), Auto);
+    assert_eq!(member_mode(true, FullAccess, Set::Chat), FullAccess);
+    assert_eq!(member_mode(true, AcceptEdits, Set::Chat), AcceptEdits);
+    assert_eq!(member_mode(true, Ask, Set::Chat), AcceptEdits);
+}

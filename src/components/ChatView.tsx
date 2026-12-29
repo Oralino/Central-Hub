@@ -188,7 +188,7 @@ export default function ChatView({
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [mode, setMode] = useState<PermissionMode>("acceptEdits");
+  const [mode, setMode] = useState<PermissionMode>("auto");
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const pendingKeyRef = useRef<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -527,7 +527,8 @@ export default function ChatView({
     setSwitchCarry(appSettings?.switchCarry ?? "handoff");
     pendingKeyRef.current = null;
     setPendingKey(null);
-    if (chat) setMode(savedMode(chat));
+    // A new chat starts on Auto, not on the mode of the chat that was open before (T-209).
+    setMode(chat ? savedMode(chat) : "auto");
     // Only reset per-chat UI state when switching to a different chat key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentChatKey]);
@@ -1751,7 +1752,7 @@ ${d}`
               onChoose={chooseBudget}
             />
             <QuestionCards chatId={chat.id} />
-            <ApprovalCards chatId={chat.id} />
+            <ApprovalCards chatId={chat.id} onSwitchAuto={() => setMode("auto")} />
             {live.run && <WorkingIndicator startedAt={live.run.startedAt} runId={live.run.id} waiting={asked} />}
             <TimedOutLines
               chatId={chat.id}
@@ -1786,7 +1787,7 @@ ${d}`
               onViewHandoff={setViewHandoff}
             />
             <QuestionCards chatId={null} />
-            <ApprovalCards chatId={null} />
+            <ApprovalCards chatId={null} onSwitchAuto={() => setMode("auto")} />
             {live.run && <WorkingIndicator startedAt={live.run.startedAt} runId={live.run.id} waiting={asked} />}
             <TimedOutLines
               chatId={null}

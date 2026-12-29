@@ -85,7 +85,7 @@ fn request(id: impl Into<Value>, method: &str, params: Value) -> String {
 fn sandbox(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask | PermissionMode::Plan => "read-only",
-        PermissionMode::AcceptEdits => "workspace-write",
+        PermissionMode::Auto | PermissionMode::AcceptEdits => "workspace-write",
         PermissionMode::FullAccess => "danger-full-access",
     }
 }
@@ -368,7 +368,7 @@ impl Parser {
     }
 
     /// The thread's options, the same on start and resume: the sandbox follows the mode, the
-    /// hub never stops to ask (as T-108's `approval_policy="never"`), and credential-named
+    /// hub never stops to ask, except Codex's own reviewer in Auto (as T-108's `approval_policy="never"`), and credential-named
     /// variables stay out of the agent's commands.
     fn thread_params(&self) -> Value {
         let mut p = json!({
@@ -381,6 +381,11 @@ impl Parser {
                 crate::chats::next_prompt::enabled(),
             ),
         });
+        if self.mode == PermissionMode::Auto {
+            // What the sandbox stops goes to Codex's own reviewer, which allows or declines it (T-209).
+            p["approvalPolicy"] = json!("on-request");
+            p["approvalsReviewer"] = json!("auto_review");
+        }
         if let Some(m) = &self.model {
             p["model"] = json!(m);
         }
@@ -1664,6 +1669,29 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn only_auto_uses_codex_own_reviewer() {
+        let start = |mode| {
+            let mut p = Parser::new(
+                Open::New,
+                Path::new("C:\\w"),
+                None,
+                None,
+                mode,
+                (0, 0, 0),
+                "Hi",
+            );
+            writes(&p.line(INIT_OK))[1]["params"].clone()
+        };
+        let auto = start(PermissionMode::Auto);
+        assert_eq!(auto["sandbox"], "workspace-write");
+        assert_eq!(auto["approvalPolicy"], "on-request");
+        assert_eq!(auto["approvalsReviewer"], "auto_review");
+        let edits = start(PermissionMode::AcceptEdits);
+        assert_eq!(edits["approvalPolicy"], "never");
+        assert!(edits.get("approvalsReviewer").is_none());
     }
 
     #[test]

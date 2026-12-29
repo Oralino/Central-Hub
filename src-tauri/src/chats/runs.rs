@@ -622,6 +622,21 @@ impl ChatRuns {
         Some(format!("{}:{chat_id}", tool.as_str()?))
     }
 
+    /// Marks the running reply of `chat_id` as on Auto, after "Allow and switch to Auto" (T-209), and
+    /// returns its run ids. Called by `approvals::answer_approval`.
+    pub fn switch_to_auto(&self, chat_id: &str) -> Vec<String> {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values_mut()
+            .filter(|r| r.chat_id == chat_id)
+            .map(|r| {
+                r.mode = PermissionMode::Auto;
+                r.run_id.clone()
+            })
+            .collect()
+    }
+
     /// True if any in-flight run belongs to `(tool, chat_id)`.
     pub fn is_chat_running(&self, tool: Tool, chat_id: &str) -> bool {
         self.runs
@@ -947,6 +962,10 @@ pub fn plan_run(
             )?;
             let session_file =
                 crate::providers::tasks::find_claude_session(&roots.home, &cwd, &chat.id);
+            let mode = match backend {
+                Some(_) => mode.without_own_checker(),
+                None => mode,
+            };
             let mut cmd = claude_cli::command(exe, &chat.id, cwd, prompt, mode);
             // Turn on Claude Code's task tools, which headless runs leave out (T-048).
             claude_cli::add_chat_tools(&mut cmd);
@@ -1259,16 +1278,19 @@ fn cli_start_with_budget(
     let all_approvals = matches!(tool, Tool::ClaudeCode | Tool::Antigravity)
         .then(|| app.state::<Approvals>().inner().clone());
     // A chat sent in Plan or Full access has left the modes that ask: its saved "Allow for this
-    // chat" rules go, so choosing Ask again later starts from nothing (T-065). Accept edits also
-    // asks (T-089), so it keeps them.
-    if !matches!(mode, PermissionMode::Ask | PermissionMode::AcceptEdits)
-        && let (Some(a), Some(id)) = (&all_approvals, &chat_id)
+    // chat" rules go, so choosing Ask again later starts from nothing (T-065). Accept edits and Auto
+    // also ask (T-089, T-209), so they keep them.
+    if !matches!(
+        mode,
+        PermissionMode::Ask | PermissionMode::AcceptEdits | PermissionMode::Auto
+    ) && let (Some(a), Some(id)) = (&all_approvals, &chat_id)
     {
         a.broker().forget_chat_rules(id);
     }
     // Every Claude Code chat gets the approval server: in Accept edits it carries what the CLI
     // would ask about, in Full access only the agent's questions (cards).
     let approvals = all_approvals;
+    let can_switch = matches!(mode, PermissionMode::Ask | PermissionMode::AcceptEdits);
     let new_chat_app = chat_id.is_none().then(|| app.clone());
     let subagents = app.state::<crate::subagents::Subagents>().inner().clone();
     move |run_id: &str| {
@@ -1329,6 +1351,9 @@ fn cli_start_with_budget(
                     model: None,
                 };
                 let session = a.open_acp(source, &cmd.cwd.clone(), None)?;
+                if can_switch {
+                    session.offer_auto();
+                }
                 session
                     .start_acp(cmd, parser, Limits::default())
                     .map_err(failed)
@@ -1343,9 +1368,15 @@ fn cli_start_with_budget(
                     &cwd,
                     None,
                 )?;
+                if can_switch {
+                    session.offer_auto();
+                }
+                if mode == PermissionMode::Auto && local.is_some() {
+                    session.use_safe_list();
+                }
                 if claude_cli::asks_owner(mode) {
                     session.arm(&mut cmd, mode);
-                } else if mode == PermissionMode::AcceptEdits {
+                } else if matches!(mode, PermissionMode::AcceptEdits | PermissionMode::Auto) {
                     // Edits go through; anything else the CLI would ask about asks the owner (T-089).
                     session.arm_asking(&mut cmd);
                 } else {
@@ -3137,6 +3168,7 @@ pub fn plan_new_local(
     let backend = Backend::from_source(source).ok_or("Pick a model from the list.")?;
     let exe = claude_exe
         .ok_or("Claude Code isn't installed where the hub can find it (claude.exe on PATH).")?;
+    let mode = mode.without_own_checker();
     let mut cmd = claude_cli::new_command(exe, cwd, prompt, mode, model, None);
     claude_cli::add_chat_tools(&mut cmd);
     claude_backend::apply(&mut cmd, backend, store, Some(model))?;

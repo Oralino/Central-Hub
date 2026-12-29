@@ -183,7 +183,8 @@ fn normalize_program_key(program: &str) -> String {
     lower
 }
 
-fn validate_git_args(args: &[String]) -> Result<(), SandboxError> {
+/// Also used by `approvals::safe` (T-209).
+pub(crate) fn validate_git_args(args: &[String]) -> Result<(), SandboxError> {
     let Some(first) = args.first() else {
         return Err(SandboxError::CommandNotAllowed(
             "git requires an allowlisted subcommand".into(),

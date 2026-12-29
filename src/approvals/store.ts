@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./client";
 import type { ApprovalAnswer, ApprovalRequest, ApprovalResolved } from "./api";
+import { chatSwitchedToAuto } from "../chats/liveRuns";
 import { MOCK_STATES, mockState, type MockState } from "./devMock";
 
 /** A request nobody answered in time. `devRetryBlocked` is set only by dev mocks, to show the
@@ -21,7 +22,7 @@ export interface QuestionRecord {
 /** A permission request the owner answered from its card in the chat: kept as a quiet line. */
 export interface DecisionRecord {
   request: ApprovalRequest;
-  outcome: "allowedOnce" | "allowedRule" | "denied" | "planApproved" | "planKept";
+  outcome: "allowedOnce" | "allowedRule" | "allowedAuto" | "denied" | "planApproved" | "planKept";
   /** The note sent with a denial or a "keep planning". */
   note: string | null;
   /** When it was answered (ms), so a later run does not show it again. */
@@ -53,12 +54,18 @@ function set(next: ApprovalsSnapshot) {
   listeners.forEach((l) => l());
 }
 
+/** Requests that ended. The core can answer one (a switch to Auto answers several at once) before its
+ * "requested" event is out, and that late event must not bring it back (T-209). */
+const ended = new Set<string>();
+
 function add(r: ApprovalRequest) {
-  if (snapshot.pending.some((p) => p.id === r.id)) return;
+  if (ended.has(r.id) || snapshot.pending.some((p) => p.id === r.id)) return;
   set({ ...snapshot, pending: [...snapshot.pending, r].sort((a, b) => a.createdAtMs - b.createdAtMs) });
 }
 
 function resolve(r: TimedOutItem) {
+  // Mocks reuse their ids.
+  if (!r.request.id.startsWith("mock-")) ended.add(r.request.id);
   const pending = snapshot.pending.filter((p) => p.id !== r.request.id);
   // A question that ends without an answer from its card (timeout) is recorded as a question
   // line, not as a denied tool request.
@@ -117,6 +124,19 @@ export async function answer(request: ApprovalRequest, a: ApprovalAnswer): Promi
     });
     return;
   }
+  // The other cards of that run no longer offer the switch it just made.
+  if (a.kind === "allowSwitchAuto" && request.source.kind === "chat") {
+    const { chatId } = request.source;
+    const sameRun = (r: ApprovalRequest) =>
+      r.source.kind === "chat" && r.source.chatId === chatId && r.asker === request.asker && r.cwd === request.cwd;
+    set({ ...snapshot, pending: snapshot.pending.map((r) => (sameRun(r) ? { ...r, canSwitchAuto: false } : r)) });
+  }
+  // A subagent's card moves only that subagent, so its chat keeps its mode (T-209).
+  if (a.kind === "allowSwitchAuto" && request.source.kind === "chat" && request.source.chatId && !request.asker)
+    chatSwitchedToAuto({
+      tool: request.agent === "Antigravity" ? "antigravity" : "claudeCode",
+      id: request.source.chatId,
+    });
   if (request.source.kind === "chat") {
     const plan = request.kind === "plan";
     const outcome: DecisionRecord["outcome"] =
@@ -128,7 +148,9 @@ export async function answer(request: ApprovalRequest, a: ApprovalAnswer): Promi
           ? "planApproved"
           : a.kind === "allowAlways"
             ? "allowedRule"
-            : "allowedOnce";
+            : a.kind === "allowSwitchAuto"
+              ? "allowedAuto"
+              : "allowedOnce";
     const record: DecisionRecord = {
       request,
       outcome,

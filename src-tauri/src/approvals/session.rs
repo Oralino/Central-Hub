@@ -39,6 +39,11 @@ impl ApprovalSession {
         }
     }
 
+    /// Names who asks on this run's cards, when it isn't the chat's own agent (T-209).
+    pub fn name_asker(&self, agent: &str, asker: &str) {
+        self.broker.set_asker(&self.id, agent, Some(asker.into()));
+    }
+
     /// The run's `--mcp-config` file (holds the token; deleted when the session ends).
     pub fn config_path(&self) -> &Path {
         self.config_path.as_deref().unwrap_or(Path::new(""))
@@ -70,6 +75,28 @@ impl ApprovalSession {
             MCP_TOOL_TIMEOUT_ENV.into(),
             self.broker.mcp_tool_timeout_ms().to_string(),
         ));
+    }
+
+    /// For a Claude Code subagent on Auto (T-209): what its checker leaves open goes to the owner, but
+    /// it gets no question or plan tools.
+    pub fn arm_commands(&self, cmd: &mut CliCommand) {
+        claude_cli::add_prompt_tool(cmd, self.config_path());
+        cmd.env.retain(|(k, _)| k != MCP_TOOL_TIMEOUT_ENV);
+        cmd.env.push((
+            MCP_TOOL_TIMEOUT_ENV.into(),
+            self.broker.mcp_tool_timeout_ms().to_string(),
+        ));
+    }
+
+    /// Central's own list answers what it knows is safe (`safe`), for a model whose tool has no
+    /// checker (T-209).
+    pub fn use_safe_list(&self) {
+        self.broker.set_auto(&self.id);
+    }
+
+    /// The cards of this run offer "Allow and switch to Auto" (T-209).
+    pub fn offer_auto(&self) {
+        self.broker.offer_auto(&self.id);
     }
 
     /// For a mode that never asks the owner: arms the same prompt tool, but only so the agent can
@@ -106,6 +133,22 @@ impl ApprovalSession {
         limits: Limits,
     ) -> std::io::Result<RunningTask> {
         let task = process::start_interactive_with_hold(
+            cmd,
+            parser,
+            limits,
+            Some(Arc::clone(&self.waiting)),
+        )?;
+        Ok(self.watch(task))
+    }
+
+    /// `start` for a Claude Code subagent, whose input stays open for messages (T-144, T-209).
+    pub fn start_steerable(
+        self,
+        cmd: CliCommand,
+        parser: LineParser,
+        limits: Limits,
+    ) -> std::io::Result<RunningTask> {
+        let task = process::start_steerable_with_hold(
             cmd,
             parser,
             limits,
