@@ -6,7 +6,8 @@ import { Badge, Button, Kbd, NavItem, SectionHeader, StatusDot, Wordmark } from 
 // Left sidebar (DESIGN.md v2 "Layout", mockups/02-chat.png): logo, new chat, nav, Claude's own pages,
 // projects with their chats, loose chats, settings. Projects and chats come from other tools' history
 // (ProjectsTree, T-009). Its width is set by dragging the right edge (SidebarResizer, T-022).
-export type View = "chat" | "jobs" | "needsyou" | "roster" | "extensions" | "usage" | "explore" | "claude-artifacts";
+export type View =
+  "chat" | "jobs" | "needsyou" | "roster" | "extensions" | "usage" | "explore" | "claude-artifacts" | "gemini";
 
 export default function Sidebar({
   view,
@@ -138,6 +139,12 @@ export default function Sidebar({
           current={view === "claude-artifacts"}
           onClick={() => onView("claude-artifacts")}
         />
+      </div>
+
+      {/* Google's own gemini.google.com chat (T-210), apart from Central's. */}
+      <div data-sidebar-box className="flex shrink-0 flex-col gap-px">
+        <SectionHeader title="From Google" className="px-1.5 pt-3 pb-1.5" />
+        <NavItem icon="sparkle" label="Gemini" current={view === "gemini"} onClick={() => onView("gemini")} />
       </div>
 
       <div data-sidebar-box className="flex min-h-0 flex-1 flex-col">

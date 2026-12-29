@@ -273,6 +273,7 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "browser_dev_cmd"
         | "browser_agent_pause" => PC_SCREEN,
         c if c.starts_with("claude_") => PC_SCREEN,
+        c if c.starts_with("gemini_web_") => PC_SCREEN,
 
         c if c.starts_with("phone_") => PHONES,
         _ => return None,

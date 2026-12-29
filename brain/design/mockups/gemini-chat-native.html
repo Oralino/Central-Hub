@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- Mockup (T-210): Gemini as a native Central chat. Google's page runs hidden behind it. Proposal, sample text only. -->
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central: Gemini chat (mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono Variable";src:url("../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:Newsreader;src:url("../../../node_modules/@fontsource/newsreader/files/newsreader-latin-400-normal.woff2") format("woff2")}
+:root{--sans:"Geist Variable","Segoe UI",system-ui,sans-serif;--mono:"Geist Mono Variable",Consolas,monospace;--voice:Newsreader,Georgia,serif}
+*{box-sizing:border-box;margin:0}
+body{background:var(--surface-sunk);color:var(--text);font:400 13px/20px var(--sans);padding:32px;width:1440px}
+.i{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+h1{font-size:20px;line-height:28px;font-weight:600}h2{font-size:15px;font-weight:600;margin:28px 0 2px}
+.lede,.cap{color:var(--text-secondary)}.cap{margin-bottom:12px}.sp{flex:1}
+.win{border:1px solid var(--line);border-radius:14px;background:var(--bg);overflow:hidden}
+.app{display:grid;grid-template-columns:220px 1fr 264px;height:800px;margin-top:20px}
+.side{border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:1px}
+.brand{font-weight:600;font-size:14px;padding:0 6px 12px}
+.nav{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:8px;color:var(--text-secondary)}.nav.on{background:var(--surface-raised);color:var(--text)}
+.sec{padding:14px 8px 6px;font-size:11px;font-weight:500;color:var(--text-muted)}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.head{height:52px;display:flex;align-items:center;gap:10px;padding:0 20px;border-bottom:1px solid var(--line);flex-shrink:0}.head b{font-size:15px;font-weight:600}
+.tag{height:20px;display:inline-flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line-strong);border-radius:999px;font-size:11px;color:var(--text-secondary);white-space:nowrap}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-raised);font-size:12px;font-weight:500;white-space:nowrap}
+.btn.pri{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}.btn.g{background:none;border-color:transparent;color:var(--text-secondary)}
+.talk{flex:1;min-height:0;padding:22px 24px;display:flex;flex-direction:column;gap:14px;width:100%;max-width:768px;margin:0 auto}
+.user{align-self:flex-end;max-width:80%;background:var(--surface-raised);border:1px solid var(--line);border-radius:14px 14px 4px 14px;padding:8px 14px;font-size:14px}
+.say{font:16px/26px var(--voice)}.say h3{font:600 14px/22px var(--sans);margin-bottom:6px}.say p+*{margin-top:10px}
+table{width:100%;border-collapse:collapse;font:13px/20px var(--sans);margin:10px 0;border:1px solid var(--line)}th,td{text-align:left;padding:6px 12px;border-bottom:1px solid var(--line)}th{font-weight:500;color:var(--text-tertiary);font-size:12px;background:var(--surface-card)}
+.code{border:1px solid var(--line);border-radius:10px;background:var(--surface-card);overflow:hidden}.code div{display:flex;align-items:center;padding:6px 12px;border-bottom:1px solid var(--line);font:11px/16px var(--mono);color:var(--text-muted)}.code pre{padding:10px 12px;font:12px/19px var(--mono)}
+.acts{display:flex;gap:2px;margin-left:-8px}
+.dock{padding:0 24px 18px;width:100%;max-width:768px;margin:0 auto}
+.comp{border:1px solid var(--line-strong);border-radius:14px;background:var(--surface-card);padding:12px;position:relative}
+.in{color:var(--text-muted);font-size:14px;padding:2px 4px 14px}.bar{display:flex;align-items:center;gap:4px}
+.ic{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;color:var(--text-secondary)}.ic.pri{background:var(--primary);color:var(--on-primary)}
+.foot{font-size:11px;color:var(--text-muted);text-align:center;padding-top:8px}
+.ctx{border-left:1px solid var(--line);padding:14px 12px;display:flex;flex-direction:column;gap:2px}
+.ctx .nav{height:32px}.ctx .nav span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.st{height:310px;display:flex;flex-direction:column;justify-content:flex-end}.st.mid{justify-content:center;align-items:center}
+.spin{width:12px;height:12px;border-radius:50%;border:1.6px solid var(--line-strong);border-top-color:var(--accent)}
+.live{display:flex;align-items:center;gap:8px;color:var(--text-tertiary);font-size:12px}
+.menu{position:absolute;right:52px;bottom:52px;width:270px;background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:12px;padding:6px;box-shadow:var(--shadow-overlay)}
+.mi{display:flex;gap:8px;padding:6px 10px;border-radius:8px}.mi .i{margin-top:3px}.mi.on{background:var(--surface-raised)}.mi b{display:block;font-weight:500}.mi small{font-size:12px;color:var(--text-muted)}.none{width:14px}
+.card{width:440px;border:1px solid var(--line);border-radius:12px;background:var(--surface-card);padding:20px;display:flex;flex-direction:column;gap:10px}.card b{font-size:15px;font-weight:600}.card p{color:var(--text-tertiary);font-size:12px;line-height:18px}.card div{display:flex;gap:8px}
+.warn{color:var(--warning)}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><symbol id="sparkle" viewBox="0 0 24 24"><path d="M12 3.5c.6 4.3 2.2 6.7 6.5 7.5-4.3.8-5.9 3.2-6.5 7.5-.6-4.3-2.2-6.7-6.5-7.5 4.300-.8 5.900-3.200 6.500-7.500z"/></symbol><symbol id="chat" viewBox="0 0 24 24"><path d="M4 5h16v11h-9.500L6 19.500V16H4z"/></symbol><symbol id="grid" viewBox="0 0 24 24"><path d="M4.500 4.500h6v6h-6zM13.500 4.500h6v6h-6zM4.500 13.500h6v6h-6zM13.500 13.500h6v6h-6z"/></symbol><symbol id="globe" viewBox="0 0 24 24"><path d="M12 20.500a8.500 8.500 0 1 0 0-17 8.500 8.500 0 0 0 0 17zM3.500 12h17M12 3.500c5 5 5 12 0 17M12 3.500c-5 5-5 12 0 17"/></symbol><symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="ext" viewBox="0 0 24 24"><path d="M13 5h6v6M19 5l-8 8M17 14v5H5V7h5"/></symbol><symbol id="copy" viewBox="0 0 24 24"><path d="M9 9h10v10H9zM5 15V5h10"/></symbol><symbol id="refresh" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-5M19 4v4h-4"/></symbol><symbol id="mic" viewBox="0 0 24 24"><path d="M12 14.500a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5.500a3 3 0 0 0 3 3zM6 11.500a6 6 0 0 0 12 0M12 17.500V21"/></symbol><symbol id="send" viewBox="0 0 24 24"><path d="M12 19V5.500M6.500 11 12 5.500 17.500 11"/></symbol><symbol id="stop" viewBox="0 0 24 24"><path d="M7.500 7.500h9v9h-9z"/></symbol><symbol id="down" viewBox="0 0 24 24"><path d="M6 9.500l6 6 6-6"/></symbol><symbol id="check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol><symbol id="alert" viewBox="0 0 24 24"><path d="M12 4 21 19.500H3zM12 10v4M12 17h.01"/></symbol></svg>
+
+<h1>Gemini as a Central chat</h1><p class="lede">You type and read in Central. Google's own page runs hidden behind it and does the sending, on your Gemini web quota.</p>
+
+<div class="win app">
+ <nav class="side"><div class="brand">Central</div>
+  <div class="nav"><svg class="i"><use href="#plus"/></svg>New chat</div><div class="nav"><svg class="i"><use href="#grid"/></svg>Jobs</div>
+  <div class="sec">From Claude</div><div class="nav"><svg class="i"><use href="#globe"/></svg>Explore</div><div class="nav"><svg class="i"><use href="#grid"/></svg>Claude artifacts</div>
+  <div class="sec">From Google</div><div class="nav on"><svg class="i"><use href="#sparkle"/></svg>Gemini</div>
+  <div class="sec">Projects</div><div class="nav"><svg class="i"><use href="#chat"/></svg>weather-app</div></nav>
+ <main class="main">
+  <div class="head"><b>Tea and coffee compared</b><span class="tag"><svg class="i" style="width:12px;height:12px"><use href="#sparkle"/></svg>Gemini web</span><span class="sp"></span><span class="btn g">Show Google's page</span><span class="btn"><svg class="i"><use href="#ext"/></svg>Open in browser</span></div>
+  <div class="talk"><div class="user">Compare tea and coffee in a small table, then print the winner in Python</div>
+   <div class="say"><h3>Tea and coffee</h3><p>Coffee has more caffeine per cup, and tea is easier to brew without equipment.</p>
+    <table><tr><th>Drink</th><th>Caffeine per cup</th><th>How it is made</th></tr><tr><td>Tea</td><td>15 to 70 mg</td><td>Steeped leaves</td></tr><tr><td style="border:0">Coffee</td><td style="border:0">80 to 100 mg</td><td style="border:0">Brewed ground beans</td></tr></table>
+    <div class="code"><div>python<span class="sp"></span><svg class="i"><use href="#copy"/></svg></div><pre>caffeine = {"tea": 40, "coffee": 90}
+print(max(caffeine, key=caffeine.get))</pre></div></div>
+   <div class="acts"><span class="btn g"><svg class="i"><use href="#copy"/></svg>Copy</span><span class="btn g"><svg class="i"><use href="#refresh"/></svg>Try again</span><span class="btn g"><svg class="i"><use href="#chat"/></svg>Continue in a Central chat</span></div>
+  </div>
+  <div class="dock"><div class="comp"><div class="in">Message Gemini</div><div class="bar"><span class="ic"><svg class="i"><use href="#mic"/></svg></span><span class="sp"></span><span class="btn g"><svg class="i"><use href="#sparkle"/></svg>Auto<svg class="i"><use href="#down"/></svg></span><span class="ic pri"><svg class="i"><use href="#send"/></svg></span></div></div>
+   <div class="foot">Gemini can make mistakes. Chats are saved in your Google account, not in Central.</div></div>
+ </main>
+ <aside class="ctx"><div class="bar" style="padding:0 4px 8px"><b style="font-weight:600">Your Gemini chats</b><span class="sp"></span><span class="btn"><svg class="i"><use href="#plus"/></svg>New chat</span></div>
+  <div class="nav on"><span>Tea and coffee compared</span></div><div class="nav"><span>Weekend trip ideas</span></div><div class="nav"><span>Explain Rust lifetimes with an example</span></div><div class="nav"><span>Email to the landlord</span></div><div class="nav"><span>Names for a weather app</span></div></aside>
+</div>
+
+<h2>Other moments</h2><p class="cap">The same screen while a reply runs, when you pick a model, before sign-in, and when Google changes its page.</p>
+<div class="grid">
+ <div class="win st"><div class="talk" style="flex:none"><div class="user">Which one is better for studying?</div><div class="say">Coffee works faster, but tea tends to</div><div class="live"><span class="spin"></span>Gemini is replying</div></div>
+  <div class="dock"><div class="comp"><div class="in">Message Gemini</div><div class="bar"><span class="sp"></span><span class="btn g">Auto</span><span class="btn"><svg class="i"><use href="#stop"/></svg>Stop</span></div></div></div></div>
+ <div class="win st"><div class="dock"><div class="comp"><div class="menu"><div class="mi on"><svg class="i"><use href="#check"/></svg><div><b>Auto</b><small>Adapts to your needs</small></div></div><div class="mi"><span class="none"></span><div><b>Everyday help</b><small>Helium</small></div></div><div class="mi"><span class="none"></span><div><b>Deeper analysis</b><small>Neon</small></div></div><div class="mi"><span class="none"></span><div><b>Code and complex work</b><small>Carbon</small></div></div></div><div class="in">Message Gemini</div><div class="bar"><span class="sp"></span><span class="btn">Auto<svg class="i"><use href="#down"/></svg></span><span class="ic pri"><svg class="i"><use href="#send"/></svg></span></div></div></div></div>
+ <div class="win st mid"><div class="card"><b>Sign in to Gemini</b><p>Sign in once on Google's own page. The login stays in Central's separate web view, and Central never reads your password or cookies.</p><div><span class="btn pri">Sign in with Google</span><span class="btn"><svg class="i"><use href="#ext"/></svg>Open in browser</span></div></div></div>
+ <div class="win st mid"><div class="card"><b style="display:flex;gap:8px;align-items:center"><svg class="i warn"><use href="#alert"/></svg>Gemini's page has changed</b><p>Central couldn't find the message box, so nothing was sent. Your message is still here. Use Google's page until Central is updated.</p><div><span class="btn pri">Show Google's page</span><span class="btn">Try again</span></div></div></div>
+</div></body></html>

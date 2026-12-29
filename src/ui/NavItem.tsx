@@ -11,6 +11,7 @@ export function NavItem({
   badge,
   onClick,
   title,
+  expanded,
 }: {
   icon?: IconName;
   status?: Status;
@@ -19,12 +20,15 @@ export function NavItem({
   badge?: ReactNode;
   onClick?: () => void;
   title?: string;
+  /** For a row that folds the rows below it: adds a chevron at the end. */
+  expanded?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       title={title}
+      aria-expanded={expanded}
       aria-current={current ? "page" : undefined}
       className={`flex h-[30px] w-full items-center gap-2.5 rounded-md px-2 text-left transition-colors duration-[120ms] ${
         current ? "bg-surface-raised text-text" : "text-text-tertiary hover:bg-surface-raised hover:text-text"
@@ -39,6 +43,7 @@ export function NavItem({
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {badge && <span className="sr-only">, </span>}
       {badge}
+      {expanded !== undefined && <Icon name={expanded ? "chev-d" : "chev-r"} size={12} className="shrink-0" />}
     </button>
   );
 }
