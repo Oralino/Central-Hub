@@ -68,7 +68,9 @@ Third round, plugins added from the card of a chat (Sonnet and GPT-6-Luna, Low, 
 - **Linear in both:** added, but not usable without a sign-in that Central didn't offer. Fixed in [T-214](T-214-plugin-sign-in.md). Notion and Slack were not tried.
 - Plugins uninstalled, chats archived, configs and servers as before.
 
-Still not tested, because it needs the owner: a real phone (it connects to the installed Central, so only after an update), Antigravity's own sign-in, and finishing a sign-in for Codex (it was started and cancelled).
+The owner's phone was tested on 2026-12-29 against the dev app, see [T-214](T-214-plugin-sign-in.md).
+
+Still not tested, because it needs the owner: Antigravity's own sign-in, and finishing a sign-in for Codex (it was started and cancelled).
 
 Checks: `cargo fmt`, clippy, `cargo test` (1283), `npm run lint`, `format:check`, `npm test`, `npm run build`: all pass. Review and QA by GPT-6-Luna: words after an address are now refused, not dropped; `add-json` with flags reads the right name; a version update stays inside its own server. Fixes re-checked. The first start had its own review: a skip now belongs to one attempt, so it can't get lost or hit the next.
 

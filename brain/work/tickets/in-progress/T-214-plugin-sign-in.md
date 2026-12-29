@@ -54,7 +54,9 @@ Second round, after research into how others handle the gaps:
 - **Sentry in Codex:** the note shows, also when "Sign in" is asked for after a skipped check (by command).
 - **Notion and Slack in Claude Code:** both ask for the sign-in. Notion's login first got the wrong name; fixed, and it then waited for the browser. Neither was completed.
 
-Not tested: the owner's own phone by hand, the light theme, finishing the sign-in in Antigravity, a plugin with several online servers.
+- **The owner's phone** (Galaxy S25 Ultra, Firefox, connected to the dev app; taps over wireless debugging, the fingerprint by the owner): Linear added from the card, the chat waited, the owner signed in on the PC, and the phone showed the answer without a reload. Discover: browse, search and an open row. Not added from there.
+
+Not tested: the light theme, finishing the sign-in in Antigravity, a plugin with several online servers.
 
 Checks: `cargo fmt`, clippy, `cargo test`, `npm run lint`, `format:check`, `npm test`, `npm run build`: all pass. Review and QA by Gemini Hydrogen: no bugs. Fixed after it: the check couldn't be skipped, and Skip was ignored while servers were asked. Left: four extra seconds on the five-minute limit. Second round: "Sign in" hid the Codex note after a skipped check, fixed. Fixes re-checked by the same reviewer.
 
