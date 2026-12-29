@@ -24,7 +24,7 @@ Without Full access, models ask for permission far too often, Gemini most of all
 - Rejected: a second model as Central's own checker (cost and delay on every command), and a list of dangerous commands (easy to get around).
 
 ## Changes
-Branch `feat/T-209-auto-permission-mode`.
+Branch `feat/T-209-auto-permission-mode`. Commits: `e26c0b0` feat: add Auto permission mode, `134da7c` fix: ask before cd home, named drives and wildcards.
 - `providers/`: `PermissionMode::Auto` and its flag or setting for each tool.
 - `approvals/safe.rs` (new): Central's list. `approvals/mod.rs`, `session.rs`: "Allow and switch to Auto", cards for Claude Code writers.
 - `chats/runs.rs`, `subagents/mod.rs`: Auto in chats, members follow the chat. `store/model.rs`: the Roster setting. `phone/policy.rs`.
@@ -40,3 +40,5 @@ In the dev app over the debug port, 2026-12-28, in `-scratch` folders, all test 
 - **UI by mouse:** picker, card, switch (the message box moves to Auto), Roster setting saved both ways, old Accept edits chats moved and the other modes kept.
 - **Not tested:** the phone, the light theme, a narrow window, Fable (needs usage credits), Gemini Hydrogen, the Anthropic and OpenAI APIs, Ollama and Central API (not running or not connected).
 - Checks: typecheck, lint, format, build, `cargo fmt`, clippy, `cargo test`.
+- **Review** (Gemini Hydrogen): PowerShell named drives and `npm outdated` passed the list, and other cards of a run still offered the switch. Fixed, with a bare `cd`, a backslash bash drops and wildcards that match `..`; the follow-up found nothing more. The checks passed again on the fixed code (1,234 Rust tests).
+- **Re-test of the fixes:** local model on Auto: `npm outdated` and `cd && ls` asked and were not run; `git status` and `npm test` ran. A read such as `cat` is allowed by Claude Code itself and never reaches Central's list. UI (mock cards): after switching, the other card offers only "Allow for this chat". PowerShell named drives are covered by unit tests only.
