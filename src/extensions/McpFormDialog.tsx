@@ -6,7 +6,7 @@ import type { ArgInput, Change, Extension, McpForm, Plan, SecretInput, Tool, Too
 import { errorText } from "./api";
 import { api } from "./client";
 import { TOOL_LABEL } from "./list";
-import { Button, Chip, Dialog, inputClass, Segmented, textareaClass } from "../ui";
+import { Button, Chip, Dialog, exactText, inputClass, Segmented, textareaClass } from "../ui";
 
 export type FormMode = { kind: "add" } | { kind: "edit"; ext: Extension };
 
@@ -225,6 +225,7 @@ export default function McpFormDialog({
             </label>
             <input
               id="plugin-target"
+              {...exactText}
               className={inputClass({ mono: true })}
               value={target}
               onChange={(e) => setTarget(e.target.value)}
@@ -237,7 +238,13 @@ export default function McpFormDialog({
               <label className={label} htmlFor="mcp-name">
                 Name
               </label>
-              <input id="mcp-name" className={inputClass()} value={name} onChange={(e) => setName(e.target.value)} />
+              <input
+                {...exactText}
+                id="mcp-name"
+                className={inputClass()}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
             </div>
             <div>
               <label className={label} htmlFor="mcp-type">
@@ -261,6 +268,7 @@ export default function McpFormDialog({
                   </label>
                   <input
                     id="mcp-cmd"
+                    {...exactText}
                     className={inputClass({ mono: true })}
                     value={command}
                     onChange={(e) => setCommand(e.target.value)}
@@ -272,6 +280,7 @@ export default function McpFormDialog({
                   </label>
                   <textarea
                     id="mcp-args"
+                    {...exactText}
                     rows={3}
                     className={`${textareaClass} resize-y font-mono text-[12px]`}
                     value={argsText}
@@ -286,6 +295,7 @@ export default function McpFormDialog({
                 </label>
                 <input
                   id="mcp-url"
+                  {...exactText}
                   className={inputClass({ mono: true })}
                   value={url}
                   onChange={(e) => {
@@ -338,6 +348,7 @@ function SecretRows({
           <div key={i} className="flex items-center gap-1">
             <input
               aria-label={`${title} name`}
+              {...exactText}
               className={`${inputClass()} w-2/5 font-mono`}
               value={r.key}
               readOnly={r.existing}
@@ -345,6 +356,7 @@ function SecretRows({
             />
             <input
               aria-label={`${title} value`}
+              {...exactText}
               className={inputClass()}
               value={r.value}
               placeholder={r.existing ? `${MASK} kept` : "Value"}

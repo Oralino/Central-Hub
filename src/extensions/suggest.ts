@@ -35,7 +35,7 @@ export function chatToolSupported(entry: CatalogueEntry, chatTool: Tool | null):
 
 const RUNS_LABEL: Record<Runs, string> = {
   online: "Runs online",
-  local: "On this PC",
+  local: "On your PC",
   plugin: "Plugin",
 };
 
@@ -58,7 +58,7 @@ export function entryMetaLine(entry: CatalogueEntry, chatTool: Tool): string {
   const opt = pickDefaultOption(entry, chatTool);
   if (!opt) return `From ${entry.publisher}`;
   if (opt.runs === "online") return `From ${entry.publisher}, runs online`;
-  if (opt.runs === "local") return `From ${entry.publisher}, runs on this PC`;
+  if (opt.runs === "local") return `From ${entry.publisher}, runs on your PC`;
   const target = opt.tools.length === 1 ? TOOL_LABEL[opt.tools[0]] : TOOL_LABEL.claudeCode;
   return `From ${entry.publisher}, ${target} plugin`;
 }

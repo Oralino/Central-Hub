@@ -54,9 +54,11 @@ Second round, after research into how others handle the gaps:
 - **Sentry in Codex:** the note shows, also when "Sign in" is asked for after a skipped check (by command).
 - **Notion and Slack in Claude Code:** both ask for the sign-in. Notion's login first got the wrong name; fixed, and it then waited for the browser. Neither was completed.
 
-- **The owner's phone** (Galaxy S25 Ultra, Firefox, connected to the dev app; taps over wireless debugging, the fingerprint by the owner): Linear added from the card, the chat waited, the owner signed in on the PC, and the phone showed the answer without a reload. Discover: browse, search and an open row. Not added from there.
+- **The owner's phone** (Galaxy S25 Ultra, Firefox, connected to the dev app; taps over wireless debugging, the fingerprint by the owner): Linear added from the card, the chat waited, the owner signed in on the PC, and the phone showed the answer without a reload. Discover: browse, search and an open row.
+- **Second round on that phone:** Sentry's server added from Discover, with its reminder to finish on the PC (sign-in not completed). A typed command added through Add your own, then removed under Installed. A fingerprint given too late was refused and changed nothing. Adding a server twice was refused. The light theme on Installed and the review screen.
+- **Found there and fixed:** the keyboard turned `npx` into `Npx` (`exactText` in `src/ui/Field.tsx`, now on every extension field that takes a command, address, name or key). "Show in folder" did nothing on the phone (hidden). The tint of a changed line was too short for long lines (not looked at again with a long line). "this PC" reads wrong on a phone ("your PC").
 
-Not tested: the light theme, finishing the sign-in in Antigravity, a plugin with several online servers.
+Not tested: the light theme on other screens, finishing the sign-in in Antigravity, a plugin with several online servers.
 
 Checks: `cargo fmt`, clippy, `cargo test`, `npm run lint`, `format:check`, `npm test`, `npm run build`: all pass. Review and QA by Gemini Hydrogen: no bugs. Fixed after it: the check couldn't be skipped, and Skip was ignored while servers were asked. Left: four extra seconds on the five-minute limit. Second round: "Sign in" hid the Codex note after a skipped check, fixed. Fixes re-checked by the same reviewer.
 

@@ -7,7 +7,7 @@ import type { CatalogueEntry, Pasted } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
 import { pastedSummary } from "./discover";
-import { Button, Dialog, Icon, Spinner, textareaClass } from "../ui";
+import { Button, Dialog, exactText, Icon, Spinner, textareaClass } from "../ui";
 
 const DEBOUNCE_MS = 300;
 
@@ -121,8 +121,7 @@ export default function AddOwnDialog({
           <textarea
             id={inputId}
             rows={4}
-            spellCheck={false}
-            autoComplete="off"
+            {...exactText}
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder="claude mcp add --transport http linear https://mcp.linear.app/mcp"

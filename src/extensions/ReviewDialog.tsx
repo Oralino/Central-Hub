@@ -36,6 +36,7 @@ import {
   Segmented,
   Spinner,
   inputClass,
+  exactText,
 } from "../ui";
 
 /** True when rendered inside the phone web app rather than the desktop window. */
@@ -405,7 +406,7 @@ export default function ReviewDialog({
             <div>
               {option.runs === "online"
                 ? "It gets everything your chats send it."
-                : "It runs on this PC with the same access to files and the internet as you."}
+                : "It runs on your PC with the same access to files and the internet as you."}
             </div>
           </Callout>
         )}
@@ -458,7 +459,7 @@ export default function ReviewDialog({
         </div>
 
         {option.runs === "local" && entry.trust !== "unreviewed" && (
-          <Callout tone="warning">It runs on this PC with the same access to files and the internet as you.</Callout>
+          <Callout tone="warning">It runs on your PC with the same access to files and the internet as you.</Callout>
         )}
 
         <div className="flex flex-col gap-1.5">
@@ -526,7 +527,7 @@ export default function ReviewDialog({
                   hint={hint || undefined}
                   error={fieldErrors[inp.key]}
                   type={inp.secret ? "password" : "text"}
-                  autoComplete={inp.secret ? "off" : undefined}
+                  {...exactText}
                   placeholder={inp.default ?? undefined}
                   value={values[inp.key] ?? ""}
                   disabled={busy}

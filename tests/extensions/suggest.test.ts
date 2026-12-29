@@ -70,7 +70,7 @@ test("optionLabels numbers duplicate runs values", () => {
   ]);
   assert.deepEqual(labels, [
     { id: "1", label: "Runs online (1)" },
-    { id: "2", label: "On this PC" },
+    { id: "2", label: "On your PC" },
     { id: "3", label: "Runs online (2)" },
   ]);
 });
@@ -88,7 +88,7 @@ test("entryMetaLine formats online, local and plugin lines", () => {
       entry({ title: "Playwright", publisher: "microsoft", options: [opt({ id: "1", runs: "local" })] }),
       "codex",
     ),
-    "From microsoft, runs on this PC",
+    "From microsoft, runs on your PC",
   );
   assert.equal(
     entryMetaLine(

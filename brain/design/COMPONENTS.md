@@ -82,6 +82,8 @@ type ChipProps = { label: string; pressed?: boolean; count?: number; status?: St
 
 ![Field](components/img/Field.png)
 
+For commands, addresses, names and keys, spread `exactText` onto the input: it turns off a phone keyboard's capitals and corrections.
+
 A labelled text input, with an optional hint or error below it.
 
 - Label above the input in `--text-secondary`, 12px. Hint in `--text-muted`, 11px.
