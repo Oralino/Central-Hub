@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.1.17](https://github.com/Oralino/Central-Hub/compare/v0.1.16...v0.1.17) (2026-12-29)
+
+
+### Features
+
+* add Auto permission mode, the default for every chat (T-209) ([d20dba7](https://github.com/Oralino/Central-Hub/commit/d20dba7c77fea5f04e2155a876e93829438694bd))
+* add Auto permission mode, the default for every chat (T-209) ([e26c0b0](https://github.com/Oralino/Central-Hub/commit/e26c0b0a2ebe8c210e73c4db6f7d246dafa1241d))
+* add embedded Gemini web view in sidebar (T-210) ([b2089a6](https://github.com/Oralino/Central-Hub/commit/b2089a6607d8cbb0efdfef5b966f408a1ab762cb))
+* add Gemini's menu and notebooks to the Gemini view (T-210) ([682f19b](https://github.com/Oralino/Central-Hub/commit/682f19b2033d22aa9b878b821a7aecd574917802))
+* add the contract and mockup of the native Gemini chat (T-210) ([30bd2ca](https://github.com/Oralino/Central-Hub/commit/30bd2caa7948144263f67fff04fc78a3b7b5b9f5))
+* chat with Gemini in Central's own screen (T-210) ([b037e39](https://github.com/Oralino/Central-Hub/commit/b037e3942a90d97b97be89099f676ad3a1ab2826))
+* chat with Gemini inside Central (T-210) ([4ba8474](https://github.com/Oralino/Central-Hub/commit/4ba84741c8294cdbae387334e32deed63ca72531))
+* keep agent messages in place in every chat, and fix the phone's chat (T-207, T-208) ([6fc0121](https://github.com/Oralino/Central-Hub/commit/6fc012178c7fa4be83be98bc413ba6efb28d3a98))
+* keep the agent's messages in place while a reply runs (T-207) ([4b28914](https://github.com/Oralino/Central-Hub/commit/4b28914be73e336082431a9b0392dfb0f2e8d8c8))
+* name the steps of Codex and Antigravity like Claude's (T-207) ([391be8a](https://github.com/Oralino/Central-Hub/commit/391be8ad88829ea80b21b772abef7789681da5b8))
+* open a step to the agent's thought, not its command (T-207) ([b41cfc5](https://github.com/Oralino/Central-Hub/commit/b41cfc503196c14e2c9c3b632ba8f2fe1030ff65))
+* show failed commands, step details and thoughts for Codex and Antigravity (T-207) ([e5dc813](https://github.com/Oralino/Central-Hub/commit/e5dc8135829fcc5fa942c8fc2aca6dba66798bb3))
+* show the agent's steps as a quiet count, in its own words when opened (T-207) ([125b042](https://github.com/Oralino/Central-Hub/commit/125b042dbdd67e06557cb3077038b433925a6599))
+
+
+### Bug Fixes
+
+* allow Google post-login redirect hosts in Gemini web view (T-210) ([8b9e9ce](https://github.com/Oralino/Central-Hub/commit/8b9e9ce2bfc3585a70c36ce40807e5dd308482e5))
+* ask before cd home, named drives and wildcards that climb out (T-209) ([134da7c](https://github.com/Oralino/Central-Hub/commit/134da7cb36a48c547e204b375ed7208ee9c7eeff))
+* commit worker files, keep permission blocks, surface ready-to-finish and unreadable PRs (T-138, T-162, T-163, T-166) ([b8fbd0a](https://github.com/Oralino/Central-Hub/commit/b8fbd0acb1dca762532dddfa72fae39092c74704))
+* follow the chat's end right after a jump or a chat switch (T-208) ([9604d0c](https://github.com/Oralino/Central-Hub/commit/9604d0c685cfd3e4e2092e528e276782cc23adac))
+* keep chat titles while a Gemini section is open (T-210) ([fdc5a6d](https://github.com/Oralino/Central-Hub/commit/fdc5a6d2b5d92549c6fabb6fc5f33610c81204da))
+* keep the chat header readable when narrow, and review fixes (T-207) ([6bc41e4](https://github.com/Oralino/Central-Hub/commit/6bc41e44075ae4a40e946595b0dd9fafc8381a02))
+* keep the phone's chat at its end, its tasks closed and nothing wider than the screen (T-208) ([65f9831](https://github.com/Oralino/Central-Hub/commit/65f9831931f8ad9da743092600fb136b634544fb))
+* let the first opened step take its own clicks (T-207) ([3bedcb0](https://github.com/Oralino/Central-Hub/commit/3bedcb0c4f54189b00719d350c4abf5704c80953))
+* never show one Gemini chat under another's title (T-210) ([301e3c4](https://github.com/Oralino/Central-Hub/commit/301e3c4913a5a0e528b5f1cc24b598c9e827ac12))
+* recover settings.json value by value and guard lost limits (T-203) ([1f33995](https://github.com/Oralino/Central-Hub/commit/1f339958580681d3e2d0fc7012cc73e26cd74419))
+* resolve eight open bugs and remove remaining middle dots (T-137) ([4b6730d](https://github.com/Oralino/Central-Hub/commit/4b6730d5326dfaffe3d570f0b6a7d30617309511))
+* send [@file](https://github.com/file) rule imports to Codex and Antigravity (T-137) ([b911968](https://github.com/Oralino/Central-Hub/commit/b9119689ffec62bc4cb9047bef88771092280344))
+* send only to the Gemini chat on screen (T-210) ([79e935e](https://github.com/Oralino/Central-Hub/commit/79e935e207f057d3c8a5c4aa1201fbadd0c9f9e7))
+* show a thought in progress under its step (T-207) ([e082e65](https://github.com/Oralino/Central-Hub/commit/e082e6523a6748892332726e2841220ea41b8299))
+* strip /plan prefix before hub-handoff wrapper (T-191) ([ce71a69](https://github.com/Oralino/Central-Hub/commit/ce71a698d7a9cc15345204fcd1cd394e5254ddc8))
+
 ## [0.1.16](https://github.com/Oralino/Central-Hub/compare/v0.1.15...v0.1.16) (2026-12-28)
 
 
