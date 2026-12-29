@@ -2,6 +2,7 @@
 // isolated native WebView2 child webview. Mirrors src-tauri/src/gemini_web/mod.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { GeminiFailure, GeminiMode, GeminiPage } from "./chat";
 
 /** Where the page's body sits, in CSS pixels from the window's top left. */
 export interface WebRect {
@@ -17,13 +18,27 @@ export interface GeminiWebState {
   loading: boolean;
 }
 
-export type GeminiWebAction = "back" | "forward" | "reload" | "new_chat";
+export type GeminiWebAction = "back" | "forward" | "reload" | "new_chat" | "sign_in";
+
+export type GeminiAct =
+  "send" | "stop" | "retry" | "older" | "modes" | "set_mode" | "show_chats" | "new_chat" | "open_chat";
+
+export interface GeminiActResult {
+  ok: boolean;
+  reason?: GeminiFailure;
+  /** Only for "modes". */
+  modes?: GeminiMode[];
+}
 
 export const geminiWebApi = {
-  open: (r: WebRect, visible: boolean) => invoke<void>("gemini_web_open", { x: r.x, y: r.y, w: r.w, h: r.h, visible }),
+  /** `chat` is the chat a page that isn't open yet starts in. */
+  open: (r: WebRect, visible: boolean, chat: string | null) =>
+    invoke<void>("gemini_web_open", { x: r.x, y: r.y, w: r.w, h: r.h, visible, chat }),
   bounds: (r: WebRect, visible: boolean) =>
     invoke<void>("gemini_web_bounds", { x: r.x, y: r.y, w: r.w, h: r.h, visible }),
   go: (action: GeminiWebAction) => invoke<void>("gemini_web_go", { action }),
+  read: () => invoke<GeminiPage>("gemini_web_read"),
+  act: (action: GeminiAct, value?: string) => invoke<GeminiActResult>("gemini_web_act", { action, value }),
   openExternal: () => invoke<void>("gemini_web_open_external"),
   close: () => invoke<void>("gemini_web_close"),
   onState: (cb: (s: GeminiWebState) => void): Promise<UnlistenFn> =>

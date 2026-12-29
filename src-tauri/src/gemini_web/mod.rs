@@ -4,6 +4,11 @@
 //! folder (cookies stay inside WebView2, the hub never reads them), gets no devtools script and
 //! no Tauri IPC, may only navigate inside `HOSTS`, refuses downloads, and opens other links in
 //! the owner's default browser. `src/geminiweb/GeminiWebView.tsx` owns the toolbar and bounds.
+//!
+//! Central draws its own chat on top: `chat.rs` reads the page and passes on what the owner does,
+//! with the page parked outside the window meanwhile.
+
+pub mod chat;
 
 use serde::Serialize;
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
@@ -47,6 +52,14 @@ const GOOGLE_AUTH_PATHS: &[&str] = &[
 
 fn app_url() -> Url {
     Url::parse(APP_URL).expect("static url")
+}
+
+/// Google's sign-in, coming back to Gemini afterwards.
+fn sign_in_url() -> Url {
+    Url::parse(
+        "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fgemini.google.com%2Fapp",
+    )
+    .expect("static url")
 }
 
 /// What the toolbar shows; emitted as `gemini-web://state`.
@@ -111,8 +124,33 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     }
 }
 
+/// Where the page waits while Central's own chat is on screen: outside the window but still
+/// drawn, at a desktop size. A hidden webview pauses Google's animations, and then a finished
+/// reply never gets its buttons.
+fn parked() -> Rect {
+    rect(-4000.0, 0.0, 1200.0, 900.0)
+}
+
+/// The address of one of the owner's chats, or of a new one. Refuses anything but Google's ids.
+fn chat_url(id: Option<&str>) -> Result<Url, String> {
+    let Some(id) = id else { return Ok(app_url()) };
+    if !valid_id(id) {
+        return Err("That isn't a Gemini chat.".into());
+    }
+    Url::parse(&format!("{APP_URL}/{id}")).map_err(|e| e.to_string())
+}
+
+/// Google's chat ids: 8 to 40 lowercase hex digits.
+fn valid_id(id: &str) -> bool {
+    (8..=40).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// Creates the Gemini child webview over the view's body at (x, y, w, h) in CSS pixels, or moves
-/// and shows/hides it when it already exists. Called by `GeminiWebView` on mount and resize.
+/// it when it already exists. Without `visible` it is parked. `chat` is the chat a new webview
+/// starts in. Called by `GeminiWebView` on mount and resize.
 #[tauri::command]
 pub async fn gemini_web_open(
     app: AppHandle,
@@ -121,16 +159,14 @@ pub async fn gemini_web_open(
     w: f64,
     h: f64,
     visible: bool,
+    chat: Option<String>,
 ) -> Result<(), String> {
     crate::guard::answered(async move {
         let _turn = gate().lock().await;
+        let start = chat_url(chat.as_deref())?;
+        let place = if visible { rect(x, y, w, h) } else { parked() };
         if let Some(wv) = app.get_webview(LABEL) {
-            wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
-            if visible {
-                wv.show().map_err(|e| e.to_string())?;
-            } else {
-                wv.hide().map_err(|e| e.to_string())?;
-            }
+            wv.set_bounds(place).map_err(|e| e.to_string())?;
             if let Ok(url) = wv.url() {
                 let _ = app.emit(
                     "gemini-web://state",
@@ -154,7 +190,7 @@ pub async fn gemini_web_open(
         std::fs::create_dir_all(&profile)
             .map_err(|e| format!("Couldn't create the profile: {e}"))?;
         let (app_nav, app_new, app_load) = (app.clone(), app.clone(), app.clone());
-        let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(app_url()))
+        let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(start))
             .data_directory(profile)
             .on_navigation(move |u| {
                 if host_allowed(u) {
@@ -183,22 +219,15 @@ pub async fn gemini_web_open(
                 );
             })
             .on_download(|_, _| false);
-        let wv = window
-            .add_child(
-                builder,
-                LogicalPosition::new(finite(x, 0.0), finite(y, 0.0)),
-                LogicalSize::new(finite(w, 1.0).max(1.0), finite(h, 1.0).max(1.0)),
-            )
+        window
+            .add_child(builder, place.position, place.size)
             .map_err(|e| format!("Couldn't start the Gemini page: {e}"))?;
-        if !visible {
-            let _ = wv.hide();
-        }
         Ok(())
     })
     .await
 }
 
-/// Moves and shows or hides the webview; hidden while a hub dialog, menu or toast is open.
+/// Moves the webview, or parks it while Central's own chat, a dialog, a menu or a toast is shown.
 #[tauri::command]
 pub async fn gemini_web_bounds(
     app: AppHandle,
@@ -212,17 +241,13 @@ pub async fn gemini_web_bounds(
         let Some(wv) = app.get_webview(LABEL) else {
             return Ok(());
         };
-        wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
-        if visible {
-            wv.show().map_err(|e| e.to_string())
-        } else {
-            wv.hide().map_err(|e| e.to_string())
-        }
+        let place = if visible { rect(x, y, w, h) } else { parked() };
+        wv.set_bounds(place).map_err(|e| e.to_string())
     })
     .await
 }
 
-/// Back, forward, reload or new chat, using fixed actions only (never text from the page).
+/// Back, forward, reload, new chat or sign in, using fixed actions only (never text from the page).
 #[tauri::command]
 pub async fn gemini_web_go(app: AppHandle, action: String) -> Result<(), String> {
     crate::guard::answered(async move {
@@ -234,6 +259,7 @@ pub async fn gemini_web_go(app: AppHandle, action: String) -> Result<(), String>
             "forward" => wv.eval("history.forward()").map_err(|e| e.to_string()),
             "reload" => wv.eval("location.reload()").map_err(|e| e.to_string()),
             "new_chat" => wv.navigate(app_url()).map_err(|e| e.to_string()),
+            "sign_in" => wv.navigate(sign_in_url()).map_err(|e| e.to_string()),
             other => Err(format!("Unknown action: {other}.")),
         }
     })
@@ -308,6 +334,20 @@ mod tests {
         assert!(!ok("https://example.com/"));
         assert!(!ok("file:///C:/Windows/win.ini"));
         assert!(!ok("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn only_googles_chat_ids_become_addresses() {
+        let url = chat_url(Some("0123456789abcdef")).unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://gemini.google.com/app/0123456789abcdef"
+        );
+        assert_eq!(chat_url(None).unwrap(), app_url());
+        for bad in ["", "abc", "../settings", "0123456789abcdef?x=1", "ABCDEF12"] {
+            assert!(chat_url(Some(bad)).is_err(), "{bad}");
+        }
+        assert!(host_allowed(&sign_in_url()));
     }
 
     #[test]

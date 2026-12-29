@@ -69,21 +69,51 @@ export interface GeminiChat {
   stop: () => void;
   /** Asks Gemini for its last reply again. */
   retry: () => void;
+  /** Google gives a chat in parts of PART exchanges; there may be older ones to load. */
+  canLoadOlder: boolean;
+  loadingOlder: boolean;
+  loadOlder: () => void;
   newChat: () => void;
   openChat: (id: string) => void;
   /** Reads the page again after "changed" or "error". */
   reload: () => void;
 }
 
+/** How many exchanges Google's page loads at a time. */
+export const PART = 10;
+
 /** How long Google's page may take to show its message box before Central says it has changed. */
 export const READY_WAIT_MS = 20_000;
 
-/** What the screen shows for a reading of the page, `sinceMs` after it started loading. */
-export function statusOf(page: GeminiPage | null, sinceMs: number): GeminiStatus {
+/** Google's message box may be gone this long, as when it swaps chats, before the screen reacts. */
+export const BLINK_MS = 2000;
+
+/** What the screen shows for a reading of the page. `sinceMs`: since the page started loading, or
+ * since the chat was last there (`hadChat`). */
+export function statusOf(page: GeminiPage | null, sinceMs: number, hadChat = false): GeminiStatus {
   if (page && !page.onGemini) return "signed_out";
   if (page?.signedOut && !page.signedIn) return "signed_out";
   if (page?.ready && (page.signedIn || sinceMs > READY_WAIT_MS)) return "chat";
+  if (hadChat && sinceMs < BLINK_MS) return "chat";
   return sinceMs > READY_WAIT_MS ? "changed" : "loading";
+}
+
+/** Why an action didn't work, as src-tauri/src/gemini_web/chat.rs names it. */
+export type GeminiFailure = "dialog" | "changed" | "unsure" | "too_long" | "unavailable" | "none";
+
+/** What the owner reads when an action didn't work. Says whether anything was sent. */
+export function noticeFor(action: string, reason: string | undefined): string {
+  const sending = action === "send";
+  if (reason === "too_long") return "This message is too long for Gemini. Nothing was sent.";
+  if (reason === "unsure")
+    return "Google's page didn't confirm this message. Check the chat there before you send it again.";
+  if (reason === "dialog") return "Google's page is showing a message that needs your answer first. Nothing was sent.";
+  if (reason === "unavailable") return "Gemini doesn't offer that model right now.";
+  if (sending)
+    return "Central couldn't send this through Google's page. Nothing was sent, and your message is still here.";
+  if (action === "stop") return "Central couldn't stop the reply. Use Google's page to stop it.";
+  if (action === "retry") return "Central couldn't ask for the reply again. Use Google's page for it.";
+  return "Central couldn't do that on Google's page. Use the page itself for now.";
 }
 
 /** The first message of a Central chat that goes on from a Gemini reply. The reply is quoted as

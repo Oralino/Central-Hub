@@ -1,35 +1,59 @@
-// Embedded Gemini web view (T-210): Google's gemini.google.com shown inside Central in an
-// isolated WebView2 child webview (src-tauri/src/gemini_web/mod.rs). Mirrors ClaudeWebView:
-// owns the toolbar, sign-in and blocked-login cards, hides under overlays, and closes the
-// webview on unmount while keeping the Google sign-in persisted in its own profile folder.
+// The Gemini view (T-210): Central's own chat (GeminiChatScreen) on top, and Google's page behind
+// it in an isolated WebView2 child webview (src-tauri/src/gemini_web/). The page is parked outside
+// the window while Central's chat shows, and laid over the body when the owner asks for it or signs
+// in. This component owns that switch, the page's toolbar and its place; useGeminiChat reads it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Callout, Icon } from "../ui";
+import type { ChatSeed } from "../claudeweb/seed";
 import { useOpenExternal } from "../lib/useOpenExternal";
 import { geminiWebApi as api, type WebRect } from "./api";
+import { continuePrompt } from "./chat";
+import GeminiChatScreen from "./GeminiChatScreen";
 import { displayGeminiUrl, isGeminiLogin, isGoogleSignInRejected } from "./urls";
+import { lastGeminiChat, leaveGemini, stayOnGemini, useGeminiChat } from "./useGeminiChat";
 
-/** Hub UI drawn over the page: the native webview would cover it, so it hides while present. */
+/** Hub UI drawn over the page: the native webview would cover it, so it is parked while present. */
 const OVERLAYS = '[role="dialog"],[role="menu"],[role="listbox"],[data-hub-overlay],[data-hub-toasts] > *';
 
-/** Pending close of the child webview; a remount within the delay cancels it (React strict mode). */
-let closing: ReturnType<typeof setTimeout> | null = null;
+/** The unsent message, kept while another view of Central is open. */
+let keptDraft = "";
 
-export default function GeminiWebView() {
+/** Where a parked page is asked to be; Rust puts it outside the window at its own size. */
+const PARKED: WebRect = { x: 0, y: 0, w: 1, h: 1 };
+
+export default function GeminiWebView({ onStart }: { onStart: (seed: Omit<ChatSeed, "n">) => void }) {
   const openExternal = useOpenExternal();
   const host = useRef<HTMLDivElement>(null);
   const created = useRef(false);
   const [state, setState] = useState({ url: "", loading: true });
+  const [loadedAt, setLoadedAt] = useState(() => Date.now());
   const [failed, setFailed] = useState<string | null>(null);
   const [covered, setCovered] = useState(false);
-  // Set once the owner clicks "Sign in with Google" or already interacted with gemini.google.com.
-  const [showLogin, setShowLogin] = useState(false);
-  const sawGeminiPage = useRef(false);
+  /** Google's page instead of Central's chat: asked for, or just to sign in. */
+  const [showing, setShowing] = useState<"chat" | "page" | "sign_in">("chat");
+  const [draft, setDraft] = useState(keptDraft);
+  useEffect(() => {
+    keptDraft = draft;
+  }, [draft]);
   const inTauri = "__TAURI_INTERNALS__" in window;
 
   const rejected = isGoogleSignInRejected(state.url);
-  const signedOut = isGeminiLogin(state.url) && !rejected;
-  const cardShown = signedOut && !showLogin && !sawGeminiPage.current;
-  const visible = !covered && !cardShown && !rejected && !failed;
+  const onPage = showing !== "chat";
+  const visible = onPage && !covered && !rejected && !failed;
+
+  const reload = useCallback(() => {
+    setFailed(null);
+    setLoadedAt(Date.now());
+    if (created.current) void api.go("reload").catch((e) => setFailed(String(e)));
+    else {
+      created.current = true;
+      api.open(PARKED, false, lastGeminiChat()).catch((e) => {
+        created.current = false;
+        setFailed(String(e));
+      });
+    }
+  }, []);
+  const gemini = useGeminiChat({ loadedAt, failed, onReload: reload });
 
   const rect = useCallback((): WebRect | null => {
     const r = host.current?.getBoundingClientRect();
@@ -37,22 +61,17 @@ export default function GeminiWebView() {
     return { x: r.left, y: r.top, w: r.width, h: r.height };
   }, []);
 
-  // Creates the webview on first layout, then keeps its bounds synced with the body container.
+  // Creates the webview once, then keeps it over the body while it shows and parked otherwise.
   const sync = useCallback(() => {
     if (!inTauri) return;
-    const r = rect();
-    if (!r) return;
+    const r = visible ? rect() : null;
     if (!created.current) {
       created.current = true;
-      api.open(r, visible).catch((e) => {
+      api.open(r ?? PARKED, !!r, lastGeminiChat()).catch((e) => {
         created.current = false;
         setFailed(String(e));
       });
-    } else if (visible) {
-      void api.bounds(r, true).catch(() => {});
-    } else {
-      void api.bounds({ x: 0, y: 0, w: 1, h: 1 }, false).catch(() => {});
-    }
+    } else void api.bounds(r ?? PARKED, !!r).catch(() => {});
   }, [inTauri, rect, visible]);
 
   useEffect(() => {
@@ -68,7 +87,7 @@ export default function GeminiWebView() {
     };
   }, [sync]);
 
-  // Any dialog, menu, popover or toast over the view hides the native webview until it closes.
+  // Any dialog, menu, popover or toast over the view parks the native webview until it closes.
   useEffect(() => {
     let frame = 0;
     const check = () => {
@@ -86,6 +105,7 @@ export default function GeminiWebView() {
     };
   }, []);
 
+  const signingIn = useRef(false);
   useEffect(() => {
     if (!inTauri) return;
     let off: (() => void) | undefined;
@@ -93,9 +113,12 @@ export default function GeminiWebView() {
     void api
       .onState((s) => {
         setState(s);
-        if (s.url && !isGeminiLogin(s.url)) {
-          sawGeminiPage.current = true;
-          setShowLogin(false);
+        if (s.loading) setLoadedAt(Date.now());
+        // Signed in: Google is back on Gemini, so Central's chat takes over again.
+        if (isGeminiLogin(s.url)) signingIn.current = true;
+        else if (signingIn.current && !s.loading && s.url.startsWith("https://gemini.google.com/")) {
+          signingIn.current = false;
+          setShowing((now) => (now === "sign_in" ? "chat" : now));
         }
       })
       .then((u) => (gone ? u() : (off = u)));
@@ -105,26 +128,26 @@ export default function GeminiWebView() {
     };
   }, [inTauri]);
 
-  // Leaving the view closes the webview after a short delay to free RAM while keeping the profile.
+  // Leaving the view closes the webview to free RAM (after a running reply); the sign-in stays.
   useEffect(() => {
-    if (closing) {
-      clearTimeout(closing);
-      closing = null;
-    }
+    if (!inTauri) return;
+    stayOnGemini();
     return () => {
       created.current = false;
-      closing = setTimeout(() => {
-        closing = null;
-        void api.close().catch(() => {});
-      }, 400);
+      leaveGemini();
     };
-  }, []);
+  }, [inTauri]);
 
-  const retrySignIn = () => {
-    sawGeminiPage.current = false;
-    setShowLogin(true);
-    void api.go("new_chat").catch((e) => setFailed(String(e)));
+  const signIn = () => {
+    signingIn.current = false;
+    setShowing("sign_in");
+    void api.go("sign_in").catch((e) => setFailed(String(e)));
   };
+  const onContinue = useCallback(
+    (question: string | null, reply: string) => onStart({ text: continuePrompt(question, reply), mode: null }),
+    [onStart],
+  );
+  const openInBrowser = () => openExternal(() => api.openExternal());
 
   if (!inTauri) {
     return (
@@ -134,9 +157,29 @@ export default function GeminiWebView() {
     );
   }
 
+  if (!onPage) {
+    return (
+      <GeminiChatScreen
+        gemini={gemini}
+        draft={draft}
+        onDraftChange={setDraft}
+        onShowPage={() => {
+          gemini.clearNotice();
+          setShowing("page");
+        }}
+        onSignIn={signIn}
+        onOpenInBrowser={openInBrowser}
+        onContinue={onContinue}
+      />
+    );
+  }
+
   return (
     <section className="flex min-h-0 min-w-0 flex-col" aria-label="Gemini">
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line px-3">
+        <Button size="sm" icon="chat" onClick={() => setShowing("chat")}>
+          Back to Central&apos;s chat
+        </Button>
         <Button
           variant="ghost"
           size="sm"
@@ -168,7 +211,7 @@ export default function GeminiWebView() {
         <Button variant="ghost" size="sm" icon="plus" onClick={() => void api.go("new_chat")}>
           New chat
         </Button>
-        <Button size="sm" icon="external" onClick={() => openExternal(() => api.openExternal())}>
+        <Button size="sm" icon="external" onClick={openInBrowser}>
           Open in browser
         </Button>
       </div>
@@ -176,25 +219,6 @@ export default function GeminiWebView() {
         {failed && (
           <div className="p-6">
             <Callout tone="danger">Couldn&apos;t open the Gemini page: {failed}</Callout>
-          </div>
-        )}
-        {cardShown && (
-          <div className="absolute inset-0 flex items-center justify-center p-6">
-            <div className="flex w-full max-w-md flex-col gap-3 rounded-lg border border-line bg-surface-card p-5">
-              <h2 className="text-sm font-semibold text-text">Sign in to Gemini</h2>
-              <p className="text-xs leading-5 text-text-tertiary">
-                Gemini runs inside Central&apos;s isolated web view using your gemini.google.com quota, separate from
-                Antigravity. Sign in once here; Central never reads or stores your Google session.
-              </p>
-              <div className="flex gap-2">
-                <Button variant="primary" size="sm" onClick={() => setShowLogin(true)}>
-                  Sign in with Google
-                </Button>
-                <Button size="sm" icon="external" onClick={() => openExternal(() => api.openExternal())}>
-                  Open in browser
-                </Button>
-              </div>
-            </div>
           </div>
         )}
         {rejected && (
@@ -206,15 +230,10 @@ export default function GeminiWebView() {
                 browser instead.
               </Callout>
               <div className="flex gap-2">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  icon="external"
-                  onClick={() => openExternal(() => api.openExternal())}
-                >
+                <Button variant="primary" size="sm" icon="external" onClick={openInBrowser}>
                   Open gemini.google.com in browser
                 </Button>
-                <Button size="sm" onClick={retrySignIn}>
+                <Button size="sm" onClick={signIn}>
                   Try again
                 </Button>
               </div>

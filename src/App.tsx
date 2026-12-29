@@ -607,7 +607,7 @@ export default function App() {
         ) : view === "claude-artifacts" ? (
           <ClaudeArtifactsView onStart={startFromArtifact} />
         ) : view === "gemini" ? (
-          <GeminiWebView />
+          <GeminiWebView onStart={startFromArtifact} />
         ) : (
           <UsageView />
         )}
