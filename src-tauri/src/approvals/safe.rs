@@ -142,8 +142,9 @@ fn split(line: &str) -> Option<Vec<Vec<String>>> {
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
-        // An escaped quote opens or closes nothing in bash, but does in PowerShell.
-        if c == '\\' && matches!(next, Some('"' | '\'')) {
+        // An escaped quote opens or closes nothing in bash, but does in PowerShell. Bash also drops
+        // the backslash before these others, which can spell `..` or another drive.
+        if c == '\\' && matches!(next, Some('"' | '\'' | '.' | ':' | '/' | '\\' | '~')) {
             return None;
         }
         if let Some(q) = quote {
@@ -250,13 +251,35 @@ fn words_are_safe(words: &[String], cwd: &Path) -> bool {
         args.iter()
             .any(|a| bad.contains(&a.split(['=', ':']).next().unwrap_or(a)))
     };
+    // PowerShell also reads the environment and the registry as drives (`Env:`, `HKCU:`).
+    if matches!(
+        program,
+        "ls" | "dir" | "type" | "cat" | "cd" | "sls" | "gci" | "gc"
+    ) || program.contains('-')
+    {
+        let named_drive = |a: &&str| {
+            let value = match a.strip_prefix('-') {
+                Some(flag) => flag.split_once(':').map_or("", |(_, v)| v),
+                None => a,
+            };
+            value
+                .split(',')
+                .any(|part| part.find(':').is_some_and(|at| at != 1))
+        };
+        if args.iter().any(named_drive) {
+            return false;
+        }
+    }
     match program {
+        // Without a folder it goes home, and `-` goes back to wherever it was.
+        "cd" | "set-location" => args.len() == 1 && !first.starts_with(['-', '+']),
         "ls" | "dir" | "gci" | "get-childitem" | "pwd" | "get-location" | "cat" | "type" | "gc"
         | "get-content" | "head" | "tail" | "wc" | "grep" | "findstr" | "select-string" | "sls"
-        | "cd" | "set-location" | "test-path" | "resolve-path" | "which" | "where"
-        | "get-command" | "stat" | "file" | "diff" | "cmp" | "basename" | "dirname" | "true"
-        | "select-object" | "measure-object" | "sort-object" | "format-table" | "format-list"
-        | "out-string" | "get-item" | "whoami" => true,
+        | "test-path" | "resolve-path" | "which" | "where" | "get-command" | "stat" | "file"
+        | "diff" | "cmp" | "basename" | "dirname" | "true" | "select-object" | "measure-object"
+        | "sort-object" | "format-table" | "format-list" | "out-string" | "get-item" | "whoami" => {
+            true
+        }
         "rg" => !has(&["--pre", "--hostname-bin"]),
         "find" => !args.iter().any(|a| {
             ["-exec", "-ok", "-delete", "-fprint", "-fls"]
@@ -279,7 +302,7 @@ fn words_are_safe(words: &[String], cwd: &Path) -> bool {
         "npm" | "pnpm" | "yarn" | "bun" => match first {
             "run" | "run-script" => args.get(1).is_some_and(|s| is_check_script(s)),
             "test" | "t" => true,
-            "ls" | "list" | "outdated" | "why" => program != "bun",
+            "ls" | "list" | "why" => program != "bun",
             "lint" | "build" | "typecheck" => matches!(program, "pnpm" | "yarn"),
             _ => version_only(&args),
         },
@@ -382,7 +405,10 @@ fn has_separator(s: &str) -> bool {
 /// Each comma-separated part (PowerShell takes a list of paths), a Git Bash `/c/x` read as `C:\x`.
 fn value_stays_inside(value: &str, cwd: &Path) -> bool {
     value.split(',').all(|part| {
-        if part.starts_with('~') || part.contains("::") {
+        // A wildcard after a dot can match `..`.
+        let climbs =
+            |c: &str| c.trim() == ".." || (c.starts_with('.') && c.contains(['*', '?', '[']));
+        if part.starts_with('~') || part.contains("::") || part.split(['/', '\\']).any(climbs) {
             return false;
         }
         let b = part.as_bytes();
@@ -435,6 +461,10 @@ mod tests {
             "git status; git log -1",
             "ls\ngit status",
             "tsc --noEmit",
+            "git show HEAD:src/main.rs",
+            "grep -rn \"key: b\" src",
+            "Get-Content C:\\work\\app\\src\\a.rs",
+            "Get-ChildItem -Path:src",
         ] {
             assert!(ok(cmd), "{cmd}");
         }
@@ -460,6 +490,7 @@ mod tests {
             "git diff --output=x",
             "npm install",
             "npm ci",
+            "npm outdated",
             "npm publish",
             "npm run deploy",
             "npm run start",
@@ -502,6 +533,18 @@ mod tests {
             "grep --file=/etc/passwd x",
             "cd .. && ls",
             "npm test --prefix ../other",
+            "cd && cat .ssh/id_rsa",
+            "cd - && cat x",
+            "Set-Location; Get-Content x",
+            "cat .\\./secret",
+            "cat C\\:/Users/x/a",
+            "cat .?/secret",
+            "cat .[.]/secret",
+            "cat \".. /secret\"",
+            "Get-ChildItem Env:",
+            "gci HKCU:\\Software",
+            "Get-Content -Path:Env:PATH",
+            "cat a,Env:PATH",
             "git diff --no-index a C:\\b",
         ] {
             assert!(!ok(cmd), "{cmd}");

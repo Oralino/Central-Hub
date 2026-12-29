@@ -124,6 +124,13 @@ export async function answer(request: ApprovalRequest, a: ApprovalAnswer): Promi
     });
     return;
   }
+  // The other cards of that run no longer offer the switch it just made.
+  if (a.kind === "allowSwitchAuto" && request.source.kind === "chat") {
+    const { chatId } = request.source;
+    const sameRun = (r: ApprovalRequest) =>
+      r.source.kind === "chat" && r.source.chatId === chatId && r.asker === request.asker && r.cwd === request.cwd;
+    set({ ...snapshot, pending: snapshot.pending.map((r) => (sameRun(r) ? { ...r, canSwitchAuto: false } : r)) });
+  }
   // A subagent's card moves only that subagent, so its chat keeps its mode (T-209).
   if (a.kind === "allowSwitchAuto" && request.source.kind === "chat" && request.source.chatId && !request.asker)
     chatSwitchedToAuto({
