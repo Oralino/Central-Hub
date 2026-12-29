@@ -209,6 +209,12 @@ pub enum Change {
     RemoveMcp {
         id: String,
     },
+    /// Replaces one argument that holds a package's version (T-212, `discover::updates`).
+    UpdateMcp {
+        id: String,
+        from: String,
+        to: String,
+    },
     InstallPlugin {
         tool: Tool,
         target: String,

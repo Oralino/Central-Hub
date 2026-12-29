@@ -3,7 +3,15 @@
 export { Icon, ICON_NAMES, type IconName } from "./icons";
 export { Button, Kbd, buttonClass, type ButtonProps, type ButtonVariant } from "./Button";
 export { Spinner } from "./Spinner";
-export { Field, FormField, inputClass, textareaClass, type FieldControlProps, type FieldProps } from "./Field";
+export {
+  exactText,
+  Field,
+  FormField,
+  inputClass,
+  textareaClass,
+  type FieldControlProps,
+  type FieldProps,
+} from "./Field";
 export { Callout } from "./Callout";
 export { GatePrompt, GateStepper, type GateStepItem, type GateStepState } from "./GatePrompt";
 export { Checkbox, Switch, Toggle } from "./Switch";

@@ -2,6 +2,7 @@
 // other tools, and its actions. Rendered by ExtensionRow. Sharing is Central's own setting, so it
 // saves without a preview; every other write goes through onAction to the preview dialog.
 import { useState, type ReactNode } from "react";
+import { getPhoneTransport } from "../phone/transport";
 import type { Extension, Tool } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
@@ -59,14 +60,15 @@ export default function ExtensionDetails({
         )}
         {ext.readOnly && <Fact name="Read-only">{ext.readOnlyReason ?? "This item can't be changed here."}</Fact>}
       </dl>
-      {(ext.canEdit || ext.canReveal || ext.canRemove) && (
+      {(ext.canEdit || (ext.canReveal && !getPhoneTransport()) || ext.canRemove) && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {ext.canEdit && (
             <Button size="sm" onClick={() => onAction("edit")}>
               Edit
             </Button>
           )}
-          {ext.canReveal && (
+          {/* The folder would open on the PC's screen. */}
+          {ext.canReveal && !getPhoneTransport() && (
             <Button size="sm" icon="folder" onClick={() => onAction("reveal")}>
               Show in folder
             </Button>

@@ -207,8 +207,16 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "plan_change"
         // The preview of a suggested extension, and what its card says. Adding is `apply_change`.
         | "plan_extension"
+        | "plan_extension_update"
+        | "browse_extensions"
+        | "refresh_extension_catalogue"
+        | "search_community_extensions"
+        | "read_pasted_extension"
+        | "list_extension_updates"
         | "list_extension_suggestions"
         | "set_extension_suggestion"
+        // Only says whether a plugin still needs a sign-in; the sign-in itself is the PC's (T-214).
+        | "plugin_sign_in_state"
         | "discard_plan"
         | "list_backups" => Yes,
         "save_settings"
@@ -225,6 +233,7 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "apply_change"
         | "set_shared" => Confirm,
         // The sign-in page opens in the PC's browser (T-211).
+        "extension_try" => Desktop("A new server is tried out in Central on the PC."),
         "extension_sign_in" | "extension_sign_in_cancel" => PC_SCREEN,
         "list_system_fonts"
         | "import_theme_background"

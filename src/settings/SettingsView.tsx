@@ -384,6 +384,7 @@ export default function SettingsView({
     text: DEFAULT_TEXT,
     promptSuggestions: true,
     suggestExtensions: true,
+    communityInChats: false,
     notifications: { blocked: true, finished: true, failed: true, prReady: true },
     githubAccounts: {},
     routing: { rules: [], defaultAgent: null },
@@ -432,8 +433,9 @@ export default function SettingsView({
     try {
       const loaded = await api.getSettings();
       if (!current()) return;
-      savedRef.current = loaded;
-      showSettings(loaded);
+      const normalized = { ...loaded, communityInChats: loaded.communityInChats ?? false };
+      savedRef.current = normalized;
+      showSettings(normalized);
       if (loaded.costLimitUsd !== null) {
         setCostDraft(loaded.costLimitUsd.toFixed(2));
       }
@@ -907,24 +909,35 @@ export default function SettingsView({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-card p-3.5">
-                    <div>
-                      <div className="text-[13px] text-text">Let agents suggest extensions</div>
-                      <div className="text-[11px] text-text-muted">
-                        They can search a catalogue on this PC. Adding always needs you.
+                  <div className="space-y-3 rounded-lg border border-line bg-surface-card p-3.5">
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-[13px] text-text">Let agents suggest extensions</div>
+                        <div className="text-[11px] text-text-muted">
+                          They can search a catalogue on this PC. Adding always needs you.
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span
+                          className={`text-[12px] ${settings.suggestExtensions ? "text-success" : "text-text-muted"}`}
+                        >
+                          {settings.suggestExtensions ? "On" : "Off"}
+                        </span>
+                        <Toggle
+                          status
+                          checked={settings.suggestExtensions}
+                          aria-label="Let agents suggest extensions"
+                          onChange={(next) => persistSettings({ ...latestRef.current, suggestExtensions: next })}
+                        />
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span
-                        className={`text-[12px] ${settings.suggestExtensions ? "text-success" : "text-text-muted"}`}
-                      >
-                        {settings.suggestExtensions ? "On" : "Off"}
-                      </span>
-                      <Toggle
-                        status
-                        checked={settings.suggestExtensions}
-                        aria-label="Let agents suggest extensions"
-                        onChange={(next) => persistSettings({ ...latestRef.current, suggestExtensions: next })}
+                    <div className="border-t border-line pt-3">
+                      <Switch
+                        checked={settings.communityInChats}
+                        disabled={!settings.suggestExtensions}
+                        label="Include community results in chats"
+                        hint="Sends the search words to the open MCP Registry. Not reviewed."
+                        onChange={(next) => persistSettings({ ...latestRef.current, communityInChats: next })}
                       />
                     </div>
                   </div>

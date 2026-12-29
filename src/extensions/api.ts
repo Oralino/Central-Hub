@@ -166,8 +166,8 @@ export const setShared = (id: string, tools: Tool[]) => invoke<void>("set_shared
 export const listBackups = () => invoke<BackupFile[]>("list_backups");
 export const revealExtension = (id: string) => invoke<void>("reveal_extension", { id });
 
-// Chat extension suggestions and review-before-add contract (T-211).
-export type Trust = "publisherChecked" | "reviewed";
+// Chat extension suggestions and review-before-add contract (T-211, T-212).
+export type Trust = "publisherChecked" | "reviewed" | "unreviewed";
 export type Runs = "online" | "local" | "plugin";
 
 export interface CatalogueInput {
@@ -206,7 +206,8 @@ export interface CatalogueEntry {
   options: InstallOption[];
 }
 
-export type SignInState = "done" | "notNeeded" | "needed" | "inTool";
+/** `noServer`: the plugin works, but Codex doesn't load its online server (T-214). */
+export type SignInState = "done" | "notNeeded" | "needed" | "inTool" | "noServer";
 
 export interface AddedServer {
   tool: Tool;
@@ -247,17 +248,77 @@ export const planExtension = (
   shown: string,
 ) => invoke<{ plan: Plan; name: string }>("plan_extension", { entryId, optionId, tool, values, shown });
 
-/** Waits for browser sign-in, up to 5 minutes; rejects with a plain sentence. */
-export const signInExtension = (tool: Tool, name: string) =>
-  invoke<"done" | "notNeeded" | "inTool">("extension_sign_in", { tool, name });
+/** Numbers sign-ins and first starts, so a skip only ever ends the one on screen (T-212). */
+let attempt = Date.now();
 
-export const cancelSignIn = () => invoke<void>("extension_sign_in_cancel");
+/** Whether a plugin that was just added (`name@marketplace`) brings a server or app that still needs a
+ * sign-in (T-214). Signs in to nothing. */
+export const pluginSignInState = (tool: Tool, name: string) =>
+  invoke<"needed" | "notNeeded" | "inTool" | "noServer">("plugin_sign_in_state", { tool, name });
+
+/** Waits for browser sign-in, up to 5 minutes; rejects with a plain sentence. `name` is a server's name,
+ * or a plugin's `name@marketplace`. */
+export const signInExtension = (tool: Tool, name: string) =>
+  invoke<"done" | "notNeeded" | "inTool" | "noServer">("extension_sign_in", { tool, name, attempt: ++attempt });
+
+/** Starts a just-added server that runs on this PC once, so its download is done and it is known to
+ * work (T-212). Rejects with the reason it didn't; `cancelSignIn` skips it. */
+export const tryExtension = (tool: Tool, name: string) =>
+  invoke<void>("extension_try", { tool, name, attempt: ++attempt });
+
+export const cancelSignIn = () => invoke<void>("extension_sign_in_cancel", { attempt });
 
 /** Subscribes to `extension-suggestions` (no payload; caller re-lists). */
 export function onSuggestionsChanged(handler: () => void): () => void {
   const un = listen("extension-suggestions", () => handler()).catch(() => null);
   return () => void un.then((f) => f?.());
 }
+
+// Discover catalogue, community search, pasted installs and updates contract (T-212).
+export interface BrowseItem {
+  entry: CatalogueEntry;
+  installed: { tool: Tool; name: string; enabled: boolean }[];
+}
+
+export interface BrowsePage {
+  items: BrowseItem[];
+  total: number;
+  /** Unix seconds when the catalogue was last fetched, or null if not fetched yet. */
+  fetchedAt: number | null;
+}
+
+export const browseExtensions = (q: {
+  query: string;
+  kind: "mcp" | "plugin" | null;
+  tool: Tool | null;
+  offset: number;
+}) => invoke<BrowsePage>("browse_extensions", q);
+
+export const refreshCatalogue = () => invoke<void>("refresh_extension_catalogue");
+
+export const searchCommunity = (query: string, tool: Tool | null) =>
+  invoke<BrowseItem[]>("search_community_extensions", { query, tool });
+
+export interface Pasted {
+  entry: CatalogueEntry;
+  values: Record<string, string>;
+  listed: CatalogueEntry | null;
+}
+
+export const readPastedExtension = (text: string) => invoke<Pasted[]>("read_pasted_extension", { text });
+
+export interface ExtensionUpdate {
+  id: string;
+  tool: Tool;
+  name: string;
+  title: string;
+  from: string;
+  to: string;
+}
+
+export const listExtensionUpdates = () => invoke<ExtensionUpdate[]>("list_extension_updates");
+
+export const planExtensionUpdate = (id: string, to: string) => invoke<Plan>("plan_extension_update", { id, to });
 
 /** Errors from the core arrive as plain strings written for the owner. */
 export function errorText(e: unknown): string {

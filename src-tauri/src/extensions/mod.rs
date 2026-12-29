@@ -6,15 +6,20 @@
 pub mod backups;
 pub mod catalogue;
 pub mod codextoml;
+pub mod discover;
 pub mod jsonfile;
 pub mod mask;
 pub mod model;
 pub mod moves;
+pub mod pasted;
+pub mod plugin_signin;
+pub mod plugins;
 pub mod roots;
 pub mod scan;
 pub mod share;
 pub mod signin;
 pub mod suggest;
+pub mod tryout;
 pub mod writer;
 
 use crate::store::io::{load_or_default, write_atomic_verified};

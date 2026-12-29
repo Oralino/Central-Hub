@@ -10,7 +10,7 @@ export function DiffBlock({ diff, showMaskNote = true }: { diff: DiffLine[]; sho
         {diff.map((l, i) => (
           <div
             key={i}
-            className={`whitespace-pre ${
+            className={`w-max min-w-full whitespace-pre ${
               l.kind === "add"
                 ? "bg-success-tint text-success"
                 : l.kind === "del"

@@ -10,10 +10,14 @@ import {
   followUpText,
   initialSelectedTools,
   isSafeHttpsUrl,
+  menuName,
   missingRequiredInputs,
+  noServerText,
   optionLabels,
   pickDefaultOption,
+  signInWaitText,
   toolChoices,
+  trustCopy,
 } from "../../src/extensions/suggest.ts";
 
 function opt(p: Partial<InstallOption> & Pick<InstallOption, "id" | "runs">): InstallOption {
@@ -66,7 +70,7 @@ test("optionLabels numbers duplicate runs values", () => {
   ]);
   assert.deepEqual(labels, [
     { id: "1", label: "Runs online (1)" },
-    { id: "2", label: "On this PC" },
+    { id: "2", label: "On your PC" },
     { id: "3", label: "Runs online (2)" },
   ]);
 });
@@ -84,7 +88,7 @@ test("entryMetaLine formats online, local and plugin lines", () => {
       entry({ title: "Playwright", publisher: "microsoft", options: [opt({ id: "1", runs: "local" })] }),
       "codex",
     ),
-    "From microsoft, runs on this PC",
+    "From microsoft, runs on your PC",
   );
   assert.equal(
     entryMetaLine(
@@ -136,6 +140,13 @@ test("addButtonLabel, missingRequiredInputs, isSafeHttpsUrl and helpers", () => 
   assert.equal(addButtonLabel(onlineNoReq, false), "Add and sign in");
   assert.equal(addButtonLabel(onlineNoReq, true), "Add");
   assert.equal(addButtonLabel(onlineReq, false), "Add");
+  assert.equal(addButtonLabel(onlineNoReq, false, "unreviewed"), "Add anyway");
+  assert.equal(trustCopy("unreviewed").badge, "Not reviewed");
+  assert.equal(chatToolSupported(entry({ title: "X", publisher: "x", options: [onlineNoReq] }), null), true);
+  assert.deepEqual(
+    initialSelectedTools(opt({ id: "1", runs: "online", tools: ["codex", "antigravity"] }), statuses, null),
+    ["antigravity"],
+  );
   assert.deepEqual(missingRequiredInputs(onlineReq, {}), ["KEY"]);
   assert.deepEqual(missingRequiredInputs(onlineReq, { KEY: "  abc  " }), []);
   assert.equal(isSafeHttpsUrl("https://github.com/a/b"), true);
@@ -144,4 +155,13 @@ test("addButtonLabel, missingRequiredInputs, isSafeHttpsUrl and helpers", () => 
   assert.equal(chatToolToExtensionTool("hub"), null);
   assert.equal(chatToolToExtensionTool("codex"), "codex");
   assert.equal(entryInitial("supabase"), "S");
+});
+
+test("a plugin's sign-in names the place and the server the owner sees (T-214)", () => {
+  assert.equal(menuName("linear@antigravity-plugins-partners"), "linear");
+  assert.equal(menuName("supabase"), "supabase");
+  assert.match(noServerText("Sentry", "codex"), /^Codex doesn't load .* use Sentry itself, add its MCP server/);
+  assert.match(signInWaitText("Linear", "codex", true), /connect Linear to ChatGPT/);
+  assert.match(signInWaitText("Linear", "codex", false), /sign in to Linear for Codex/);
+  assert.match(signInWaitText("linear", "claudeCode", true), /sign in to linear for Claude Code/);
 });

@@ -1,6 +1,7 @@
 //! Signs a tool in to an online MCP server the owner just added (T-211), by running the tool's own
 //! `mcp login`: the browser opens, and the tool keeps the token itself. Central never sees it.
-//! Called from the review screen (`src/extensions/ReviewDialog.tsx`).
+//! For a plugin that brings its own servers or ChatGPT app, `plugin_signin` says what to sign in to
+//! (T-214). Called from the review screen (`src/extensions/ReviewDialog.tsx`).
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -11,9 +12,10 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 use super::model::Tool;
+use super::plugin_signin;
 use super::roots::Roots;
 use super::writer;
-use crate::providers::process::{Job, run_collect_cancellable};
+use crate::providers::process::{Job, run_collect, run_collect_cancellable};
 
 /// How long the owner has to finish in the browser.
 const WAIT: Duration = Duration::from_secs(5 * 60);
@@ -24,6 +26,26 @@ const PROBE: Duration = Duration::from_secs(15);
 pub struct SignIn {
     busy: Mutex<()>,
     cancel: AtomicBool,
+    /// The attempt that runs, and the last one the owner skipped. The page numbers them, so a skip
+    /// that overtakes its own start still counts, and never hits the next attempt.
+    attempts: Mutex<(u64, u64)>,
+}
+
+impl SignIn {
+    /// Called once this attempt holds `busy`.
+    fn begin(&self, attempt: u64) {
+        let mut a = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
+        a.0 = attempt;
+        self.cancel.store(a.1 == attempt, Ordering::SeqCst);
+    }
+
+    fn skip(&self, attempt: u64) {
+        let mut a = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
+        a.1 = a.1.max(attempt);
+        if a.0 == attempt {
+            self.cancel.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -34,6 +56,11 @@ pub enum Outcome {
     NotNeeded,
     /// Antigravity has no login command: the owner signs in from its own `/mcp` menu.
     InTool,
+    /// A plugin's sign-in is still to do. Only `plugin_sign_in_state` answers this.
+    Needed,
+    /// The plugin works, but not its online server: Codex doesn't load it, so there is nothing to
+    /// sign in to (openai/codex issue 34859).
+    NoServer,
 }
 
 /// The program and arguments that sign `tool` in to `name`.
@@ -57,15 +84,24 @@ fn login_command(tool: Tool, name: &str) -> Result<(PathBuf, Vec<OsString>), Str
 /// Whether the server turns away a call without a token. A server that can't be reached counts as
 /// needing one, so the tool's own login gives the reason.
 fn needs_sign_in(url: &str) -> bool {
+    status_without_token(url).is_none_or(|s| !(200..300).contains(&s))
+}
+
+/// The same for a plugin's server, which the owner didn't pick by its address: only a clear "who are
+/// you" counts. A server that is down must not hold up a plugin that also has skills.
+fn asks_for_sign_in(url: &str) -> bool {
+    matches!(status_without_token(url), Some(401 | 403))
+}
+
+/// The HTTP status of a greeting without a token; `None` when the server can't be reached.
+fn status_without_token(url: &str) -> Option<u16> {
     let body = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mcp-client","version":"1"}}}"#;
     let headers = [
         ("Content-Type", "application/json"),
         ("Accept", "application/json, text/event-stream"),
     ];
-    match crate::providers::http::post_json(url, &headers, body, PROBE) {
-        Ok((status, _)) => !(200..300).contains(&status),
-        Err(_) => true,
-    }
+    let (status, _) = crate::providers::http::post_json(url, &headers, body, PROBE).ok()?;
+    Some(status)
 }
 
 /// Runs a login that insists on a terminal (`claude mcp login` does) in a hidden pseudo console,
@@ -200,8 +236,72 @@ fn last_line(raw: &str) -> String {
         .to_string()
 }
 
+/// A failure as the page may show it.
+fn shown(e: &str) -> String {
+    writer::mask_text(e).chars().take(300).collect()
+}
+
+/// Whether Claude Code already holds a sign-in for `name`, from its own live check. Any doubt counts
+/// as no: then its login runs, which is right for a new server.
+fn claude_signed_in(name: &str) -> bool {
+    let Some(claude) = writer::find_on_path("claude") else {
+        return false;
+    };
+    let args = vec!["mcp".into(), "get".into(), name.into()];
+    run_collect(&claude, args, PROBE, "The check").is_ok_and(|out| says_connected(&out))
+}
+
+/// Reads the `Status:` line of `claude mcp get`.
+fn says_connected(out: &str) -> bool {
+    out.lines()
+        .filter_map(|l| l.trim().strip_prefix("Status:"))
+        .any(|s| s.trim_matches(|c: char| !c.is_alphabetic()) == "Connected")
+}
+
+/// The names of a Claude Code plugin's servers that need a sign-in it doesn't have yet.
+fn claude_asking(roots: &Roots, target: &str) -> Vec<String> {
+    let mut names = asking(plugin_signin::claude_servers(roots, target));
+    names.retain(|name| !claude_signed_in(name));
+    names
+}
+
+/// The names of the servers that turn away a call without a token.
+fn asking(servers: Vec<(String, String)>) -> Vec<String> {
+    servers
+        .into_iter()
+        .filter(|(_, url)| asks_for_sign_in(url))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Whether the plugin `target` (`name@marketplace`) can't be used before a sign-in.
+fn plugin_state(roots: &Roots, tool: Tool, target: &str) -> Result<Outcome, String> {
+    let needed = match tool {
+        Tool::ClaudeCode => !claude_asking(roots, target).is_empty(),
+        Tool::Codex => {
+            let apps = plugin_signin::codex_apps(roots, target);
+            if apps.is_empty() && plugin_signin::codex_has_server(roots, target) {
+                return Ok(Outcome::NoServer);
+            }
+            !apps.is_empty()
+                && !plugin_signin::codex_missing(&apps, &AtomicBool::new(false))
+                    .map_err(|e| shown(&e))?
+                    .is_empty()
+        }
+        _ if !asking(plugin_signin::antigravity_servers(roots, target)).is_empty() => {
+            return Ok(Outcome::InTool);
+        }
+        _ => false,
+    };
+    Ok(if needed {
+        Outcome::Needed
+    } else {
+        Outcome::NotNeeded
+    })
+}
+
 impl SignIn {
-    fn run(&self, roots: &Roots, tool: Tool, name: &str) -> Result<Outcome, String> {
+    fn run(&self, roots: &Roots, tool: Tool, name: &str, attempt: u64) -> Result<Outcome, String> {
         writer::valid_name(name)?;
         let (url, has_headers) = writer::online_url(roots, tool, name)?;
         // A server added with a key in a header signs in with that key.
@@ -211,36 +311,158 @@ impl SignIn {
         if tool == Tool::Antigravity {
             return Ok(Outcome::InTool);
         }
+        if tool == Tool::ClaudeCode && claude_signed_in(name) {
+            return Ok(Outcome::NotNeeded);
+        }
         let _one = self
             .busy
             .try_lock()
             .map_err(|_| "Another sign-in is still open. Finish or skip it first.")?;
-        self.cancel.store(false, Ordering::SeqCst);
+        self.begin(attempt);
         let (program, args) = login_command(tool, name)?;
         let ran = if tool == Tool::ClaudeCode {
             run_in_console(&program, &args, WAIT, &self.cancel)
         } else {
             run_collect_cancellable(&program, args, WAIT, "The sign-in", &self.cancel).map(|_| ())
         };
-        ran.map(|()| Outcome::Done)
-            .map_err(|e| writer::mask_text(&e).chars().take(300).collect())
+        ran.map(|()| Outcome::Done).map_err(|e| shown(&e))
+    }
+
+    /// Signs a just-added plugin in to everything it brings that asks for it (T-214): Claude Code
+    /// through its login, one server after the other; Codex by connecting the plugin's ChatGPT app.
+    fn run_plugin(
+        &self,
+        roots: &Roots,
+        tool: Tool,
+        target: &str,
+        attempt: u64,
+        open: &dyn Fn(&str) -> Result<(), String>,
+    ) -> Result<Outcome, String> {
+        let _one = self
+            .busy
+            .try_lock()
+            .map_err(|_| "Another sign-in is still open. Finish or skip it first.")?;
+        self.begin(attempt);
+        match tool {
+            Tool::ClaudeCode => {
+                let servers = claude_asking(roots, target);
+                // Skipped while the servers were still being asked.
+                if self.cancel.load(Ordering::SeqCst) {
+                    return Err("The sign-in was stopped.".into());
+                }
+                for name in &servers {
+                    let (program, args) = login_command(tool, name)?;
+                    run_in_console(&program, &args, WAIT, &self.cancel).map_err(|e| shown(&e))?;
+                }
+                Ok(if servers.is_empty() {
+                    Outcome::NotNeeded
+                } else {
+                    Outcome::Done
+                })
+            }
+            Tool::Codex => {
+                let mut apps = plugin_signin::codex_apps(roots, target);
+                if apps.is_empty() && plugin_signin::codex_has_server(roots, target) {
+                    return Ok(Outcome::NoServer);
+                }
+                if !apps.is_empty() {
+                    apps =
+                        plugin_signin::codex_missing(&apps, &self.cancel).map_err(|e| shown(&e))?;
+                }
+                if apps.is_empty() {
+                    return Ok(Outcome::NotNeeded);
+                }
+                plugin_signin::connect_codex(&apps, open, WAIT, &self.cancel)
+                    .map(|()| Outcome::Done)
+                    .map_err(|e| shown(&e))
+            }
+            _ => plugin_state(roots, tool, target),
+        }
     }
 }
 
 #[tauri::command]
-pub fn extension_sign_in(app: AppHandle, tool: Tool, name: String) -> Result<Outcome, String> {
+pub fn extension_sign_in(
+    app: AppHandle,
+    tool: Tool,
+    name: String,
+    attempt: u64,
+) -> Result<Outcome, String> {
     let roots = app.state::<super::ExtensionsState>().roots.clone();
-    app.state::<SignIn>().run(&roots, tool, &name)
+    let state = app.state::<SignIn>();
+    if plugin_signin::split(&name).is_some() {
+        let open = |url: &str| {
+            use tauri_plugin_opener::OpenerExt;
+            app.opener()
+                .open_url(url, None::<&str>)
+                .map_err(|e| format!("Couldn't open the browser: {e}."))
+        };
+        return state.run_plugin(&roots, tool, &name, attempt, &open);
+    }
+    state.run(&roots, tool, &name, attempt)
+}
+
+/// Asked right after a plugin was added, before the chat is told to go on. Signs in to nothing.
+#[tauri::command]
+pub fn plugin_sign_in_state(app: AppHandle, tool: Tool, name: String) -> Result<Outcome, String> {
+    plugin_signin::split(&name).ok_or("That isn't a plugin's name.")?;
+    let roots = app.state::<super::ExtensionsState>().roots.clone();
+    plugin_state(&roots, tool, &name)
+}
+
+/// Starts a server that was just added once, see `tryout`. Shares "Skip" with the sign-in.
+#[tauri::command]
+pub fn extension_try(app: AppHandle, tool: Tool, name: String, attempt: u64) -> Result<(), String> {
+    writer::valid_name(&name)?;
+    let entry = writer::stored_entry(&app.state::<super::ExtensionsState>().roots, tool, &name)?;
+    let state = app.state::<SignIn>();
+    let _one = state
+        .busy
+        .try_lock()
+        .map_err(|_| "Another server is still being checked.")?;
+    state.begin(attempt);
+    super::tryout::run(&entry, &state.cancel)
 }
 
 #[tauri::command]
-pub fn extension_sign_in_cancel(state: tauri::State<'_, SignIn>) {
-    state.cancel.store(true, Ordering::SeqCst);
+pub fn extension_sign_in_cancel(state: tauri::State<'_, SignIn>, attempt: u64) {
+    state.skip(attempt);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skip_counts_for_its_own_attempt_only() {
+        let s = SignIn::default();
+        let stopped = || s.cancel.load(Ordering::SeqCst);
+        s.skip(1);
+        s.begin(1);
+        assert!(stopped(), "it came before the start");
+        s.begin(2);
+        assert!(!stopped());
+        s.skip(1);
+        assert!(!stopped(), "a late skip of the last one");
+        s.skip(2);
+        assert!(stopped());
+        s.skip(3);
+        s.skip(2);
+        s.begin(3);
+        assert!(stopped(), "an older skip doesn't undo a newer one");
+    }
+
+    #[test]
+    fn only_a_connected_server_counts_as_signed_in() {
+        let get = |status: &str| {
+            format!("plugin:a:a:\n  Scope: User config\n  Status: {status}\n  Type: http\n")
+        };
+        assert!(says_connected(&get("✔ Connected")));
+        assert!(!says_connected(&get("! Needs authentication")));
+        assert!(!says_connected(&get("✘ Failed to connect")));
+        assert!(!says_connected(&get("✘ Not Connected")));
+        assert!(!says_connected("Connected"));
+    }
 
     #[test]
     fn the_reason_is_read_without_terminal_codes() {

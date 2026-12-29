@@ -1,31 +1,37 @@
-// One extension as one line of the list (T-159): logo, name, what it does and its switch. Rendered
-// by ExtensionsView; the line opens in place to ExtensionDetails.
-import type { Extension, Tool } from "./api";
+// One extension as one line of the list (T-159, T-212): logo, name, what it does, optional update
+// button and its switch. Rendered by ExtensionsView; opens in place to ExtensionDetails.
+import type { Extension, ExtensionUpdate, Tool } from "./api";
 import ExtensionDetails from "./ExtensionDetails";
 import { TOOL_LABEL } from "./list";
 import { Highlight, toolProvider } from "./ui";
-import { ExpandRow, ProviderMark, Toggle } from "../ui";
+import { Button, ExpandRow, ProviderMark, Toggle } from "../ui";
 
 export type RowAction = "edit" | "toggle" | "reveal" | "remove";
 
 export default function ExtensionRow({
   ext,
   contents,
+  update,
+  updating,
   q,
   open,
   codexInstalled,
   onOpen,
   onAction,
+  onUpdate,
   onShared,
 }: {
   ext: Extension;
   /** What this plugin brings, listed in its details. */
   contents: Extension[];
+  update?: ExtensionUpdate;
+  updating?: boolean;
   q: string;
   open: boolean;
   codexInstalled: boolean;
   onOpen: () => void;
   onAction: (a: RowAction) => void;
+  onUpdate?: (u: ExtensionUpdate) => void;
   onShared: (id: string, tools: Tool[]) => void;
 }) {
   const shared = ext.sharedWith.filter((t) => t !== ext.tool).map((t) => TOOL_LABEL[t]);
@@ -47,7 +53,16 @@ export default function ExtensionRow({
       open={open}
       onToggle={onOpen}
       itemId={ext.id}
-      trailing={<span className="flex min-w-16 justify-end text-[11px] text-text-muted">{state}</span>}
+      trailing={
+        <span className="flex items-center gap-2">
+          {update && onUpdate && (
+            <Button size="sm" busy={updating} onClick={() => onUpdate(update)}>
+              Update to {update.to}
+            </Button>
+          )}
+          <span className="flex min-w-12 justify-end text-[11px] text-text-muted">{state}</span>
+        </span>
+      }
       details={
         <ExtensionDetails
           ext={ext}

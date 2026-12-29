@@ -80,6 +80,8 @@ pub struct Suggestions {
     file: PathBuf,
     items: Mutex<Vec<Suggestion>>,
     changed: Box<dyn Fn() + Send + Sync>,
+    /// Whether chats may search the open registry too (Settings, off by default, T-212).
+    community: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl Suggestions {
@@ -101,6 +103,7 @@ impl Suggestions {
             items: Mutex::new(items),
             file,
             changed,
+            community: Box::new(|| false),
         }
     }
 
@@ -138,7 +141,12 @@ impl Suggestions {
         if query.is_empty() || query.chars().count() > 200 {
             return Err("Pass `query`: a few words, such as the service's name.".into());
         }
-        let found = self.catalogue.search(query, Some(who.tool), 8)?;
+        let mut found = self.catalogue.search(query, Some(who.tool), 8)?;
+        if (self.community)() {
+            // A registry that doesn't answer leaves the reviewed matches as they are.
+            let more = self.catalogue.community(query, Some(who.tool));
+            found.extend(more.unwrap_or_default().into_iter().take(5));
+        }
         if found.is_empty() {
             return Ok(format!(
                 "Nothing in the catalogue matches \"{query}\" for {}. Try the service's name or another word, or tell the user none was found.",
@@ -265,11 +273,12 @@ fn row(e: &Entry, tool: Tool) -> Value {
         "checked": match e.trust {
             Trust::PublisherChecked => "publisher's web domain confirmed",
             Trust::Reviewed => "in a curated list",
+            Trust::Unreviewed => "NOT reviewed by anyone: suggest only when nothing else fits, and say so",
         },
         "runs": option.map(|o| match o.runs {
             Runs::Online => "online",
             Runs::Local => "on the user's PC",
-            Runs::Plugin => "as a Claude Code plugin",
+            Runs::Plugin => "as a plugin",
         }),
         "asks_for": option.map(|o| o.inputs.iter().filter(|i| i.required).map(|i| i.label.clone()).collect::<Vec<_>>()),
     })
@@ -420,19 +429,25 @@ pub fn plan_extension(
 /// The app's suggestions, with the catalogue in its data folder. Called once by `lib.rs`.
 pub fn for_app(app: &AppHandle, data_dir: &Path, roots: &super::roots::Roots) -> Suggestions {
     let emit = app.clone();
-    Suggestions::new(
+    let settings = app.clone();
+    let mut all = Suggestions::new(
         data_dir,
         Catalogue::new(
             data_dir.join("extension-catalogue.json"),
-            roots.claude_dir().join(
-                "plugins/marketplaces/claude-plugins-official/.claude-plugin/marketplace.json",
-            ),
+            super::plugins::PluginLists::new(roots),
             catalogue::http_fetch(),
         ),
         Box::new(move || {
             let _ = emit.emit("extension-suggestions", ());
         }),
-    )
+    );
+    all.community = Box::new(move || {
+        settings
+            .state::<crate::store::StoreState>()
+            .get_settings()
+            .community_in_chats
+    });
+    all
 }
 
 #[cfg(test)]

@@ -12,6 +12,15 @@ export function inputClass({ mono = false, size = "md" }: { mono?: boolean; size
   );
 }
 
+/** For text that has to stay as typed (commands, addresses, names, keys): without these a phone's
+ * keyboard turns `npx` into `Npx` (T-214). Spread onto the input. */
+export const exactText = {
+  autoCapitalize: "none",
+  autoCorrect: "off",
+  autoComplete: "off",
+  spellCheck: false,
+} as const;
+
 export const textareaClass =
   "w-full rounded-md border border-line-strong bg-surface-sunk px-2.5 py-2 text-[13px] text-text " +
   "placeholder:text-text-muted outline-none focus:border-accent focus:shadow-focus disabled:opacity-50";

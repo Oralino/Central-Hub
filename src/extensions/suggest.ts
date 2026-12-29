@@ -1,5 +1,5 @@
-// Pure logic for chat extension suggestions and the review dialog (T-211).
-// Used by SuggestionCard, ReviewDialog and ChatView; tested in tests/extensions/suggest.test.ts.
+// Pure logic for chat extension suggestions and the review dialog (T-211, T-212).
+// Used by SuggestionCard, ReviewDialog, DiscoverView and ChatView; tested in tests/extensions/suggest.test.ts.
 import type { CatalogueEntry, InstallOption, Runs, Tool, ToolStatus, Trust } from "./api";
 
 const TOOL_LABEL: Record<Tool, string> = {
@@ -18,19 +18,24 @@ export function chatToolToExtensionTool(tool: string): Tool | null {
   return null;
 }
 
-/** First install option that supports the chat's tool, falling back to the first option overall. */
-export function pickDefaultOption(entry: CatalogueEntry, chatTool: Tool): InstallOption | null {
-  return entry.options.find((o) => o.tools.includes(chatTool)) ?? entry.options[0] ?? null;
+/** First install option that supports the chat's tool, falling back to the first option overall (T-212). */
+export function pickDefaultOption(entry: CatalogueEntry, chatTool: Tool | null): InstallOption | null {
+  if (chatTool) {
+    const match = entry.options.find((o) => o.tools.includes(chatTool));
+    if (match) return match;
+  }
+  return entry.options[0] ?? null;
 }
 
-/** True when at least one install option of the entry supports the chat's tool. */
-export function chatToolSupported(entry: CatalogueEntry, chatTool: Tool): boolean {
+/** True when at least one install option of the entry supports the chat's tool, or when opened outside a chat (T-212). */
+export function chatToolSupported(entry: CatalogueEntry, chatTool: Tool | null): boolean {
+  if (!chatTool) return true;
   return entry.options.some((o) => o.tools.includes(chatTool));
 }
 
 const RUNS_LABEL: Record<Runs, string> = {
   online: "Runs online",
-  local: "On this PC",
+  local: "On your PC",
   plugin: "Plugin",
 };
 
@@ -53,7 +58,7 @@ export function entryMetaLine(entry: CatalogueEntry, chatTool: Tool): string {
   const opt = pickDefaultOption(entry, chatTool);
   if (!opt) return `From ${entry.publisher}`;
   if (opt.runs === "online") return `From ${entry.publisher}, runs online`;
-  if (opt.runs === "local") return `From ${entry.publisher}, runs on this PC`;
+  if (opt.runs === "local") return `From ${entry.publisher}, runs on your PC`;
   const target = opt.tools.length === 1 ? TOOL_LABEL[opt.tools[0]] : TOOL_LABEL.claudeCode;
   return `From ${entry.publisher}, ${target} plugin`;
 }
@@ -79,16 +84,26 @@ export function toolChoices(option: InstallOption, statuses: readonly ToolStatus
       return { tool, label: TOOL_LABEL[tool], supported, installed, disabled: true, reason: "Not installed" };
     }
     if (!supported) {
-      const reason = option.runs === "plugin" ? "Claude Code plugin only" : "Not supported by this option";
+      const reason =
+        option.runs === "plugin" ? `${formatToolList(option.tools)} plugin only` : "Not supported by this option";
       return { tool, label: TOOL_LABEL[tool], supported, installed, disabled: true, reason };
     }
     return { tool, label: TOOL_LABEL[tool], supported, installed, disabled: false, reason: null };
   });
 }
 
-/** Initial ticked tools: the chat's own tool when it is enabled for the chosen option. */
-export function initialSelectedTools(option: InstallOption, statuses: readonly ToolStatus[], chatTool: Tool): Tool[] {
-  const choice = toolChoices(option, statuses).find((c) => c.tool === chatTool);
+/** Initial ticked tools: the chat's own tool when set, or the first installed supported tool from Discover (T-212). */
+export function initialSelectedTools(
+  option: InstallOption,
+  statuses: readonly ToolStatus[],
+  chatTool: Tool | null,
+): Tool[] {
+  const choices = toolChoices(option, statuses);
+  if (!chatTool) {
+    const first = choices.find((c) => !c.disabled);
+    return first ? [first.tool] : [];
+  }
+  const choice = choices.find((c) => c.tool === chatTool);
   return choice && !choice.disabled ? [chatTool] : [];
 }
 
@@ -100,27 +115,50 @@ export function formatToolList(tools: readonly Tool[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/** What Antigravity's `/mcp` menu calls it: a plugin's name comes without its marketplace (T-214). */
+export function menuName(name: string): string {
+  return name.split("@")[0];
+}
+
+/** For a plugin whose online server its tool doesn't load; the chat still goes on with its skills (T-214). */
+export function noServerText(title: string, tool: Tool): string {
+  return `${TOOL_LABEL[tool]} doesn't load the online server of this plugin, only its skills. To use ${title} itself, add its MCP server: search for it in Discover, or paste its address in Add your own.`;
+}
+
+/** Where a sign-in happens, for the line shown while waiting. Codex reaches a plugin's service through
+ * an app in the owner's ChatGPT account (T-214). */
+export function signInWaitText(title: string, tool: Tool, plugin: boolean): string {
+  if (plugin && tool === "codex") return `Waiting for you to connect ${title} to ChatGPT in your browser, for Codex`;
+  return `Waiting for you to sign in to ${title} for ${TOOL_LABEL[tool]} in your browser`;
+}
+
 /** Automatic chat follow-up sent after an extension is added to the chat's tool. */
 export function followUpText(title: string, tools: readonly Tool[]): string {
   return `${title} is added to ${formatToolList(tools)}. Continue with my last request.`;
 }
 
-/** Primary button label in ReviewDialog: "Add and sign in" for online options without required inputs on desktop. */
-export function addButtonLabel(option: InstallOption, isPhone = false): string {
+/** Primary button label in ReviewDialog: "Add anyway" for unreviewed, "Add and sign in" for online without inputs (T-212). */
+export function addButtonLabel(option: InstallOption, isPhone = false, trust?: Trust): string {
+  if (trust === "unreviewed") return "Add anyway";
   if (!isPhone && option.runs === "online" && !option.inputs.some((i) => i.required)) return "Add and sign in";
   return "Add";
 }
 
-/** Trust badge text and publisher subtitle prefix. */
+/** Trust badge text and publisher subtitle prefix (T-212). */
 export function trustCopy(trust: Trust): { badge: string; publisherPrefix: string } {
-  return trust === "publisherChecked"
-    ? { badge: "Publisher checked", publisherPrefix: "Published from" }
-    : { badge: "Reviewed", publisherPrefix: "Published by" };
+  if (trust === "publisherChecked") return { badge: "Publisher checked", publisherPrefix: "Published from" };
+  if (trust === "unreviewed") return { badge: "Not reviewed", publisherPrefix: "Published by" };
+  return { badge: "Reviewed", publisherPrefix: "Published by" };
 }
 
 /** Keys of required inputs that are still empty after trimming; an empty one with a default uses that. */
 export function missingRequiredInputs(option: InstallOption, values: Record<string, string>): string[] {
   return option.inputs.filter((i) => i.required && !i.default && !(values[i.key] ?? "").trim()).map((i) => i.key);
+}
+
+/** The values this option asks for: pasted ones may belong to another way of running it (T-212). */
+export function knownValues(option: InstallOption, values: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(option.inputs.filter((i) => values[i.key]).map((i) => [i.key, values[i.key]]));
 }
 
 /** Only https links are opened from catalogue entries. */
