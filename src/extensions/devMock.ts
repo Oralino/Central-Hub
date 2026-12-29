@@ -1,6 +1,18 @@
 // In-memory stand-in for the Tauri commands so `npm run dev` in a plain browser shows the
 // Extensions screen. Chosen by client.ts only when __TAURI_INTERNALS__ is absent.
-import type { Applied, BackupFile, Change, Extension, Inventory, McpForm, Plan, Tool } from "./api";
+import type {
+  AddedServer,
+  Applied,
+  BackupFile,
+  Change,
+  Extension,
+  Inventory,
+  McpForm,
+  Plan,
+  Suggestion,
+  SuggestionStatus,
+  Tool,
+} from "./api";
 
 const pause = <T>(v: T, ms = 150) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
@@ -323,3 +335,199 @@ export const listBackups = (): Promise<BackupFile[]> => {
 };
 
 export const revealExtension = (): Promise<void> => pause(undefined, 0);
+
+// In-memory chat extension suggestions for browser dev preview (T-211).
+let mockSuggestions: Suggestion[] = [
+  {
+    id: "sug-1",
+    tool: "claudeCode",
+    reason: "I can't reach your database yet. Supabase has its own server for this, so I'd use that one.",
+    createdAtMs: Date.now() - 60_000,
+    status: "open",
+    added: [],
+    entries: [
+      {
+        id: "supabase",
+        kind: "mcp",
+        title: "Supabase",
+        description: "Query tables, read logs and manage your Supabase projects",
+        publisher: "supabase.com",
+        trust: "publisherChecked",
+        sourceUrl: "https://github.com/supabase-community/supabase-mcp",
+        homepage: "https://supabase.com",
+        stars: 2400,
+        topics: ["postgres", "database"],
+        options: [
+          {
+            id: "supabase-online",
+            runs: "online",
+            sse: false,
+            inputs: [],
+            version: null,
+            plugin: null,
+            tools: ["claudeCode", "codex", "antigravity"],
+            shown: "https://mcp.supabase.com/mcp",
+          },
+          {
+            id: "supabase-local",
+            runs: "local",
+            sse: false,
+            inputs: [
+              {
+                key: "SUPABASE_ACCESS_TOKEN",
+                label: "Access token",
+                description: "Personal access token from your Supabase account settings",
+                required: true,
+                secret: true,
+                default: null,
+                choices: [],
+              },
+            ],
+            version: "0.4.2",
+            plugin: null,
+            tools: ["claudeCode", "antigravity"],
+            shown: "npx -y @supabase/mcp-server-supabase@0.4.2",
+          },
+        ],
+      },
+      {
+        id: "postgres-helper",
+        kind: "mcp",
+        title: "postgres-helper",
+        description: "Read-only SQL queries and schema inspection against Postgres",
+        publisher: "sample-dev",
+        trust: "reviewed",
+        sourceUrl: "https://github.com/sample-dev/postgres-helper",
+        homepage: null,
+        stars: 310,
+        topics: ["postgres"],
+        options: [
+          {
+            id: "pg-local",
+            runs: "local",
+            sse: false,
+            inputs: [
+              {
+                key: "DATABASE_URL",
+                label: "DATABASE_URL",
+                description: "Paste your connection string",
+                required: true,
+                secret: true,
+                default: "postgres://localhost:5432/app",
+                choices: [],
+              },
+            ],
+            version: "1.4.2",
+            plugin: null,
+            tools: ["claudeCode", "codex", "antigravity"],
+            shown: "npx -y postgres-helper@1.4.2",
+          },
+        ],
+      },
+    ],
+  },
+];
+
+const suggestionListeners = new Set<() => void>();
+let signInCancelResolve: (() => void) | null = null;
+
+function notifySuggestions() {
+  for (const fn of suggestionListeners) fn();
+}
+
+export const listSuggestions = (_tool: Tool, _chatId: string | null, _runId: string | null): Promise<Suggestion[]> =>
+  pause(
+    mockSuggestions.map((s) => ({ ...s, added: s.added.map((a) => ({ ...a })) })),
+    60,
+  );
+
+export const setSuggestion = (id: string, status: SuggestionStatus, added: AddedServer[]): Promise<void> => {
+  mockSuggestions = mockSuggestions.map((s) =>
+    s.id === id ? { ...s, status, added: added.map((a) => ({ ...a })) } : s,
+  );
+  notifySuggestions();
+  return pause(undefined, 40);
+};
+
+export const planExtension = (
+  entryId: string,
+  optionId: string,
+  tool: Tool,
+  _values: Record<string, string>,
+): Promise<{ plan: Plan; name: string }> => {
+  const entry = mockSuggestions.flatMap((s) => s.entries).find((e) => e.id === entryId);
+  const opt = entry?.options.find((o) => o.id === optionId);
+  const name = entry?.id ?? entryId;
+  const planId = `plan-${++counter}`;
+  const isPlugin = opt?.runs === "plugin";
+  const file =
+    tool === "antigravity"
+      ? "~/.gemini/antigravity/mcp_config.json"
+      : tool === "codex"
+        ? "~/.codex/config.toml"
+        : "~/.claude.json";
+  plans.set(
+    planId,
+    isPlugin
+      ? { op: "installPlugin", tool, target: opt?.plugin ?? name }
+      : {
+          op: "addMcp",
+          tool,
+          spec: {
+            name,
+            transport: opt?.runs === "online" ? "http" : "stdio",
+            command: opt?.runs === "online" ? null : (opt?.shown ?? "npx"),
+            args: [],
+            url: opt?.runs === "online" ? opt.shown : null,
+            urlKeep: false,
+            env: [],
+            headers: [],
+          },
+        },
+  );
+  return pause({
+    name,
+    plan: {
+      planId,
+      fileLabel: "File to change",
+      title: `Add ${entry?.title ?? name}`,
+      subtitle: `${tool} reads this file on its next start.`,
+      files: isPlugin ? [] : [file],
+      diff: isPlugin
+        ? []
+        : [
+            { kind: "add", text: `"${name}": {` },
+            { kind: "add", text: `  "${opt?.runs === "online" ? "url" : "command"}": "${opt?.shown ?? ""}"` },
+            { kind: "add", text: "}" },
+          ],
+      command: isPlugin ? (opt?.shown ?? null) : null,
+      backups: isPlugin ? [] : [`~/.central-hub/backups/${tool}.bak`],
+      notes: [],
+    },
+  });
+};
+
+export const signInExtension = (tool: Tool, _name: string): Promise<"done" | "notNeeded" | "inTool"> => {
+  if (tool === "antigravity") return pause("inTool", 100);
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      signInCancelResolve = null;
+      resolve("done");
+    }, 900);
+    signInCancelResolve = () => {
+      window.clearTimeout(timer);
+      signInCancelResolve = null;
+      reject("Sign-in was skipped.");
+    };
+  });
+};
+
+export const cancelSignIn = (): Promise<void> => {
+  signInCancelResolve?.();
+  return pause(undefined, 0);
+};
+
+export function onSuggestionsChanged(handler: () => void): () => void {
+  suggestionListeners.add(handler);
+  return () => suggestionListeners.delete(handler);
+}

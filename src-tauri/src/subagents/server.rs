@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::Subagents;
 use super::own_agents::{self, Asker};
 use super::parent::TOOLS;
+use crate::extensions::suggest;
 use crate::orchestrator::hub_mcp::{bearer_token, json_rpc_error, serve_json_rpc_streaming};
 
 /// Connections served at once; each `hub_wait_subagent` holds one while it waits.
@@ -134,16 +135,16 @@ pub(crate) fn dispatch(
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-03-26"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "central-hub-agents", "version": "0.1.0" },
-                "instructions": "The user's team: other AI models (Claude, Gemini, GPT, local models) they set up in Central's Roster to work for you as writers, reviewers or QA. You lead. Do the work yourself unless a member clearly pays: each one starts without your context and adds its own cost. Good uses: an independent review of finished work, searches or test runs with long output you don't need to see, and separate parts that can be done at the same time. Not for small edits, files you have already read, or steps that depend on this conversation. One member per job is usually enough. What the user or their rules ask for comes first. When they name an agent of another tool, such as code-reviewer or qa-checker, start the nearest member here with that agent's instructions in the task. For a review, prefer a member from another provider than your own. Call hub_list_models first to see who is on the team, what each may do and how much quota each has — never pick one listed as unable to work. In git repos every writer works in its own isolated worktree; if a member fails or runs out of quota, hub_wait_subagent returns its handoff, worktree path, branch, changed files, and which members still have quota left so you can continue the work with continue_from on another member or finish it yourself. If the team's token budget runs out, follow what hub_wait_subagent says about the remaining work."
+                "instructions": instructions(subs.tool_sets(token))
             }
         }),
         "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
         "tools/list" => {
-            json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tool_definitions() } })
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tools_for(subs.tool_sets(token)) } })
         }
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
-            if !TOOLS.contains(&name) {
+            if !names_for(subs.tool_sets(token)).contains(&name) {
                 return json_rpc_error(id, -32602, "Invalid params: unknown tool");
             }
             let (text, is_error) = match subs.call(token, name, &params["arguments"]) {
@@ -161,7 +162,43 @@ pub(crate) fn dispatch(
     }
 }
 
-/// The four tools, described for the agent that calls them.
+const TEAM_INSTRUCTIONS: &str = "The user's team: other AI models (Claude, Gemini, GPT, local models) they set up in Central's Roster to work for you as writers, reviewers or QA. You lead. Do the work yourself unless a member clearly pays: each one starts without your context and adds its own cost. Good uses: an independent review of finished work, searches or test runs with long output you don't need to see, and separate parts that can be done at the same time. Not for small edits, files you have already read, or steps that depend on this conversation. One member per job is usually enough. What the user or their rules ask for comes first. When they name an agent of another tool, such as code-reviewer or qa-checker, start the nearest member here with that agent's instructions in the task. For a review, prefer a member from another provider than your own. Call hub_list_models first to see who is on the team, what each may do and how much quota each has — never pick one listed as unable to work. In git repos every writer works in its own isolated worktree; if a member fails or runs out of quota, hub_wait_subagent returns its handoff, worktree path, branch, changed files, and which members still have quota left so you can continue the work with continue_from on another member or finish it yourself. If the team's token budget runs out, follow what hub_wait_subagent says about the remaining work.";
+
+/// What the agent is told when it connects, for the tool sets (team, extensions) its reply has.
+fn instructions((team, extensions): (bool, bool)) -> String {
+    [
+        team.then_some(TEAM_INSTRUCTIONS),
+        extensions.then_some(suggest::INSTRUCTIONS),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n\n")
+}
+
+fn names_for((team, extensions): (bool, bool)) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    if team {
+        names.extend(TOOLS);
+    }
+    if extensions {
+        names.extend(suggest::TOOLS);
+    }
+    names
+}
+
+fn tools_for((team, extensions): (bool, bool)) -> Vec<Value> {
+    let mut tools = Vec::new();
+    if team {
+        tools.extend(tool_definitions().as_array().cloned().unwrap_or_default());
+    }
+    if extensions {
+        tools.extend(suggest::tool_definitions());
+    }
+    tools
+}
+
+/// The team's four tools, described for the agent that calls them.
 pub fn tool_definitions() -> Value {
     json!([
         {

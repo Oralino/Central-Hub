@@ -175,6 +175,12 @@ pub fn run() {
             subagents::load_sessions(&data_dir);
             app.manage(subagents::Subagents::new(app.handle().clone(), &data_dir));
             app.manage(chats::workspace_info::WorkspaceBaselines::default());
+            app.manage(extensions::suggest::for_app(
+                app.handle(),
+                &data_dir,
+                &roots,
+            ));
+            app.manage(extensions::signin::SignIn::default());
             app.manage(extensions::ExtensionsState::new(
                 roots.clone(),
                 data_dir.clone(),
@@ -427,6 +433,11 @@ pub fn run() {
             extensions::set_shared,
             extensions::reveal_extension,
             extensions::list_backups,
+            extensions::suggest::list_extension_suggestions,
+            extensions::suggest::set_extension_suggestion,
+            extensions::suggest::plan_extension,
+            extensions::signin::extension_sign_in,
+            extensions::signin::extension_sign_in_cancel,
             chats::list_chats,
             chats::load_transcript,
             chats::copy_antigravity_chat,

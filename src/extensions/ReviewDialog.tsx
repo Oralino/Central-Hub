@@ -1,0 +1,560 @@
+// Review-before-add dialog for a suggested extension (T-211). Opened from SuggestionCard;
+// lets the owner pick how it runs, which tools get it, any required inputs, inspect masked
+// config diffs, and sign in online after adding.
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { AddedServer, CatalogueEntry, Plan, Suggestion, Tool, ToolStatus } from "./api";
+import { errorText } from "./api";
+import { api } from "./client";
+import { DiffBlock } from "./DiffBlock";
+import { TOOL_LABEL } from "./list";
+import {
+  addButtonLabel,
+  chatToolSupported,
+  formatToolList,
+  followUpText,
+  initialSelectedTools,
+  isSafeHttpsUrl,
+  missingRequiredInputs,
+  optionLabels,
+  pickDefaultOption,
+  toolChoices,
+  trustCopy,
+} from "./suggest";
+import { toolProvider } from "./ui";
+import { openLink, useOpenExternal } from "../lib/useOpenExternal";
+import { getPhoneTransport } from "../phone/transport";
+import {
+  Button,
+  Callout,
+  Checkbox,
+  Dialog,
+  Field,
+  FormField,
+  Icon,
+  ProviderMark,
+  Segmented,
+  Spinner,
+  inputClass,
+} from "../ui";
+
+/** True when rendered inside the phone web app rather than the desktop window. */
+function isPhoneApp(): boolean {
+  return getPhoneTransport() !== null || Boolean(document.querySelector(".phone-shell"));
+}
+
+interface PreviewEntry {
+  tool: Tool;
+  plan: Plan;
+}
+
+export default function ReviewDialog({
+  suggestion,
+  entry,
+  onClose,
+  onAdded,
+}: {
+  suggestion: Suggestion;
+  entry: CatalogueEntry;
+  onClose: () => void;
+  onAdded: (text: string, added: AddedServer[]) => void;
+}) {
+  const openExternal = useOpenExternal();
+  const phone = isPhoneApp();
+  const defaultOpt = useMemo(() => pickDefaultOption(entry, suggestion.tool), [entry, suggestion.tool]);
+  const [optionId, setOptionId] = useState<string>(defaultOpt?.id ?? "");
+  const [statuses, setStatuses] = useState<ToolStatus[]>([]);
+  const [selectedTools, setSelectedTools] = useState<Tool[]>(() =>
+    defaultOpt ? initialSelectedTools(defaultOpt, [], suggestion.tool) : [],
+  );
+  const touchedToolsRef = useRef(false);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [showChanges, setShowChanges] = useState(false);
+  const [loadingChanges, setLoadingChanges] = useState(false);
+  const [previewPlans, setPreviewPlans] = useState<PreviewEntry[]>([]);
+  const previewPlansRef = useRef<PreviewEntry[]>([]);
+  previewPlansRef.current = previewPlans;
+  const [busy, setBusy] = useState(false);
+  const [signingInTool, setSigningInTool] = useState<Tool | null>(null);
+  /** "Skip for now" was pressed for this sign-in: a second press would skip the next one too. */
+  const [skipping, setSkipping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const option = useMemo(
+    () => entry.options.find((o) => o.id === optionId) ?? defaultOpt,
+    [entry.options, optionId, defaultOpt],
+  );
+  const choices = useMemo(() => (option ? toolChoices(option, statuses) : []), [option, statuses]);
+  const optLabels = useMemo(() => optionLabels(entry.options), [entry.options]);
+  const trust = trustCopy(entry.trust);
+  const chatSupported = chatToolSupported(entry, suggestion.tool);
+
+  function discardPreviewPlans() {
+    const current = previewPlansRef.current;
+    if (current.length === 0) return;
+    previewPlansRef.current = [];
+    setPreviewPlans([]);
+    for (const p of current) api.discardPlan(p.plan.planId).catch(() => {});
+  }
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .listExtensions()
+      .then((inv) => {
+        if (!alive) return;
+        setStatuses(inv.tools);
+        if (!touchedToolsRef.current && option) {
+          setSelectedTools(initialSelectedTools(option, inv.tools, suggestion.tool));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [option, suggestion.tool]);
+
+  // Discard any unapplied preview plans and clear typed secret values on close/unmount.
+  useEffect(() => {
+    return () => {
+      discardPreviewPlans();
+    };
+  }, []);
+
+  function handleClose() {
+    if (busy) return;
+    discardPreviewPlans();
+    setValues({});
+    onClose();
+  }
+
+  function handleOptionChange(nextId: string) {
+    if (busy || nextId === optionId) return;
+    discardPreviewPlans();
+    setShowChanges(false);
+    setOptionId(nextId);
+    setValues({});
+    setFieldErrors({});
+    setError(null);
+    const nextOpt = entry.options.find((o) => o.id === nextId);
+    if (nextOpt) {
+      const nextChoices = toolChoices(nextOpt, statuses);
+      const allowed = new Set(nextChoices.filter((c) => !c.disabled).map((c) => c.tool));
+      const kept = selectedTools.filter((t) => allowed.has(t));
+      setSelectedTools(kept.length > 0 ? kept : initialSelectedTools(nextOpt, statuses, suggestion.tool));
+    }
+  }
+
+  function toggleTool(tool: Tool, checked: boolean) {
+    touchedToolsRef.current = true;
+    discardPreviewPlans();
+    setShowChanges(false);
+    setError(null);
+    setSelectedTools((prev) =>
+      checked ? (prev.includes(tool) ? prev : [...prev, tool]) : prev.filter((t) => t !== tool),
+    );
+  }
+
+  function setValue(key: string, next: string) {
+    discardPreviewPlans();
+    setShowChanges(false);
+    setValues((prev) => ({ ...prev, [key]: next }));
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const copy = { ...prev };
+      delete copy[key];
+      return copy;
+    });
+  }
+
+  async function toggleShowChanges() {
+    if (!option) return;
+    if (showChanges) {
+      discardPreviewPlans();
+      setShowChanges(false);
+      return;
+    }
+    if (selectedTools.length === 0) {
+      setError("Pick at least one tool to see its config changes.");
+      return;
+    }
+    setLoadingChanges(true);
+    setError(null);
+    const created: PreviewEntry[] = [];
+    try {
+      for (const tool of selectedTools) {
+        const res = await api.planExtension(entry.id, option.id, tool, values, option.shown);
+        created.push({ tool, plan: res.plan });
+      }
+      previewPlansRef.current = created;
+      setPreviewPlans(created);
+      setShowChanges(true);
+    } catch (e) {
+      for (const p of created) api.discardPlan(p.plan.planId).catch(() => {});
+      setError(errorText(e));
+    } finally {
+      setLoadingChanges(false);
+    }
+  }
+
+  async function handleAdd() {
+    if (!option || busy) return;
+    const missing = missingRequiredInputs(option, values);
+    if (missing.length > 0) {
+      const nextErrs: Record<string, string> = {};
+      for (const key of missing) nextErrs[key] = "Enter a value to continue.";
+      setFieldErrors(nextErrs);
+      return;
+    }
+    if (selectedTools.length === 0) {
+      setError("Pick at least one tool.");
+      return;
+    }
+
+    discardPreviewPlans();
+    setShowChanges(false);
+    setBusy(true);
+    setError(null);
+
+    const planned: { tool: Tool; name: string; plan: Plan }[] = [];
+    try {
+      for (const tool of selectedTools) {
+        const res = await api.planExtension(entry.id, option.id, tool, values, option.shown);
+        planned.push({ tool, name: res.name, plan: res.plan });
+      }
+    } catch (e) {
+      for (const p of planned) api.discardPlan(p.plan.planId).catch(() => {});
+      setError(errorText(e));
+      setBusy(false);
+      return;
+    }
+
+    const applied: AddedServer[] = [];
+    for (let i = 0; i < planned.length; i++) {
+      const item = planned[i];
+      try {
+        const res = await api.applyChange(item.plan.planId);
+        applied.push({
+          tool: item.tool,
+          title: entry.title,
+          name: item.name,
+          changeId: res.changeId,
+          undoable: res.undoable,
+          signIn: option.runs === "online" ? "needed" : "notNeeded",
+        });
+      } catch (e) {
+        for (const rest of planned.slice(i + 1)) api.discardPlan(rest.plan.planId).catch(() => {});
+        if (applied.length > 0) {
+          await api.setSuggestion(suggestion.id, "added", [...suggestion.added, ...applied]).catch(() => {});
+          // Only what is left stays ticked, so trying again never adds one twice.
+          setSelectedTools(planned.slice(i).map((p) => p.tool));
+          setError(
+            `Added to ${formatToolList(applied.map((a) => a.tool))}, but ${TOOL_LABEL[item.tool]} failed: ${errorText(e)}`,
+          );
+        } else {
+          setError(`${TOOL_LABEL[item.tool]} failed: ${errorText(e)}`);
+        }
+        setBusy(false);
+        return;
+      }
+    }
+
+    // Recorded before the sign-in, which can take minutes: closing Central then loses nothing.
+    const record = () => api.setSuggestion(suggestion.id, "added", [...suggestion.added, ...applied]);
+    await record().catch(() => {});
+
+    if (option.runs === "online" && !phone) {
+      for (const server of applied) {
+        setSigningInTool(server.tool);
+        setSkipping(false);
+        try {
+          server.signIn = await api.signInExtension(server.tool, server.name);
+        } catch {
+          // A failed or skipped sign-in never undoes the add; keep it as "needed".
+          server.signIn = "needed";
+        }
+      }
+      setSigningInTool(null);
+    }
+
+    try {
+      await record();
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+      return;
+    }
+
+    setValues({});
+    setBusy(false);
+    onClose();
+    onAdded(
+      followUpText(
+        entry.title,
+        applied.map((a) => a.tool),
+      ),
+      applied,
+    );
+  }
+
+  if (!option) return null;
+
+  const hasSource = isSafeHttpsUrl(entry.sourceUrl);
+  const hasHomepage = isSafeHttpsUrl(entry.homepage) && entry.homepage !== entry.sourceUrl;
+  const nFiles = selectedTools.length;
+
+  return (
+    <Dialog
+      open
+      onClose={handleClose}
+      closeDisabled={busy}
+      title={`Add ${entry.title}`}
+      description={`${trust.publisherPrefix} ${entry.publisher}`}
+      size="md"
+      footer={
+        <>
+          <Button size="sm" onClick={handleClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => void handleAdd()}
+            busy={busy}
+            disabled={selectedTools.length === 0}
+          >
+            {signingInTool ? "Waiting for sign-in" : busy ? "Adding" : addButtonLabel(option, phone)}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {entry.options.length > 1 && (
+          <div className="flex flex-col gap-1.5">
+            <div className="text-[12px] text-text-secondary">How it runs</div>
+            <div className="overflow-x-auto">
+              <Segmented
+                aria-label="How it runs"
+                size="sm"
+                value={option.id}
+                onChange={handleOptionChange}
+                options={optLabels.map((o) => ({ value: o.id, label: o.label }))}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2">
+          <div className="text-[12px] text-text-secondary">Use it in</div>
+          {!chatSupported && (
+            <Callout tone="info">
+              {TOOL_LABEL[suggestion.tool]} isn't supported by this extension. You can still add it to another tool.
+            </Callout>
+          )}
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {choices.map((c) => (
+              <div key={c.tool} className="flex flex-col gap-0.5">
+                <Checkbox
+                  checked={selectedTools.includes(c.tool)}
+                  disabled={c.disabled || busy}
+                  onChange={(checked) => toggleTool(c.tool, checked)}
+                  label={
+                    <span className="inline-flex items-center gap-1.5">
+                      <ProviderMark provider={toolProvider(c.tool)} size="sm" />
+                      <span>{c.label}</span>
+                    </span>
+                  }
+                />
+                {c.reason && <span className="pl-6 text-[11px] text-text-muted">{c.reason}</span>}
+              </div>
+            ))}
+          </div>
+          {option.runs === "online" && (
+            <p className="text-[11px] text-text-muted">
+              Tick others to use it there too. Each may ask you to sign in once.
+            </p>
+          )}
+        </div>
+
+        {option.runs === "local" && (
+          <Callout tone="warning">It runs on this PC with the same access to files and the internet as you.</Callout>
+        )}
+
+        <div className="flex flex-col gap-1.5">
+          <div className="text-[12px] text-text-secondary">
+            {option.runs === "online" ? "Connects to" : "Runs this command"}
+          </div>
+          <div className="rounded-lg border border-line bg-surface-sunk px-3 py-2 font-mono text-[12px] break-all whitespace-pre-wrap text-text">
+            {option.shown}
+          </div>
+          {option.runs === "local" && option.version && (
+            <p className="text-[11px] text-text-muted">
+              Fixed to version {option.version}. Central doesn't update it by itself.
+            </p>
+          )}
+          {option.runs === "online" && (
+            <p className="text-[11px] text-text-muted">
+              It gets what your chats send it, and what you allow when you sign in.
+            </p>
+          )}
+        </div>
+
+        {option.inputs.length > 0 && (
+          <div className="flex flex-col gap-3">
+            {option.inputs.map((inp) => {
+              const label = `${inp.label}${inp.required ? " (required)" : ""}`;
+              const hint = [
+                inp.description?.replace(/[^.!?)]$/, "$&."),
+                inp.secret ? "Saved in the config of each tool you pick. The chat never shows it." : null,
+              ]
+                .filter(Boolean)
+                .join(" ");
+              if (inp.choices.length > 0) {
+                return (
+                  <FormField key={inp.key} label={label} hint={hint || undefined} error={fieldErrors[inp.key]}>
+                    {(control) => (
+                      <select
+                        {...control}
+                        value={values[inp.key] ?? inp.default ?? ""}
+                        disabled={busy}
+                        onChange={(e) => setValue(inp.key, e.target.value)}
+                        className={inputClass()}
+                      >
+                        {!inp.required && <option value="">Choose one</option>}
+                        {inp.choices.map((ch) => (
+                          <option key={ch} value={ch}>
+                            {ch}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </FormField>
+                );
+              }
+              return (
+                <Field
+                  key={inp.key}
+                  label={label}
+                  hint={hint || undefined}
+                  error={fieldErrors[inp.key]}
+                  type={inp.secret ? "password" : "text"}
+                  autoComplete={inp.secret ? "off" : undefined}
+                  placeholder={inp.default ?? undefined}
+                  value={values[inp.key] ?? ""}
+                  disabled={busy}
+                  onChange={(e) => setValue(inp.key, e.target.value)}
+                />
+              );
+            })}
+          </div>
+        )}
+
+        {option.runs === "plugin" ? (
+          <p className="text-[12px] text-text-muted">
+            Claude Code runs this command itself. Undo isn't available; uninstall it in Extensions.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-2 text-[12px] text-text-secondary">
+                <Icon name="file" size={14} className="mt-0.5 shrink-0 text-text-muted" />
+                <span>
+                  {nFiles} {nFiles === 1 ? "config file changes" : "config files change"}. Each is backed up first, and
+                  you can undo.
+                </span>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                busy={loadingChanges}
+                disabled={busy || nFiles === 0}
+                onClick={() => void toggleShowChanges()}
+              >
+                {showChanges ? "Hide changes" : "Show changes"}
+              </Button>
+            </div>
+            {showChanges && previewPlans.length > 0 && (
+              <div className="flex flex-col gap-3">
+                {previewPlans.map(({ tool, plan }) => (
+                  <div key={tool}>
+                    <div className="text-[11px] font-medium text-text-secondary">{TOOL_LABEL[tool]}</div>
+                    {plan.files.map((f) => (
+                      <div key={f} className="font-mono text-[11px] break-all text-text-muted">
+                        {f}
+                      </div>
+                    ))}
+                    <DiffBlock diff={plan.diff} showMaskNote={false} />
+                  </div>
+                ))}
+                <p className="text-[11px] text-text-muted">Env and header values are hidden: ••••• means unchanged.</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(hasSource || hasHomepage) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {hasSource && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="external"
+                disabled={busy}
+                onClick={() => openExternal(() => openLink(entry.sourceUrl ?? undefined))}
+              >
+                Open source code
+              </Button>
+            )}
+            {hasHomepage && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="external"
+                disabled={busy}
+                onClick={() => openExternal(() => openLink(entry.homepage ?? undefined))}
+              >
+                Open homepage
+              </Button>
+            )}
+          </div>
+        )}
+
+        {signingInTool && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-card px-3 py-2.5"
+          >
+            <div className="flex min-w-0 items-center gap-2 text-[12px] text-text">
+              <Spinner size={14} />
+              <span>
+                Waiting for you to sign in to {entry.title} for {TOOL_LABEL[signingInTool]} in your browser
+              </span>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={skipping}
+              onClick={() => {
+                setSkipping(true);
+                api.cancelSignIn().catch(() => {});
+              }}
+            >
+              Skip for now
+            </Button>
+          </div>
+        )}
+
+        {phone && option.runs === "online" && (
+          <p className="text-[11px] text-text-muted">Finish signing in on your PC.</p>
+        )}
+
+        {error && (
+          <p role="alert" className="text-[12px] text-danger">
+            {error}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}

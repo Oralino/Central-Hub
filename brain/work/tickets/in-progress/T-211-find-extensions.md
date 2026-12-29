@@ -1,7 +1,7 @@
 # T-211: Find and add extensions from any chat
 
 - **Type:** feature
-- **Status:** in progress (plan and mockup approved by the owner 2026-12-29; building phase 1)
+- **Status:** in progress (plan approved by the owner 2026-12-29; phase 1 built and tested, waiting for its pull request; phases 2 and 3 not started)
 - **Opened:** 2026-12-29, **Closed:** -
 - **GitHub Issue:** -
 
@@ -80,14 +80,44 @@ Every member runs at Low effort. Check quota with `hub_list_models` at the start
 
 The catalogue and the UI can be built at the same time once the lead has fixed the types between them.
 
-## To check before building phase 1
-- GitHub's terms for using its registry from another app. If they don't allow it, use the official registry limited to names with a confirmed web domain.
-- How Antigravity signs in to a server: `agy mcp` has no login command.
-- Whether Codex's own `request_plugin_install` appears in Central's chats, which would mean two kinds of card.
-- Whether local models on the Claude Code engine load the owner's Claude Code servers.
+## Questions answered while building phase 1
+- **GitHub's terms** don't forbid it: no clause against a cached daily download through the API, only against excessive use. The full list is 25 MB because it holds READMEs, so it is fetched only when a search needs it, and 1.5 MB is kept.
+- **Antigravity sign-in:** no command for it. Its chats answer "Unauthorized" until the owner signs in with `/mcp` in `agy`. The card says so and has an "I've signed in" button.
+- **Codex's own suggestion card** did not appear in any test chat.
+- **Local models:** not tested, none was loaded. A local model on the Claude Code engine gets the tools the same way; Central API chats and Plain chats don't.
+
+## Changes in the plan
+- **Sign-in for Claude Code** needs a terminal, so it runs in a hidden pseudo console.
+- **Undo** on a card falls back to removing just that server: Claude Code rewrites `~/.claude.json` on every run, so a byte-exact Undo is nearly always refused there.
+- **"sse" entries** whose address doesn't end in `/sse` count as the current transport. GitHub's list mislabels Microsoft Learn, Todoist, Intercom and others, which hid them from Codex and Antigravity.
+- **On and off for Codex servers** in the Extensions tab was added (owner, 2026-12-29: test servers should be turned off, not removed).
+- **A server the tool already has** is refused with a pointer to Extensions, not added twice.
+- **Follow-up message:** only once the chat's own tool is signed in.
+- **Fixed on the way:** new online servers for Antigravity were written as `url`; its own command writes `serverUrl`.
+
+## Phone
+The card and review screen work in the phone's chat. Adding asks for the fingerprint (`apply_change`). Sign-in opens a browser on the PC, so it is desktop only; the card says to finish there.
+
+## Known limits
+- Linear and Slack have no entry in GitHub's list (Claude Code gets their plugins). Notion's entry is SSE only, so Claude Code only. Community search (phase 2) would fill this in.
+- Some entries list their own arguments in the wrong place (Supabase's `npx` option); left empty, they are not used.
+- The Backups dialog doesn't list Codex's backups yet.
 
 ## Changes
-None yet: only this ticket and the mockup.
+Branch `feat/T-211-find-extensions`. New: `src-tauri/src/extensions/{catalogue,codextoml,signin,suggest}.rs`, `src/extensions/{ReviewDialog,SuggestionCard,DiffBlock}.tsx`, `src/extensions/suggest.ts`. Changed: the extension writer and scanner, `subagents/{mod,parent,server}.rs`, the chat view, Settings, the phone policy. Gemini Neon wrote the catalogue and the screens; the lead wrote the rest and revised both.
 
-## Verification
-The registry answers and command lists above were read on the owner's PC on 2026-12-29. No app code was written or tested.
+## Verification (phase 1, 2026-12-29)
+Dev app through the debug port, with real chats in a `-scratch` folder (13, all archived):
+- Asked in plain words, chats on Claude Code (Sonnet), Codex (GPT-6-Luna) and Antigravity (Gemini Neon) each searched and suggested. The first round picked a weak match on Codex and none on Antigravity; after the ranking and "sse" fixes both suggested Microsoft Learn. Claude Code was not asked again after the ranking change.
+- Added Microsoft Learn to all three from one review screen; the Codex chat carried on by itself. Then each tool made a real lookup through it.
+- Undo: Codex's and Antigravity's files came back byte for byte, Claude Code's servers were the same as before.
+- Context7 through `npx`: worked in Claude Code and Codex. Codex missed it on the first run (slow download), hence the longer start limit; that limit was not re-tested with an empty cache. Antigravity started it, but the model left out an argument.
+- Sign-in with Supabase: completed by the owner for Claude Code ("Connected", then signed out). For Codex it was started and cancelled, not completed. Cancelling left no process behind. Claude Code's own error text shows when it fails.
+- Dismiss, show again, duplicate, Esc, and the Settings switch (saved both ways).
+- Light theme, a 360 px window and the required-key message: in the browser mock.
+
+Not tested: a real phone, installing a plugin from a card, adding with a real key, Antigravity's sign-in, local models, adding while background work runs.
+
+Checks: `cargo fmt`, clippy, `cargo test`, `npm run lint`, `format:check`, `npm test`, `npm run build`: all pass. Review and QA by GPT-6-Luna: sign-in processes now always run in a job, and "Skip for now" can't skip two sign-ins. One finding (garbled bullets) was false. A third, short round passed the last fixes.
+
+Screenshots: [card](../img/T-211-card.png), [duplicate](../img/T-211-duplicate.png), [key, light](../img/T-211-key-light.png), [narrow](../img/T-211-narrow.png), [setting](../img/T-211-setting.png).

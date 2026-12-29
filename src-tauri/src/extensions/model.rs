@@ -175,6 +175,9 @@ pub struct SecretInput {
 pub struct McpSpec {
     pub name: String,
     pub transport: Transport,
+    /// The older online transport some servers still use (T-211). Only Claude Code takes it.
+    #[serde(default)]
+    pub sse: bool,
     pub command: Option<String>,
     #[serde(default)]
     pub args: Vec<ArgInput>,

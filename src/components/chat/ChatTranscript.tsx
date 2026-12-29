@@ -6,6 +6,8 @@ import { DecidedGroup, useDecided } from "../../approvals/ApprovalCards";
 import { AnsweredGroup, useAnsweredQuestions } from "../QuestionCards";
 import { ReplyWork } from "../ReplyWork";
 import { useChatSubagents } from "../SubagentList";
+import type { AddedServer, Suggestion } from "../../extensions/api";
+import { SuggestionCard } from "../../extensions/SuggestionCard";
 import { type ChatRef } from "../../chats/api";
 import { useLiveChat, type PastTasks } from "../../chats/liveRuns";
 import { splitAttached } from "../composer/attachedText";
@@ -118,21 +120,34 @@ function NoteLine({ item, toolName }: { item: ReplyNote; toolName: string }) {
 export function ChatTranscript({
   chat,
   doneTasks,
+  suggestions = [],
+  onExtensionAdded,
   ...props
 }: Omit<Parameters<typeof TranscriptBlocks>[0], "workFor"> & {
   chat: ChatRef;
   /** The current task list once it is finished. */
   doneTasks: PastTasks | null;
+  /** Extension suggestions raised during this chat, placed in the reply they came from (T-211). */
+  suggestions?: Suggestion[];
+  onExtensionAdded?: (text: string, added: AddedServer[]) => void;
 }) {
   const subs = useChatSubagents(chat).filter((s) => s.hub);
   const pastTasks = useLiveChat(chat).pastTasks ?? [];
   const lists = doneTasks ? [...pastTasks, doneTasks] : pastTasks;
   const subsIn = placeInReplies(props.blocks, subs, (s) => s.startedMs);
   const tasksIn = placeInReplies(props.blocks, lists, (p) => p.atMs);
+  const suggestionsIn = placeInReplies(props.blocks, suggestions, (s) => s.createdAtMs);
   return (
     <TranscriptBlocks
       {...props}
-      workFor={(key) => <ReplyWork chat={chat} subs={subsIn.get(key) ?? []} taskLists={tasksIn.get(key) ?? []} />}
+      workFor={(key) => (
+        <>
+          <ReplyWork chat={chat} subs={subsIn.get(key) ?? []} taskLists={tasksIn.get(key) ?? []} />
+          {(suggestionsIn.get(key) ?? []).map((s) => (
+            <SuggestionCard key={s.id} suggestion={s} onAdded={onExtensionAdded} />
+          ))}
+        </>
+      )}
     />
   );
 }

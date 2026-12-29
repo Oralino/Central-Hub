@@ -2027,6 +2027,9 @@ impl RunForwarder {
         self.app
             .state::<crate::subagents::Subagents>()
             .bind_parent_chat(&self.run_id, session_id);
+        self.app
+            .state::<crate::extensions::suggest::Suggestions>()
+            .bind_chat(&self.run_id, session_id);
     }
 
     /// Saves the name a new chat's model opened its first reply with. Called by `handle`, after

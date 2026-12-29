@@ -62,11 +62,34 @@ function shortDetail(kind: Kind, tool: string, detail: string): string {
   return kind === "other" ? `${shortToolName(tool)} ${cut}` : cut;
 }
 
+/** Plain-English step labels for hub extension tools (T-211). */
+function extensionStep(
+  tool: string,
+  detail: string,
+  state?: "running" | "denied",
+): { icon: IconName; text: string } | null {
+  const lower = tool.toLowerCase();
+  if (lower.endsWith("hub_find_extensions")) {
+    const q = detail.trim().replace(/^["']|["']$/g, "");
+    if (state === "denied")
+      return { icon: "search", text: q ? `Denied searching extensions for "${q}"` : "Denied searching extensions" };
+    const verb = state === "running" ? "Searching" : "Searched";
+    return { icon: "search", text: q ? `${verb} extensions for "${q}"` : `${verb} extensions` };
+  }
+  if (lower.endsWith("hub_suggest_extension")) {
+    if (state === "denied") return { icon: "extensions", text: "Denied suggesting an extension" };
+    return { icon: "extensions", text: state === "running" ? "Suggesting an extension" : "Suggested an extension" };
+  }
+  return null;
+}
+
 /** What the agent is doing now: the step it is running, which is the newest item while nothing came
  * after it. A step followed by text or thinking has ended, so it isn't named any more (T-116). */
 export function currentActivity(items: LiveItem[]): { icon: IconName; text: string } | null {
   const it = items[items.length - 1];
   if (it?.kind !== "tool") return null;
+  const ext = extensionStep(it.tool, it.detail, "running");
+  if (ext) return ext;
   const kind = kindOf(it.tool);
   if (it.summary) return { icon: ICONS[kind], text: it.summary };
   return { icon: ICONS[kind], text: `${PRESENT[kind]} ${shortDetail(kind, it.tool, it.detail)}`.trim() };
@@ -96,6 +119,8 @@ export function stepLine(
   s: { tool: string; detail: string; summary?: string },
   state?: "running" | "denied",
 ): { icon: IconName; text: string } {
+  const ext = extensionStep(s.tool, s.detail, state);
+  if (ext) return ext;
   const kind = kindOf(s.tool);
   const what = s.summary ?? shortDetail(kind, s.tool, s.detail);
   if (state === "denied") return { icon: ICONS[kind], text: `Denied ${what || shortToolName(s.tool)}`.trim() };

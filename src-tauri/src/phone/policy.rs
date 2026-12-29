@@ -205,6 +205,10 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "list_extensions"
         | "get_mcp_form"
         | "plan_change"
+        // The preview of a suggested extension, and what its card says. Adding is `apply_change`.
+        | "plan_extension"
+        | "list_extension_suggestions"
+        | "set_extension_suggestion"
         | "discard_plan"
         | "list_backups" => Yes,
         "save_settings"
@@ -220,6 +224,8 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "install_update"
         | "apply_change"
         | "set_shared" => Confirm,
+        // The sign-in page opens in the PC's browser (T-211).
+        "extension_sign_in" | "extension_sign_in_cancel" => PC_SCREEN,
         "list_system_fonts"
         | "import_theme_background"
         | "delete_theme_background"
@@ -288,6 +294,7 @@ pub const EVENTS: &[&str] = &[
     "job-event",
     "approval-requested",
     "approval-resolved",
+    "extension-suggestions",
     "claude-quota-updated",
     "ram-sample",
     "strata-asks",

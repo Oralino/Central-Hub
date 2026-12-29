@@ -22,6 +22,9 @@ use super::roots::{PARKED_KEY, Roots};
 pub const KEEP_BACKUPS: usize = 20;
 /// A preview older than this must be made again.
 pub const PLAN_TTL: Duration = Duration::from_secs(15 * 60);
+/// How long Codex waits for a server on this PC to start. Its own limit is shorter than the first
+/// download of an npx or uvx package can take, and the server is then missing from the reply (T-211).
+const CODEX_START_SECS: u64 = 120;
 const CLI_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// What applying a plan does.
@@ -209,7 +212,10 @@ fn locate_mcp(roots: &Roots, id: &str) -> Result<(McpLoc, JsonDoc), String> {
 
 fn read_only_msg(tool: Tool) -> String {
     match tool {
-        Tool::Codex => "Codex extensions are read-only in the hub for now.".into(),
+        Tool::Codex => {
+            "Central can add, remove and turn off Codex servers, but not change this. Edit it in Codex."
+                .into()
+        }
         Tool::ClaudeAi => "claude.ai connectors are managed on claude.ai.".into(),
         _ => "This item is read-only here. Use Show in folder to change it.".into(),
     }
@@ -219,6 +225,7 @@ fn subtitle(tool: Tool) -> String {
     match tool {
         Tool::ClaudeCode => "Claude Code reads this file when a new session starts.".into(),
         Tool::Antigravity => "Antigravity reads this file on its next start.".into(),
+        Tool::Codex => "Codex reads this file when a chat's next reply starts.".into(),
         _ => String::new(),
     }
 }
@@ -297,7 +304,7 @@ fn string_list(v: Option<&Value>) -> Vec<String> {
 
 // ---------- building entries ----------
 
-fn valid_name(name: &str) -> Result<(), String> {
+pub(super) fn valid_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 64 {
         return Err("Enter a name of 1 to 64 characters.".into());
     }
@@ -416,11 +423,23 @@ fn build_entry(
             for k in ["command", "args", "env", "url", "serverUrl", "httpUrl"] {
                 e.remove(k);
             }
+            if spec.sse && tool != Tool::ClaudeCode {
+                return Err(format!(
+                    "{} can't use this server: it only offers the older SSE connection.",
+                    tool.label()
+                ));
+            }
             let old_type = e.get("type").and_then(Value::as_str);
             if tool == Tool::ClaudeCode && !matches!(old_type, Some("http" | "sse")) {
-                e.insert("type".into(), json!("http"));
+                e.insert("type".into(), json!(if spec.sse { "sse" } else { "http" }));
             }
-            e.insert(old_key.unwrap_or("url").into(), Value::String(url));
+            // `agy mcp add` writes `serverUrl` (checked 2026-12-29, T-211).
+            let new_key = if tool == Tool::Antigravity {
+                "serverUrl"
+            } else {
+                "url"
+            };
+            e.insert(old_key.unwrap_or(new_key).into(), Value::String(url));
             let headers = resolve_secrets(&spec.headers, "headers")?;
             if headers.is_empty() {
                 e.remove("headers");
@@ -516,6 +535,21 @@ fn plan_set_enabled(
     let verb = if enabled { "Turn on" } else { "Turn off" };
     let done = if enabled { "Turned on" } else { "Turned off" };
     match (tool, kind) {
+        (Tool::Codex, "mcp") => {
+            let (display, original, text) = read_codex(roots)?;
+            let new = super::codextoml::set_enabled(&text, name, enabled)?;
+            Ok(codex_plan(
+                roots,
+                backups_dir,
+                display,
+                original,
+                (format!("{verb} {name}"), format!("{done} {name}.")),
+                // No lines around it: a neighbour could hold a secret.
+                line_diff(&text, &new, 0),
+                new,
+                name,
+            ))
+        }
         (Tool::ClaudeCode | Tool::Antigravity, "mcp") => {
             let (loc, doc) = locate_mcp(roots, id)?;
             let mut v = doc.value.clone();
@@ -681,7 +715,8 @@ fn mcp_file(roots: &Roots, tool: Tool) -> Result<JsonDoc, String> {
             let p = roots.agy_mcp();
             JsonDoc::read(&p, &roots.display(&p), Some(json!({"mcpServers": {}})))
         }
-        Tool::Codex => Err("Codex isn't installed. Install it, then rescan.".into()),
+        // `plan_add_codex` handles Codex's TOML before this is reached.
+        Tool::Codex => Err(read_only_msg(tool)),
         Tool::ClaudeAi => Err("claude.ai connectors are managed on claude.ai.".into()),
         Tool::Hub => Err("The hub has no MCP servers of its own.".into()),
     }
@@ -699,7 +734,6 @@ fn plan_add(
     tool: Tool,
     spec: &McpSpec,
 ) -> Result<(Plan, Action), String> {
-    let doc = mcp_file(roots, tool)?;
     if spec.args.iter().any(|a| matches!(a, ArgInput::Keep(_)))
         || spec.url_keep
         || spec
@@ -711,6 +745,14 @@ fn plan_add(
         return Err("A new server has no stored values to keep. Fill in every field.".into());
     }
     let entry = build_entry(tool, spec, None, None)?;
+    if tool == Tool::Codex {
+        let mut entry = entry;
+        if spec.transport == Transport::Stdio {
+            entry["startup_timeout_sec"] = json!(CODEX_START_SECS);
+        }
+        return plan_add_codex(roots, backups_dir, &spec.name, &entry);
+    }
+    let doc = mcp_file(roots, tool)?;
     if exists_anywhere(&doc.value, &spec.name) {
         return Err(format!(
             "{} already has a server called {}. Pick another name.",
@@ -733,6 +775,134 @@ fn plan_add(
         vec![path(&["mcpServers", &spec.name])],
         format!("Added {}.", spec.name),
     ))
+}
+
+/// Codex keeps its servers in TOML, so it has its own path: `codextoml` adds the server at the end
+/// of the file, and the preview shows just the added lines (T-211).
+fn plan_add_codex(
+    roots: &Roots,
+    backups_dir: &Path,
+    name: &str,
+    entry: &Value,
+) -> Result<(Plan, Action), String> {
+    let (display, original, text) = read_codex(roots)?;
+    let new = super::codextoml::append_server(&text, name, entry)?;
+    let diff = super::codextoml::preview(name, entry)
+        .lines()
+        .map(|l| super::model::DiffLine {
+            kind: super::model::DiffKind::Add,
+            text: l.to_string(),
+        })
+        .collect();
+    Ok(codex_plan(
+        roots,
+        backups_dir,
+        display,
+        original,
+        (format!("Add {name} to Codex"), format!("Added {name}.")),
+        diff,
+        new,
+        name,
+    ))
+}
+
+type CodexFile = (String, Option<Vec<u8>>, String);
+
+/// Codex's config as shown to the owner, its exact bytes (`None`: no file yet) and its text.
+fn read_codex(roots: &Roots) -> Result<CodexFile, String> {
+    if !roots.codex_dir().is_dir() {
+        return Err("Codex isn't installed. Install it, then rescan.".into());
+    }
+    let path = roots.codex_config();
+    let display = roots.display(&path);
+    let original = read_opt(&path)?;
+    let text = std::str::from_utf8(original.as_deref().unwrap_or_default())
+        .map_err(|_| format!("{display} isn't plain text, so Central left it alone."))?
+        .to_string();
+    Ok((display, original, text))
+}
+
+/// The preview and write of a changed Codex config. `words` are the title and the done message.
+#[allow(clippy::too_many_arguments)]
+fn codex_plan(
+    roots: &Roots,
+    backups_dir: &Path,
+    display: String,
+    original: Option<Vec<u8>>,
+    words: (String, String),
+    diff: Vec<super::model::DiffLine>,
+    new: String,
+    name: &str,
+) -> (Plan, Action) {
+    let path = roots.codex_config();
+    let mut notes = Vec::new();
+    let mut backups = Vec::new();
+    if original.is_some() {
+        backups.push(roots.display(&backup_path(backups_dir, Tool::Codex, &path, "<time>")));
+    } else {
+        notes.push(
+            "This file doesn't exist yet, so there's nothing to back up. The hub creates it."
+                .into(),
+        );
+    }
+    let plan = Plan {
+        plan_id: String::new(),
+        file_label: "File to change".into(),
+        title: words.0,
+        subtitle: subtitle(Tool::Codex),
+        files: vec![display.clone()],
+        diff,
+        command: None,
+        backups,
+        notes,
+    };
+    let action = Action::WriteFile {
+        tool: Tool::Codex,
+        path,
+        display,
+        expected: original,
+        new_bytes: Some(new.into_bytes()),
+        sections: vec![vec!["mcp_servers".into(), name.to_string()]],
+        message: words.1,
+    };
+    (plan, action)
+}
+
+/// Codex's own `codex mcp remove`: it edits its TOML in place, which Central only appends to.
+fn plan_remove_codex(
+    roots: &Roots,
+    backups_dir: &Path,
+    name: &str,
+) -> Result<(Plan, Action), String> {
+    valid_name(name)?;
+    let codex = crate::providers::openai::find_codex_program()
+        .ok_or("Couldn't find the codex command. Remove the server in Codex.")?;
+    let path = roots.codex_config();
+    let mut args: Vec<String> = codex
+        .prefix
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    args.extend(["mcp".into(), "remove".into(), name.to_string()]);
+    let plan = Plan {
+        plan_id: String::new(),
+        file_label: "File to change".into(),
+        title: format!("Remove {name}"),
+        subtitle: "Codex does this itself; the hub runs its command.".into(),
+        files: vec![roots.display(&path)],
+        diff: Vec::new(),
+        command: Some(format!("codex mcp remove {name}")),
+        backups: vec![roots.display(&backup_path(backups_dir, Tool::Codex, &path, "<time>"))],
+        notes: vec!["Undo isn't offered for this one. The backup holds the old file.".into()],
+    };
+    let action = Action::RunCli {
+        tool: Tool::Codex,
+        program: codex.program,
+        args,
+        backup_files: vec![path],
+        message: format!("Removed {name}."),
+    };
+    Ok((plan, action))
 }
 
 fn plan_edit(
@@ -774,6 +944,9 @@ fn plan_edit(
 }
 
 fn plan_remove(roots: &Roots, backups_dir: &Path, id: &str) -> Result<(Plan, Action), String> {
+    if let Ok((Tool::Codex, "mcp", name)) = parse_id(id) {
+        return plan_remove_codex(roots, backups_dir, name);
+    }
     let (loc, doc) = locate_mcp(roots, id)?;
     let mut v = doc.value.clone();
     v[loc.map_key]
@@ -799,7 +972,7 @@ fn plan_remove(roots: &Roots, backups_dir: &Path, id: &str) -> Result<(Plan, Act
 }
 
 /// Finds a program on PATH (with PATHEXT), for `claude`.
-fn find_on_path(name: &str) -> Option<PathBuf> {
+pub(super) fn find_on_path(name: &str) -> Option<PathBuf> {
     let exts: Vec<String> = std::env::var("PATHEXT")
         .unwrap_or_else(|_| ".EXE;.CMD;.BAT".into())
         .split(';')
@@ -928,7 +1101,7 @@ fn plan_undo(
     let known = super::backups::managed_files(roots)
         .into_iter()
         .map(|(_, p, _)| p)
-        .chain([roots.claude_installed_plugins()])
+        .chain([roots.claude_installed_plugins(), roots.codex_config()])
         .any(|p| p == rec.path);
     let backup_ok = rec
         .backup
@@ -955,7 +1128,15 @@ fn plan_undo(
         Some(b) => Some(std::fs::read(b).map_err(|e| format!("Couldn't read the backup: {e}."))?),
         None => None,
     };
+    let is_toml = rec.path.extension().is_some_and(|e| e == "toml");
     let parse = |b: Option<&[u8]>| -> Value {
+        if is_toml {
+            return b
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .and_then(|t| toml::from_str::<toml::Table>(t.trim_start_matches('\u{feff}')).ok())
+                .and_then(|t| serde_json::to_value(t).ok())
+                .unwrap_or(Value::Null);
+        }
         b.and_then(|b| serde_json::from_slice(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(b)).ok())
             .unwrap_or(Value::Null)
     };
@@ -1326,7 +1507,7 @@ fn run_cli(program: &Path, args: &[String], cwd: &Path) -> Result<(), String> {
 }
 
 /// Masks URLs with secrets and token-like words in a line of tool output.
-fn mask_text(line: &str) -> String {
+pub(super) fn mask_text(line: &str) -> String {
     line.split(' ')
         .map(|w| {
             if w.contains("://") {
@@ -1341,20 +1522,48 @@ fn mask_text(line: &str) -> String {
         .join(" ")
 }
 
-fn kill_tree(child: &mut std::process::Child) {
+/// Ends a process and everything it started, for one that no job holds.
+pub(super) fn kill_pid_tree(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         let _ = Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .args(["/T", "/F", "/PID", &pid.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .creation_flags(0x0800_0000)
             .status();
     }
+    #[cfg(not(windows))]
+    let _ = pid;
+}
+
+fn kill_tree(child: &mut std::process::Child) {
+    kill_pid_tree(child.id());
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// The address of an online server as the tool has it stored, and whether it sends headers. Called by `signin`; it never goes to
+/// the UI.
+pub(super) fn online_url(roots: &Roots, tool: Tool, name: &str) -> Result<(String, bool), String> {
+    let entry = if tool == Tool::Codex {
+        let text = read_opt(&roots.codex_config())?.unwrap_or_default();
+        toml::from_str::<toml::Table>(String::from_utf8_lossy(&text).trim_start_matches('\u{feff}'))
+            .ok()
+            .and_then(|t| serde_json::to_value(t.get("mcp_servers")?.get(name)?).ok())
+            .ok_or_else(|| format!("{name} isn't in Codex's config any more."))?
+    } else {
+        raw_mcp_entry(roots, &format!("{}:mcp:{name}", tool.key()))?.2
+    };
+    let has_headers = ["headers", "http_headers"]
+        .iter()
+        .any(|k| entry[*k].as_object().is_some_and(|h| !h.is_empty()));
+    entry_url(&entry)
+        .1
+        .map(|url| (url, has_headers))
+        .ok_or_else(|| format!("{name} runs on this PC, so it has no sign-in."))
 }
 
 /// The unmasked entry of an MCP server and whether it is on. Only for building a worker's

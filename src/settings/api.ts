@@ -115,6 +115,8 @@ export interface AppSettings {
   text: TextSettings;
   /** Suggest a next message after a reply, Tab to accept (T-101). */
   promptSuggestions: boolean;
+  /** Let agents search the extension catalogue and suggest extensions in chats (T-211). */
+  suggestExtensions: boolean;
   /** Which Windows notifications to show while the window is not focused (T-090). */
   notifications: NotificationSettings;
   /** GitHub account name per repository folder (a normalised path), for pull requests (T-091). Names only, no tokens. */

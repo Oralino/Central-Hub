@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Applied, Plan } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
+import { DiffBlock } from "./DiffBlock";
 import { Button, Dialog, Icon } from "../ui";
 
 export default function PreviewDialog({
@@ -64,28 +65,7 @@ export default function PreviewDialog({
         </div>
       )}
 
-      {plan.diff.length > 0 && (
-        <>
-          <div className="mt-3 overflow-x-auto rounded-lg border border-line bg-surface-card p-2 font-mono text-[11px]">
-            {plan.diff.map((l, i) => (
-              <div
-                key={i}
-                className={`whitespace-pre ${
-                  l.kind === "add"
-                    ? "bg-success-tint text-success"
-                    : l.kind === "del"
-                      ? "bg-danger-tint text-danger"
-                      : "text-text-secondary"
-                }`}
-              >
-                {l.kind === "add" ? "+ " : l.kind === "del" ? "- " : "  "}
-                {l.text}
-              </div>
-            ))}
-          </div>
-          <p className="mt-1 text-[11px] text-text-muted">Env and header values are hidden: ••••• means unchanged.</p>
-        </>
-      )}
+      <DiffBlock diff={plan.diff} />
 
       {plan.command && (
         <div className="mt-3">
