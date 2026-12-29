@@ -443,6 +443,7 @@ pub fn run() {
             extensions::discover::list_extension_updates,
             extensions::discover::plan_extension_update,
             extensions::signin::extension_sign_in,
+            extensions::signin::plugin_sign_in_state,
             extensions::signin::extension_try,
             extensions::signin::extension_sign_in_cancel,
             chats::list_chats,

@@ -10,9 +10,11 @@ import {
   followUpText,
   initialSelectedTools,
   isSafeHttpsUrl,
+  menuName,
   missingRequiredInputs,
   optionLabels,
   pickDefaultOption,
+  signInWaitText,
   toolChoices,
   trustCopy,
 } from "../../src/extensions/suggest.ts";
@@ -152,4 +154,12 @@ test("addButtonLabel, missingRequiredInputs, isSafeHttpsUrl and helpers", () => 
   assert.equal(chatToolToExtensionTool("hub"), null);
   assert.equal(chatToolToExtensionTool("codex"), "codex");
   assert.equal(entryInitial("supabase"), "S");
+});
+
+test("a plugin's sign-in names the place and the server the owner sees (T-214)", () => {
+  assert.equal(menuName("linear@antigravity-plugins-partners"), "linear");
+  assert.equal(menuName("supabase"), "supabase");
+  assert.match(signInWaitText("Linear", "codex", true), /connect Linear to ChatGPT/);
+  assert.match(signInWaitText("Linear", "codex", false), /sign in to Linear for Codex/);
+  assert.match(signInWaitText("linear", "claudeCode", true), /sign in to linear for Claude Code/);
 });

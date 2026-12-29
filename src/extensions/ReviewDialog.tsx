@@ -17,6 +17,7 @@ import {
   missingRequiredInputs,
   optionLabels,
   pickDefaultOption,
+  signInWaitText,
   toolChoices,
   trustCopy,
 } from "./suggest";
@@ -85,6 +86,10 @@ export default function ReviewDialog({
   const [signingInTool, setSigningInTool] = useState<Tool | null>(null);
   /** The new server is being started for the first time (T-212). */
   const [trying, setTrying] = useState(false);
+  /** Finding out whether the new plugin needs a sign-in (T-214). */
+  const [checking, setChecking] = useState(false);
+  /** Ends that check early; the card then offers the sign-in. */
+  const skipCheckRef = useRef<(() => void) | null>(null);
   /** Added, but it didn't start: the reason. */
   const [tryFailed, setTryFailed] = useState<string | null>(null);
   /** "Skip for now" was pressed for this sign-in: a second press would skip the next one too. */
@@ -277,8 +282,25 @@ export default function ReviewDialog({
     // Recorded before the sign-in, which can take minutes: closing Central then loses nothing.
     await onRecord?.(addedSoFarRef.current).catch(() => {});
 
-    if (option.runs === "online" && !phone) {
-      for (const server of applied) {
+    let checkSkipped = false;
+    // A plugin can bring its own online server or ChatGPT app. Known only once it is installed (T-214).
+    if (option.runs === "plugin") {
+      setChecking(true);
+      const skipped = new Promise<null>((resolve) => (skipCheckRef.current = () => resolve(null)));
+      // When a check fails, the sign-in below runs into the same thing and its card says why.
+      const states = await Promise.race([
+        skipped,
+        Promise.all(applied.map((s) => api.pluginSignInState(s.tool, s.name).catch(() => "needed" as const))),
+      ]);
+      skipCheckRef.current = null;
+      checkSkipped = states === null;
+      applied.forEach((s, i) => (s.signIn = states?.[i] ?? "needed"));
+      setChecking(false);
+      if (applied.some((s) => s.signIn !== "notNeeded")) await onRecord?.(addedSoFarRef.current).catch(() => {});
+    }
+
+    if (option.runs !== "local" && !phone && !checkSkipped) {
+      for (const server of applied.filter((s) => s.signIn === "needed")) {
         setSigningInTool(server.tool);
         setSkipping(false);
         skippedRef.current = false;
@@ -596,6 +618,22 @@ export default function ReviewDialog({
           </Callout>
         )}
 
+        {checking && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-text-secondary"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Spinner size={14} />
+              Checking whether {entry.title} needs a sign-in
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => skipCheckRef.current?.()}>
+              Skip for now
+            </Button>
+          </div>
+        )}
+
         {(signingInTool || trying) && (
           <div
             role="status"
@@ -606,7 +644,7 @@ export default function ReviewDialog({
               <Spinner size={14} />
               <span>
                 {signingInTool
-                  ? `Waiting for you to sign in to ${entry.title} for ${TOOL_LABEL[signingInTool]} in your browser`
+                  ? signInWaitText(entry.title, signingInTool, option.runs === "plugin")
                   : `Starting ${entry.title} for the first time. Its download can take a minute.`}
               </span>
             </div>

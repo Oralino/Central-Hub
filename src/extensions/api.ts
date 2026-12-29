@@ -250,7 +250,13 @@ export const planExtension = (
 /** Numbers sign-ins and first starts, so a skip only ever ends the one on screen (T-212). */
 let attempt = Date.now();
 
-/** Waits for browser sign-in, up to 5 minutes; rejects with a plain sentence. */
+/** Whether a plugin that was just added (`name@marketplace`) brings a server or app that still needs a
+ * sign-in (T-214). Signs in to nothing. */
+export const pluginSignInState = (tool: Tool, name: string) =>
+  invoke<"needed" | "notNeeded" | "inTool">("plugin_sign_in_state", { tool, name });
+
+/** Waits for browser sign-in, up to 5 minutes; rejects with a plain sentence. `name` is a server's name,
+ * or a plugin's `name@marketplace`. */
 export const signInExtension = (tool: Tool, name: string) =>
   invoke<"done" | "notNeeded" | "inTool">("extension_sign_in", { tool, name, attempt: ++attempt });
 

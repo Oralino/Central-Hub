@@ -115,6 +115,18 @@ export function formatToolList(tools: readonly Tool[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/** What Antigravity's `/mcp` menu calls it: a plugin's name comes without its marketplace (T-214). */
+export function menuName(name: string): string {
+  return name.split("@")[0];
+}
+
+/** Where a sign-in happens, for the line shown while waiting. Codex reaches a plugin's service through
+ * an app in the owner's ChatGPT account (T-214). */
+export function signInWaitText(title: string, tool: Tool, plugin: boolean): string {
+  if (plugin && tool === "codex") return `Waiting for you to connect ${title} to ChatGPT in your browser, for Codex`;
+  return `Waiting for you to sign in to ${title} for ${TOOL_LABEL[tool]} in your browser`;
+}
+
 /** Automatic chat follow-up sent after an extension is added to the chat's tool. */
 export function followUpText(title: string, tools: readonly Tool[]): string {
   return `${title} is added to ${formatToolList(tools)}. Continue with my last request.`;

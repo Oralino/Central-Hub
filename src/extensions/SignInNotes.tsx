@@ -7,6 +7,7 @@ import type { AddedServer } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
 import { TOOL_LABEL } from "./list";
+import { menuName } from "./suggest";
 
 export default function SignInNotes({
   servers,
@@ -39,7 +40,7 @@ function Note({ server, onDone }: { server: AddedServer; onDone: () => void }) {
       <p>
         {server.title} needs you to sign in for {TOOL_LABEL[server.tool]}.
         {inTool &&
-          ` Central can't start this sign-in. Run agy in a terminal, type /mcp, pick ${server.name} and choose Authenticate.`}
+          ` Central can't start this sign-in. Run agy in a terminal, type /mcp, pick ${menuName(server.name)} and choose Authenticate.`}
         {phone && !inTool && " Finish signing in on your PC."}
       </p>
       {error && (

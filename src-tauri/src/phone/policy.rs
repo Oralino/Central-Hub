@@ -215,6 +215,8 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "list_extension_updates"
         | "list_extension_suggestions"
         | "set_extension_suggestion"
+        // Only says whether a plugin still needs a sign-in; the sign-in itself is the PC's (T-214).
+        | "plugin_sign_in_state"
         | "discard_plan"
         | "list_backups" => Yes,
         "save_settings"

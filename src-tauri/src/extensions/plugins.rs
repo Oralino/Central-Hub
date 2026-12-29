@@ -11,7 +11,7 @@ use super::model::{Kind, Tool};
 use super::roots::Roots;
 
 const CLAUDE: &str = "claude-plugins-official";
-const CODEX: &str = "openai-curated";
+pub(super) const CODEX: &str = "openai-curated";
 const ANTIGRAVITY: [&str; 2] = [
     "antigravity-plugins-official",
     "antigravity-plugins-partners",
@@ -89,7 +89,7 @@ impl PluginLists {
     }
 }
 
-fn json_file(path: &Path) -> Option<Value> {
+pub(super) fn json_file(path: &Path) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 

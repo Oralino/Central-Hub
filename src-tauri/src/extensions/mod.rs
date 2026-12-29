@@ -12,6 +12,7 @@ pub mod mask;
 pub mod model;
 pub mod moves;
 pub mod pasted;
+pub mod plugin_signin;
 pub mod plugins;
 pub mod roots;
 pub mod scan;

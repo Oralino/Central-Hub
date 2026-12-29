@@ -8,7 +8,7 @@ import { api } from "./client";
 import { TOOL_LABEL } from "./list";
 import PreviewDialog from "./PreviewDialog";
 import ReviewDialog from "./ReviewDialog";
-import { entryInitial, entryMetaLine, followUpText, trustCopy } from "./suggest";
+import { entryInitial, entryMetaLine, followUpText, menuName, trustCopy } from "./suggest";
 import { getPhoneTransport } from "../phone/transport";
 import { Badge, Button, Icon, Spinner } from "../ui";
 
@@ -243,8 +243,8 @@ function CardBody({
                 </div>
                 {inTool && (
                   <p className="px-1 text-[11px] text-text-muted">
-                    Central can't start this sign-in. Run agy in a terminal, type /mcp, pick {server.name} and choose
-                    Authenticate.
+                    Central can't start this sign-in. Run agy in a terminal, type /mcp, pick {menuName(server.name)} and
+                    choose Authenticate.
                   </p>
                 )}
                 {err && (
