@@ -12,5 +12,6 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-208 The phone's chat jumps to the top, scrolls sideways and forgets the task list](tickets/in-progress/T-208-phone-chat-position.md): the chat stays at its newest message, and the files tab no longer covers the tasks
 
 ## Open
+- [T-214 A plugin that needs a sign-in is treated as ready](tickets/open/T-214-plugin-sign-in.md): Central tells the chat to continue, and the chat can't use the plugin
 - [T-213 Sign in once for every model](tickets/open/T-213-sign-in-once.md): Central signs in to online servers and shares them with every chat; parked, not worth its cost for now
 - [T-206 Remove the release start point after 0.1.16](tickets/open/T-206-remove-last-release-sha.md): else the notes of later releases can start at the wrong commit
