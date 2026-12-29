@@ -1,0 +1,140 @@
+// Pure logic for chat extension suggestions and the review dialog (T-211).
+// Used by SuggestionCard, ReviewDialog and ChatView; tested in tests/extensions/suggest.test.ts.
+import type { CatalogueEntry, InstallOption, Runs, Tool, ToolStatus, Trust } from "./api";
+
+const TOOL_LABEL: Record<Tool, string> = {
+  claudeCode: "Claude Code",
+  antigravity: "Antigravity",
+  codex: "Codex",
+  claudeAi: "claude.ai",
+};
+
+/** Tools that can receive an extension from the review dialog, in display order. */
+export const REVIEW_TOOLS: Tool[] = ["claudeCode", "codex", "antigravity"];
+
+/** Maps a chat tool to an extension tool; returns null for hub chats that have no external config. */
+export function chatToolToExtensionTool(tool: string): Tool | null {
+  if (tool === "claudeCode" || tool === "codex" || tool === "antigravity") return tool;
+  return null;
+}
+
+/** First install option that supports the chat's tool, falling back to the first option overall. */
+export function pickDefaultOption(entry: CatalogueEntry, chatTool: Tool): InstallOption | null {
+  return entry.options.find((o) => o.tools.includes(chatTool)) ?? entry.options[0] ?? null;
+}
+
+/** True when at least one install option of the entry supports the chat's tool. */
+export function chatToolSupported(entry: CatalogueEntry, chatTool: Tool): boolean {
+  return entry.options.some((o) => o.tools.includes(chatTool));
+}
+
+const RUNS_LABEL: Record<Runs, string> = {
+  online: "Runs online",
+  local: "On this PC",
+  plugin: "Plugin",
+};
+
+/** Distinct labels for an entry's install options; duplicates of the same `runs` are numbered. */
+export function optionLabels(options: readonly InstallOption[]): { id: string; label: string }[] {
+  const totals = new Map<Runs, number>();
+  for (const o of options) totals.set(o.runs, (totals.get(o.runs) ?? 0) + 1);
+  const seen = new Map<Runs, number>();
+  return options.map((o) => {
+    const base = RUNS_LABEL[o.runs];
+    if ((totals.get(o.runs) ?? 0) <= 1) return { id: o.id, label: base };
+    const n = (seen.get(o.runs) ?? 0) + 1;
+    seen.set(o.runs, n);
+    return { id: o.id, label: `${base} (${n})` };
+  });
+}
+
+/** Muted summary line under an entry on SuggestionCard (e.g. "From supabase.com, runs online"). */
+export function entryMetaLine(entry: CatalogueEntry, chatTool: Tool): string {
+  const opt = pickDefaultOption(entry, chatTool);
+  if (!opt) return `From ${entry.publisher}`;
+  if (opt.runs === "online") return `From ${entry.publisher}, runs online`;
+  if (opt.runs === "local") return `From ${entry.publisher}, runs on this PC`;
+  const target = opt.tools.length === 1 ? TOOL_LABEL[opt.tools[0]] : TOOL_LABEL.claudeCode;
+  return `From ${entry.publisher}, ${target} plugin`;
+}
+
+export interface ToolChoice {
+  tool: Tool;
+  label: string;
+  supported: boolean;
+  installed: boolean;
+  disabled: boolean;
+  /** Plain-word reason shown beside a disabled checkbox, never only in a tooltip. */
+  reason: string | null;
+}
+
+/** Availability and disable reason for each review tool given an install option and installed tools. */
+export function toolChoices(option: InstallOption, statuses: readonly ToolStatus[]): ToolChoice[] {
+  const byTool = new Map(statuses.map((s) => [s.tool, s]));
+  return REVIEW_TOOLS.map((tool) => {
+    const status = byTool.get(tool);
+    const installed = status ? status.installed : true;
+    const supported = option.tools.includes(tool);
+    if (!installed) {
+      return { tool, label: TOOL_LABEL[tool], supported, installed, disabled: true, reason: "Not installed" };
+    }
+    if (!supported) {
+      const reason = option.runs === "plugin" ? "Claude Code plugin only" : "Not supported by this option";
+      return { tool, label: TOOL_LABEL[tool], supported, installed, disabled: true, reason };
+    }
+    return { tool, label: TOOL_LABEL[tool], supported, installed, disabled: false, reason: null };
+  });
+}
+
+/** Initial ticked tools: the chat's own tool when it is enabled for the chosen option. */
+export function initialSelectedTools(option: InstallOption, statuses: readonly ToolStatus[], chatTool: Tool): Tool[] {
+  const choice = toolChoices(option, statuses).find((c) => c.tool === chatTool);
+  return choice && !choice.disabled ? [chatTool] : [];
+}
+
+/** Formats tool names into plain English ("Codex", "Claude Code and Codex", "Claude Code, Codex and Antigravity"). */
+export function formatToolList(tools: readonly Tool[]): string {
+  const names = tools.map((t) => TOOL_LABEL[t]);
+  if (names.length === 0) return "";
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** Automatic chat follow-up sent after an extension is added to the chat's tool. */
+export function followUpText(title: string, tools: readonly Tool[]): string {
+  return `${title} is added to ${formatToolList(tools)}. Continue with my last request.`;
+}
+
+/** Primary button label in ReviewDialog: "Add and sign in" for online options without required inputs on desktop. */
+export function addButtonLabel(option: InstallOption, isPhone = false): string {
+  if (!isPhone && option.runs === "online" && !option.inputs.some((i) => i.required)) return "Add and sign in";
+  return "Add";
+}
+
+/** Trust badge text and publisher subtitle prefix. */
+export function trustCopy(trust: Trust): { badge: string; publisherPrefix: string } {
+  return trust === "publisherChecked"
+    ? { badge: "Publisher checked", publisherPrefix: "Published from" }
+    : { badge: "Reviewed", publisherPrefix: "Published by" };
+}
+
+/** Keys of required inputs that are still empty after trimming; an empty one with a default uses that. */
+export function missingRequiredInputs(option: InstallOption, values: Record<string, string>): string[] {
+  return option.inputs.filter((i) => i.required && !i.default && !(values[i.key] ?? "").trim()).map((i) => i.key);
+}
+
+/** Only https links are opened from catalogue entries. */
+export function isSafeHttpsUrl(url: string | null | undefined): url is string {
+  if (!url) return false;
+  try {
+    return new URL(url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/** Initial letter for the extension's monochrome tile. */
+export function entryInitial(title: string): string {
+  const first = title.trim().charAt(0);
+  return first ? first.toUpperCase() : "?";
+}

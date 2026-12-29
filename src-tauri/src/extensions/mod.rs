@@ -4,6 +4,8 @@
 //! The Tauri commands below are called by `src/extensions/api.ts`.
 
 pub mod backups;
+pub mod catalogue;
+pub mod codextoml;
 pub mod jsonfile;
 pub mod mask;
 pub mod model;
@@ -11,6 +13,8 @@ pub mod moves;
 pub mod roots;
 pub mod scan;
 pub mod share;
+pub mod signin;
+pub mod suggest;
 pub mod writer;
 
 use crate::store::io::{load_or_default, write_atomic_verified};
@@ -136,6 +140,21 @@ impl ExtensionsState {
             let _ = save_undo(&self.data_dir.join("undo.json"), &undo);
         }
         Ok(applied)
+    }
+
+    /// Whether `tool` has an MCP server of its own called `name`, and if so whether it is on
+    /// (T-211). A plugin's servers have their own names. Called by `suggest`.
+    pub fn mcp_state(&self, tool: Tool, name: &str) -> Option<bool> {
+        self.list()
+            .extensions
+            .into_iter()
+            .find(|e| {
+                e.tool == tool
+                    && e.kind == model::Kind::Mcp
+                    && e.parent.is_none()
+                    && e.name.eq_ignore_ascii_case(name)
+            })
+            .map(|e| e.enabled)
     }
 
     /// Backups for the Backups dialog (T-008).

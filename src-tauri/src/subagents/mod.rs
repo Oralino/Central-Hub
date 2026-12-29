@@ -154,6 +154,18 @@ pub struct MemberStatus {
     pub exhausted: bool,
 }
 
+/// Finding and suggesting extensions (`extensions::suggest`, T-211), served here because every
+/// chat's agent already reaches this server with its own token.
+struct ExtensionTools {
+    enabled: Box<dyn Fn() -> bool + Send + Sync>,
+    call: ExtensionCall,
+}
+type ExtensionCall = Box<
+    dyn Fn(&crate::extensions::suggest::Caller, &str, &Value) -> Result<String, String>
+        + Send
+        + Sync,
+>;
+
 type SettingsFn = Box<dyn Fn() -> SubagentSettings + Send + Sync>;
 /// The team a chat uses: its own by id, else the default one; `None` for "No team".
 type TeamFn = Box<dyn Fn(Option<&str>) -> Option<RosterPreset> + Send + Sync>;
@@ -235,6 +247,8 @@ struct Inner {
     server: Mutex<Option<server::AgentsServer>>,
     /// Readies a local model before its launch; unset in most tests.
     prepare: std::sync::OnceLock<PrepareFn>,
+    /// Set by `new`; unset in most tests.
+    extensions: std::sync::OnceLock<ExtensionTools>,
     settings: SettingsFn,
     team: TeamFn,
     catalog: CatalogFn,
@@ -356,6 +370,9 @@ struct Parent {
     started: usize,
     /// The team picked for this chat; `None` follows the default one.
     team: Option<String>,
+    /// Whether this reply got the team's tools, and the extension tools (T-211).
+    has_team: bool,
+    has_extensions: bool,
 }
 
 struct Sub {
@@ -448,6 +465,7 @@ impl Subagents {
         let a7 = app.clone();
         let a8 = app.clone();
         let a9 = app.clone();
+        let (a10, a11) = (app.clone(), app.clone());
         let subs = Self::with(
             data_dir.join("subagents"),
             Box::new(move || {
@@ -513,6 +531,17 @@ impl Subagents {
             .set(Box::new(move |spec, cancel, status| {
                 prepare_real(&a8, spec, cancel, status)
             }));
+        let _ = subs.inner.extensions.set(ExtensionTools {
+            enabled: Box::new(move || {
+                a10.state::<crate::store::StoreState>()
+                    .get_settings()
+                    .suggest_extensions
+            }),
+            call: Box::new(move |who, tool, args| {
+                a11.state::<crate::extensions::suggest::Suggestions>()
+                    .call(who, tool, args)
+            }),
+        });
         subs
     }
 
@@ -549,6 +578,7 @@ impl Subagents {
                 changed: Condvar::new(),
                 server: Mutex::new(None),
                 prepare: std::sync::OnceLock::new(),
+                extensions: std::sync::OnceLock::new(),
                 settings,
                 team,
                 catalog,
@@ -621,9 +651,10 @@ impl Subagents {
         }
     }
 
-    /// Arms a chat run as a parent when chats use a team and `team` has a member for them:
-    /// registers a fresh token for `run_id` and wires `cmd` and its parser (`parent::arm`). Else,
-    /// or when the server can't start, the run goes ahead without the tools. Called from `chats::runs::cli_start`.
+    /// Arms a chat run as a parent when chats use a team and `team` has a member for them, or when
+    /// agents may suggest extensions (T-211): registers a fresh token for `run_id` and wires `cmd`
+    /// and its parser (`parent::arm`). Else, or when the server can't start, the run goes ahead
+    /// without the tools. Called from `chats::runs::cli_start`.
     #[allow(clippy::too_many_arguments)]
     pub fn arm_parent(
         &self,
@@ -638,9 +669,12 @@ impl Subagents {
     ) -> LineParser {
         // Remembered even when nothing is armed: "No team" is a choice too.
         self.remember_team(run_id, chat_id.as_deref(), team.as_deref());
+        let has_team = self.enabled()
+            && (self.inner.team)(team.as_deref())
+                .is_some_and(|t| !team::chat_members(&t).is_empty());
+        let has_extensions = self.extensions_enabled();
         if !matches!(tool, Tool::ClaudeCode | Tool::Codex | Tool::Antigravity)
-            || !self.enabled()
-            || (self.inner.team)(team.as_deref()).is_none_or(|t| team::chat_members(&t).is_empty())
+            || !(has_team || has_extensions)
         {
             return parser;
         }
@@ -664,9 +698,21 @@ impl Subagents {
             budget_ids,
             team,
         );
+        if let Some(p) = self.state().parents.get_mut(&token) {
+            (p.has_team, p.has_extensions) = (has_team, has_extensions);
+        }
         // In "Ask every time", Claude Code asks the owner before each start (its own prompt).
         let ask_to_start = tool == Tool::ClaudeCode && mode == PermissionMode::Ask;
-        parent::arm(tool, cmd, parser, token, url, &config, ask_to_start)
+        parent::arm(
+            tool,
+            cmd,
+            parser,
+            token,
+            url,
+            &config,
+            ask_to_start,
+            has_team,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -702,6 +748,8 @@ impl Subagents {
                 unbound_tokens: 0,
                 started: 0,
                 team,
+                has_team: true,
+                has_extensions: false,
             },
         );
     }
@@ -886,8 +934,42 @@ impl Subagents {
             .is_some_and(|p| p.tool == Tool::ClaudeCode)
     }
 
+    fn extensions_enabled(&self) -> bool {
+        self.inner.extensions.get().is_some_and(|e| (e.enabled)())
+    }
+
+    /// Whether the reply `token` has the team's tools, and the extension tools. Called by `server`.
+    pub fn tool_sets(&self, token: &str) -> (bool, bool) {
+        self.state()
+            .parents
+            .get(token)
+            .map_or((false, false), |p| (p.has_team, p.has_extensions))
+    }
+
+    /// A call of one of `suggest::TOOLS`. The switch is read again: it may have been turned off
+    /// while the reply ran.
+    fn call_extensions(&self, token: &str, tool: &str, args: &Value) -> Result<String, String> {
+        let who = self
+            .state()
+            .parents
+            .get(token)
+            .map(|p| crate::extensions::suggest::Caller {
+                run_id: p.run_id.clone(),
+                chat_id: p.budget_chat_id.clone(),
+                tool: p.tool,
+            })
+            .ok_or("This chat's reply has ended.")?;
+        match self.inner.extensions.get() {
+            Some(e) if (e.enabled)() => (e.call)(&who, tool, args),
+            _ => Err("The user turned extension suggestions off in Central's Settings.".into()),
+        }
+    }
+
     /// One tool call from a parent; `Err` text goes back as a tool error.
     pub fn call(&self, token: &str, tool: &str, args: &Value) -> Result<String, String> {
+        if crate::extensions::suggest::TOOLS.contains(&tool) {
+            return self.call_extensions(token, tool, args);
+        }
         match tool {
             "hub_list_models" => self.list_for_agent(token),
             "hub_start_subagent" => self.start(token, args),

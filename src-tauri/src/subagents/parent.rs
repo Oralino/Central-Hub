@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::own_agents;
 use crate::chats::model::Tool;
+use crate::extensions::suggest;
 use crate::providers::ProviderEvent;
 use crate::providers::process::{CliCommand, LineParser};
 
@@ -33,7 +34,9 @@ const CLAUDE_TOOL_TIMEOUT_MS: &str = "360000";
 /// Arms `cmd` and its parser for a parent run: the token goes into the child's environment,
 /// and each CLI learns where the server is. Returns the parser to use (wrapped for Codex and
 /// Antigravity, which hear about the server inside their own JSON-RPC requests). Also limits the
-/// CLI's own agents (`own_agents`). `claude_config` is in Central's subagents folder.
+/// CLI's own agents (`own_agents`), but only for a chat with a team: a chat that is here just for
+/// the extension tools (T-211) keeps its own agents as they are. `claude_config` is in Central's subagents folder.
+#[allow(clippy::too_many_arguments)]
 pub fn arm(
     tool: Tool,
     cmd: &mut CliCommand,
@@ -42,6 +45,7 @@ pub fn arm(
     url: String,
     claude_config: &std::path::Path,
     ask_to_start: bool,
+    has_team: bool,
 ) -> LineParser {
     cmd.env.retain(|(k, _)| k != TOKEN_ENV);
     cmd.env.push((TOKEN_ENV.into(), token.clone()));
@@ -53,7 +57,9 @@ pub fn arm(
                 "--allowedTools".into(),
                 allowed_tools(ask_to_start).into(),
             ]);
-            own_agents::limit_claude(cmd, &url);
+            if has_team {
+                own_agents::limit_claude(cmd, &url);
+            }
             // The approval session raises this further for runs that ask the owner.
             if !cmd
                 .env
@@ -68,12 +74,18 @@ pub fn arm(
             parser
         }
         Tool::Codex => {
-            let own_agents = own_agents::codex_config(cmd);
+            let own_agents = if has_team {
+                own_agents::codex_config(cmd)
+            } else {
+                Vec::new()
+            };
             rewrite_writes(parser, move |v| add_codex_server(v, &url, &own_agents))
         }
         Tool::Antigravity => {
             let dir = claude_config.with_file_name("antigravity");
-            own_agents::limit_antigravity(cmd, &dir);
+            if has_team {
+                own_agents::limit_antigravity(cmd, &dir);
+            }
             let mut inner = rewrite_writes(parser, move |v| add_acp_server(v, &url, &token));
             Box::new(move |line: &str| match allow_own_tool(line) {
                 Some(answer) => vec![ProviderEvent::Write { line: answer }],
@@ -160,7 +172,7 @@ pub(crate) fn allow_own_tool(line: &str) -> Option<String> {
     }
     let title = v["params"]["toolCall"]["title"].as_str()?;
     let name = title.strip_prefix("MCP Tool ")?.trim();
-    if !TOOLS.contains(&name) {
+    if !TOOLS.contains(&name) && !suggest::TOOLS.contains(&name) {
         return None;
     }
     let options = v["params"]["options"].as_array()?;
@@ -188,6 +200,7 @@ fn allowed_tools(ask_to_start: bool) -> String {
     if ask_to_start {
         TOOLS
             .iter()
+            .chain(&suggest::TOOLS)
             .filter(|t| **t != "hub_start_subagent")
             .map(|t| format!("mcp__{SERVER}__{t}"))
             .collect::<Vec<_>>()
@@ -246,6 +259,7 @@ mod tests {
             "http://127.0.0.1:9/mcp".into(),
             std::path::Path::new("cfg.json"),
             false,
+            true,
         );
         let v = written(p("{}"));
         let cfg = &v["params"]["config"];
@@ -283,6 +297,7 @@ mod tests {
             "http://u".into(),
             &dir.path().join("cfg.json"),
             false,
+            true,
         );
         let v = written(p("{}"));
         assert_eq!(v["params"]["mcpServers"][0]["name"], SERVER);
@@ -307,6 +322,7 @@ mod tests {
                 .unwrap();
         assert_eq!(answer["id"], 7);
         assert_eq!(answer["result"]["outcome"]["optionId"], "yes");
+        assert!(allow_own_tool(&ask("MCP Tool hub_find_extensions")).is_some());
         assert!(allow_own_tool(&ask("MCP Tool ping")).is_none());
         assert!(allow_own_tool(&ask("Run command hub_start_subagent")).is_none());
         assert!(allow_own_tool("not json").is_none());
@@ -320,6 +336,28 @@ mod tests {
         assert_eq!(allowed_tools(false), "mcp__central_agents");
     }
 
+    /// Without a team only the server is added: the CLI's own agents stay as they are (T-211).
+    #[test]
+    fn a_chat_without_a_team_keeps_its_own_agents() {
+        let mut c = cmd();
+        let _ = arm(
+            Tool::ClaudeCode,
+            &mut c,
+            writer(vec![]),
+            "tok".into(),
+            "http://127.0.0.1:9/mcp".into(),
+            std::path::Path::new("cfg.json"),
+            false,
+            false,
+        );
+        assert!(c.args.iter().any(|a| a == "--mcp-config"));
+        assert!(
+            !c.args
+                .iter()
+                .any(|a| a == "--disallowedTools" || a == "--settings")
+        );
+    }
+
     #[test]
     fn claude_code_gets_its_config_file_a_tool_timeout_and_the_agent_hook() {
         let mut c = cmd();
@@ -331,6 +369,7 @@ mod tests {
             "http://127.0.0.1:9/mcp".into(),
             std::path::Path::new("cfg.json"),
             false,
+            true,
         );
         let args: Vec<String> = c.args.iter().map(|a| a.to_string_lossy().into()).collect();
         assert_eq!(

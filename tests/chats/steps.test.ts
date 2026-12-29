@@ -73,6 +73,25 @@ test("stepLine never ends empty or in a space", () => {
   assert.equal(stepLine(step("mcp__team-progress__progress", "")).text, "Used progress");
 });
 
+test("extension hub tools render plain-English step labels", () => {
+  assert.deepEqual(stepLine(step("mcp__central__hub_find_extensions", "supabase"), "running"), {
+    icon: "search",
+    text: 'Searching extensions for "supabase"',
+  });
+  assert.deepEqual(stepLine(step("hub_find_extensions", '"postgres"')), {
+    icon: "search",
+    text: 'Searched extensions for "postgres"',
+  });
+  assert.deepEqual(currentActivity([{ kind: "tool", tool: "hub_find_extensions", detail: "supabase" }]), {
+    icon: "search",
+    text: 'Searching extensions for "supabase"',
+  });
+  assert.deepEqual(stepLine(step("mcp__central__hub_suggest_extension", "supabase")), {
+    icon: "extensions",
+    text: "Suggested an extension",
+  });
+});
+
 test("a step opens to the thinking after it, and steps that ran together share it", () => {
   const thought = (text: string): WorkItem => ({ kind: "thought", text, seconds: 1, live: false });
   const items = [

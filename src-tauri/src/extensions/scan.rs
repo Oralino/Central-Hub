@@ -464,7 +464,7 @@ fn scan_antigravity(roots: &Roots, exts: &mut Vec<Extension>, warnings: &mut Vec
     }
 }
 
-/// Codex: read-only for now (not installed on the owner's PC; T-005 scope).
+/// Codex: servers can be added, removed and turned off (T-211), not edited.
 fn scan_codex(roots: &Roots, exts: &mut Vec<Extension>, warnings: &mut Vec<String>) {
     let path = roots.codex_config();
     let Ok(text) = std::fs::read_to_string(&path) else {
@@ -492,7 +492,9 @@ fn scan_codex(roots: &Roots, exts: &mut Vec<Extension>, warnings: &mut Vec<Strin
             );
             e.provides = mcp_provides(&json);
             e.enabled = json.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-            e.read_only_reason = Some("Codex extensions are read-only in the hub for now.".into());
+            e.read_only = false;
+            e.can_toggle = true;
+            e.can_remove = true;
             e.reveal = Some(path.clone());
             e.can_reveal = true;
             exts.push(e);

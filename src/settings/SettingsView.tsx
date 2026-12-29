@@ -383,6 +383,7 @@ export default function SettingsView({
     approvalTimeoutMinutes: 10,
     text: DEFAULT_TEXT,
     promptSuggestions: true,
+    suggestExtensions: true,
     notifications: { blocked: true, finished: true, failed: true, prReady: true },
     githubAccounts: {},
     routing: { rules: [], defaultAgent: null },
@@ -902,6 +903,28 @@ export default function SettingsView({
                         checked={settings.promptSuggestions}
                         aria-label="Suggest my next message"
                         onChange={(next) => persistSettings({ ...latestRef.current, promptSuggestions: next })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface-card p-3.5">
+                    <div>
+                      <div className="text-[13px] text-text">Let agents suggest extensions</div>
+                      <div className="text-[11px] text-text-muted">
+                        They can search a catalogue on this PC. Adding always needs you.
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span
+                        className={`text-[12px] ${settings.suggestExtensions ? "text-success" : "text-text-muted"}`}
+                      >
+                        {settings.suggestExtensions ? "On" : "Off"}
+                      </span>
+                      <Toggle
+                        status
+                        checked={settings.suggestExtensions}
+                        aria-label="Let agents suggest extensions"
+                        onChange={(next) => persistSettings({ ...latestRef.current, suggestExtensions: next })}
                       />
                     </div>
                   </div>

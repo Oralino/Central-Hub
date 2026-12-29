@@ -85,7 +85,10 @@ import { CommandCards } from "./composer/CommandCards";
 import { addCard, updateCard } from "./composer/cards";
 import { ChangedFilesDock } from "../artifacts/ChatArtifacts";
 import { WorkingIndicator } from "./WorkingIndicator";
-import { groupReplies } from "../chats/replyGroups";
+import { groupReplies, placeInReplies } from "../chats/replyGroups";
+import type { AddedServer } from "../extensions/api";
+import { SuggestionCard, useChatSuggestions } from "../extensions/SuggestionCard";
+import { chatToolToExtensionTool } from "../extensions/suggest";
 import { trimShownByLive } from "../chats/liveTranscript";
 import { adoptQuestions, forgetUnscopedQuestions, useApprovals } from "../approvals/store";
 import { FolderColumn } from "../files/folderContext";
@@ -1089,6 +1092,39 @@ ${d}`
   answerRef.current = answerQuestion;
   const stableAnswer = useCallback((text: string) => answerRef.current(text), []);
 
+  // T-211: extension suggestions for this chat, or for a brand-new chat via its live run id.
+  const suggestionTool = chat
+    ? chatToolToExtensionTool(chat.tool)
+    : pendingKey || queuedHere
+      ? chatToolToExtensionTool(newChat.picks.tool)
+      : null;
+  const chatSuggestions = useChatSuggestions(suggestionTool, chat?.id ?? null, live.run?.id ?? null);
+
+  /** Sends a follow-up after an extension is added to this chat's tool (T-211). Always queues
+   * while a reply runs (never steers), because the new server only loads with the next reply. */
+  const handleExtensionAdded = (text: string, added: AddedServer[]) => {
+    if (!chat || !currentChatKey || !canAnswer) return;
+    // Not signed in yet: the agent would only meet an error. The card sends this once it is.
+    const here = added.find((a) => a.tool === chat.tool);
+    if (!here || here.signIn === "needed" || here.signIn === "inTool") return;
+    if (running || retryBlocked !== null) {
+      queueFollowUp(currentChatKey, text);
+      return;
+    }
+    // A new reply would end the background work, and steering into it wouldn't load the server.
+    if (workers > 0) {
+      setNote("Added. This chat can use it from your next message, once the background work has finished.");
+      return;
+    }
+    void sendTextChecked(text, activePcLocal, false, (t) => void sendMessage(chat, t, mode), activePcLocal !== null);
+  };
+  const extensionAddedRef = useRef(handleExtensionAdded);
+  extensionAddedRef.current = handleExtensionAdded;
+  const stableExtensionAdded = useCallback(
+    (text: string, added: AddedServer[]) => extensionAddedRef.current(text, added),
+    [],
+  );
+
   const start = async () => {
     if (!draft.trim() || wtBusyRef.current) return;
     setSuggestion(null);
@@ -1737,6 +1773,8 @@ ${d}`
               blocks={blocks}
               chat={chat}
               doneTasks={tasksFinished ? { atMs: live.tasksAt ?? 0, tasks: shownTasks } : null}
+              suggestions={chatSuggestions}
+              onExtensionAdded={canAnswer ? stableExtensionAdded : undefined}
               toolName={toolName}
               chatId={chat.id}
               runStartedAt={live.run?.startedAt ?? null}
@@ -1781,6 +1819,10 @@ ${d}`
           <div className="hub-chat-column mx-auto flex flex-col gap-4" aria-live="polite">
             <TranscriptBlocks
               blocks={blocks}
+              workFor={(() => {
+                const placed = placeInReplies(blocks, chatSuggestions, (s) => s.createdAtMs);
+                return (key) => (placed.get(key) ?? []).map((s) => <SuggestionCard key={s.id} suggestion={s} />);
+              })()}
               toolName={TOOL_NAME[newChat.picks.tool]}
               chatId={null}
               runStartedAt={live.run?.startedAt ?? null}

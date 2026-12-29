@@ -83,6 +83,7 @@ fn spec(name: &str, cmd: &str, args: Vec<ArgInput>, env: Vec<SecretInput>) -> Mc
     McpSpec {
         name: name.into(),
         transport: Transport::Stdio,
+        sse: false,
         command: Some(cmd.into()),
         args,
         url: None,
@@ -192,7 +193,7 @@ fn broken_config_becomes_a_warning() {
 }
 
 #[test]
-fn codex_config_is_read_only() {
+fn codex_servers_can_be_turned_off_but_not_edited() {
     let e = env();
     std::fs::create_dir_all(e.home.join(".codex")).unwrap();
     std::fs::write(
@@ -206,7 +207,7 @@ fn codex_config_is_read_only() {
         .iter()
         .find(|x| x.id == "codex:mcp:docs")
         .unwrap();
-    assert!(docs.read_only && !docs.can_toggle);
+    assert!(docs.can_toggle && docs.can_remove && !docs.can_edit);
     assert_eq!(
         docs.provides,
         vec!["Command: npx", "2 arguments", "1 environment variable"]
@@ -216,14 +217,101 @@ fn codex_config_is_read_only() {
             .iter()
             .any(|t| t.tool == Tool::Codex && t.installed)
     );
-    assert!(
-        e.state
-            .plan(&Change::SetEnabled {
-                id: "codex:mcp:docs".into(),
-                enabled: false
-            })
-            .is_err()
+    let off = e
+        .state
+        .plan(&Change::SetEnabled {
+            id: "codex:mcp:docs".into(),
+            enabled: false,
+        })
+        .unwrap();
+    // One changed line, and none of the env values around it.
+    assert_no_secrets(&format!("{off:?}"));
+    e.state.apply(&off.plan_id).unwrap();
+    let docs = |e: &Env| {
+        let rows = e.state.list().extensions;
+        rows.into_iter().find(|x| x.id == "codex:mcp:docs").unwrap()
+    };
+    assert!(!docs(&e).enabled);
+    assert!(writer::mcp_form(&e.state.roots, "codex:mcp:docs").is_err());
+}
+
+/// Adding to Codex keeps its file, and Undo gives back the exact bytes (T-211).
+#[test]
+fn a_server_is_added_to_codex_and_undone() {
+    let e = env();
+    let path = e.home.join(".codex/config.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before = "# my notes\nmodel = \"gpt\"\n";
+    std::fs::write(&path, before).unwrap();
+    let change = Change::AddMcp {
+        tool: Tool::Codex,
+        spec: spec(
+            "pg",
+            "npx",
+            vec![ArgInput::Set("-y".into())],
+            vec![SecretInput {
+                key: "DB_URL".into(),
+                value: Some("fake-secret-new".into()),
+            }],
+        ),
+    };
+    let plan = e.state.plan(&change).unwrap();
+    assert_no_secrets(&format!("{plan:?}"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    let applied = e.state.apply(&plan.plan_id).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with(before) && text.contains("fake-secret-new"));
+    assert!(text.contains("startup_timeout_sec = 120\n"));
+    let row = e
+        .state
+        .list()
+        .extensions
+        .into_iter()
+        .find(|x| x.id == "codex:mcp:pg");
+    assert!(row.unwrap().can_remove);
+    assert!(e.state.plan(&change).unwrap_err().contains("already"));
+    let undo = e
+        .state
+        .plan(&Change::Undo {
+            change_id: applied.change_id,
+        })
+        .unwrap();
+    assert!(undo.diff.iter().any(|l| l.kind == DiffKind::Del));
+    assert_no_secrets(&format!("{undo:?}"));
+    e.state.apply(&undo.plan_id).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+}
+
+/// Each tool's own field names for an online server, and SSE only where it works (T-211).
+#[test]
+fn an_online_server_is_written_the_way_each_tool_reads_it() {
+    let e = env();
+    std::fs::create_dir_all(e.home.join(".codex")).unwrap();
+    let online = |sse| McpSpec {
+        transport: Transport::Http,
+        sse,
+        command: None,
+        url: Some("https://mcp.example.dev/mcp".into()),
+        ..spec("remote-x", "", vec![], vec![])
+    };
+    let add = |tool, sse| {
+        let plan = e.state.plan(&Change::AddMcp {
+            tool,
+            spec: online(sse),
+        })?;
+        e.state.apply(&plan.plan_id)
+    };
+    assert!(add(Tool::Codex, true).is_err() && add(Tool::Antigravity, true).is_err());
+    add(Tool::Antigravity, false).unwrap();
+    let agy = json_of(&e.home.join(".gemini/config/mcp_config.json"));
+    assert_eq!(
+        agy["mcpServers"]["remote-x"]["serverUrl"],
+        "https://mcp.example.dev/mcp"
     );
+    add(Tool::ClaudeCode, true).unwrap();
+    let claude = json_of(&e.home.join(".claude.json"));
+    assert_eq!(claude["mcpServers"]["remote-x"]["type"], "sse");
+    add(Tool::Codex, false).unwrap();
 }
 
 // ---------- the edit form ----------
@@ -529,6 +617,7 @@ fn edit_keeps_masked_values_and_rejects_literal_mask() {
     let render = McpSpec {
         name: "render".into(),
         transport: Transport::Http,
+        sse: false,
         command: None,
         args: vec![],
         url: None,

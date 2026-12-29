@@ -1,0 +1,274 @@
+//! Signs a tool in to an online MCP server the owner just added (T-211), by running the tool's own
+//! `mcp login`: the browser opens, and the tool keeps the token itself. Central never sees it.
+//! Called from the review screen (`src/extensions/ReviewDialog.tsx`).
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, Manager};
+
+use super::model::Tool;
+use super::roots::Roots;
+use super::writer;
+use crate::providers::process::{Job, run_collect_cancellable};
+
+/// How long the owner has to finish in the browser.
+const WAIT: Duration = Duration::from_secs(5 * 60);
+const PROBE: Duration = Duration::from_secs(15);
+
+/// One sign-in at a time; `cancel` is the owner's "Skip for now".
+#[derive(Default)]
+pub struct SignIn {
+    busy: Mutex<()>,
+    cancel: AtomicBool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Outcome {
+    Done,
+    /// The server answers without a sign-in.
+    NotNeeded,
+    /// Antigravity has no login command: the owner signs in from its own `/mcp` menu.
+    InTool,
+}
+
+/// The program and arguments that sign `tool` in to `name`.
+fn login_command(tool: Tool, name: &str) -> Result<(PathBuf, Vec<OsString>), String> {
+    let (program, mut args) = match tool {
+        Tool::ClaudeCode => (
+            writer::find_on_path("claude").ok_or("Couldn't find the claude command on PATH.")?,
+            Vec::new(),
+        ),
+        Tool::Codex => {
+            let c = crate::providers::openai::find_codex_program()
+                .ok_or("Couldn't find the codex command.")?;
+            (c.program, c.prefix)
+        }
+        _ => return Err(format!("{} signs in by itself.", tool.label())),
+    };
+    args.extend(["mcp".into(), "login".into(), name.into()]);
+    Ok((program, args))
+}
+
+/// Whether the server turns away a call without a token. A server that can't be reached counts as
+/// needing one, so the tool's own login gives the reason.
+fn needs_sign_in(url: &str) -> bool {
+    let body = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mcp-client","version":"1"}}}"#;
+    let headers = [
+        ("Content-Type", "application/json"),
+        ("Accept", "application/json, text/event-stream"),
+    ];
+    match crate::providers::http::post_json(url, &headers, body, PROBE) {
+        Ok((status, _)) => !(200..300).contains(&status),
+        Err(_) => true,
+    }
+}
+
+/// Runs a login that insists on a terminal (`claude mcp login` does) in a hidden pseudo console,
+/// until it ends, `cancel` is set or `WAIT` is over. It never gets input: the browser finishes it.
+/// The job kills its whole tree when this returns, however it returns.
+fn run_in_console(
+    program: &std::path::Path,
+    args: &[OsString],
+    wait: Duration,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    let fail = |e: String| format!("Couldn't start the sign-in: {e}.");
+    // Counted as a use of the tool, so it isn't updated in the middle (T-132).
+    let _tool = crate::tools::gate::enter(program, args).map_err(|e| fail(e.to_string()))?;
+    let size = PtySize {
+        rows: 40,
+        // Wide, so a message isn't broken over lines.
+        cols: 400,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let pair = native_pty_system()
+        .openpty(size)
+        .map_err(|e| fail(e.to_string()))?;
+    let mut cmd = CommandBuilder::new(program);
+    cmd.args(args);
+    cmd.cwd(std::env::temp_dir());
+    // Taken before the start: a reader that can't be made must not leave a login running.
+    let mut reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|e| fail(e.to_string()))?;
+    let mut child = pair
+        .slave
+        .spawn_command(cmd)
+        .map_err(|e| fail(e.to_string()))?;
+    drop(pair.slave);
+    // Without the job a cancelled login could leave its children running, so none starts without it.
+    let job = child
+        .process_id()
+        .ok_or_else(|| "it ended at once".to_string())
+        .and_then(|pid| {
+            let job = Job::new().map_err(|e| e.to_string())?;
+            job.assign_pid(pid).map_err(|e| e.to_string())?;
+            Ok(job)
+        });
+    let _job = match job {
+        Ok(job) => job,
+        Err(e) => {
+            if let Some(pid) = child.process_id() {
+                writer::kill_pid_tree(pid);
+            }
+            let _ = child.kill();
+            return Err(fail(e));
+        }
+    };
+    let (tx, output) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = std::io::Read::read(&mut reader, &mut buf) {
+            if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    // A console program asks where the cursor is and waits for the answer before it goes on.
+    let mut writer = pair.master.take_writer().ok();
+    let deadline = Instant::now() + wait;
+    let mut said: Vec<u8> = Vec::new();
+    loop {
+        while let Ok(bytes) = output.try_recv() {
+            if bytes.windows(4).any(|w| w == b"\x1b[6n")
+                && let Some(w) = &mut writer
+            {
+                let _ = std::io::Write::write_all(w, b"\x1b[1;1R");
+            }
+            said.extend(bytes);
+            let extra = said.len().saturating_sub(16 * 1024);
+            said.drain(..extra);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => {
+                std::thread::sleep(Duration::from_millis(200));
+                said.extend(output.try_iter().flatten());
+                return Err(last_line(&String::from_utf8_lossy(&said)));
+            }
+            Ok(None) => {}
+            Err(e) => return Err(format!("Lost track of the sign-in: {e}.")),
+        }
+        let stopped = cancel.load(Ordering::SeqCst);
+        if stopped || Instant::now() > deadline {
+            let _ = child.kill();
+            return Err(if stopped {
+                "The sign-in was stopped.".into()
+            } else {
+                "The sign-in wasn't finished within 5 minutes. Try again.".into()
+            });
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
+/// The last thing a console program said, without its colour and cursor codes.
+fn last_line(raw: &str) -> String {
+    let mut text = String::new();
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            text.push(c);
+            continue;
+        }
+        match chars.next() {
+            // A colour or cursor code ends at its first letter.
+            Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+            // A title or link ends with BEL or ESC \.
+            Some(']') => {
+                while let Some(c) = chars.next() {
+                    if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    text.lines()
+        .map(|l| l.split('\r').next_back().unwrap_or(l).trim())
+        .rfind(|l| !l.is_empty())
+        .unwrap_or("The sign-in failed without saying why.")
+        .to_string()
+}
+
+impl SignIn {
+    fn run(&self, roots: &Roots, tool: Tool, name: &str) -> Result<Outcome, String> {
+        writer::valid_name(name)?;
+        let (url, has_headers) = writer::online_url(roots, tool, name)?;
+        // A server added with a key in a header signs in with that key.
+        if has_headers || !needs_sign_in(&url) {
+            return Ok(Outcome::NotNeeded);
+        }
+        if tool == Tool::Antigravity {
+            return Ok(Outcome::InTool);
+        }
+        let _one = self
+            .busy
+            .try_lock()
+            .map_err(|_| "Another sign-in is still open. Finish or skip it first.")?;
+        self.cancel.store(false, Ordering::SeqCst);
+        let (program, args) = login_command(tool, name)?;
+        let ran = if tool == Tool::ClaudeCode {
+            run_in_console(&program, &args, WAIT, &self.cancel)
+        } else {
+            run_collect_cancellable(&program, args, WAIT, "The sign-in", &self.cancel).map(|_| ())
+        };
+        ran.map(|()| Outcome::Done)
+            .map_err(|e| writer::mask_text(&e).chars().take(300).collect())
+    }
+}
+
+#[tauri::command]
+pub fn extension_sign_in(app: AppHandle, tool: Tool, name: String) -> Result<Outcome, String> {
+    let roots = app.state::<super::ExtensionsState>().roots.clone();
+    app.state::<SignIn>().run(&roots, tool, &name)
+}
+
+#[tauri::command]
+pub fn extension_sign_in_cancel(state: tauri::State<'_, SignIn>) {
+    state.cancel.store(true, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reason_is_read_without_terminal_codes() {
+        let raw = "\u{1b}[?25l\u{1b}]0;claude\u{7}Opening\r\n\u{1b}[31mNo server called x\u{1b}[0m\r\n\u{1b}[2K\r\n";
+        assert_eq!(last_line(raw), "No server called x");
+        assert!(last_line("\u{1b}[2J").contains("without saying why"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_console_login_ends_by_itself_fails_with_its_reason_and_can_be_stopped() {
+        let cmd = PathBuf::from(std::env::var_os("ComSpec").unwrap());
+        let run = |line: &str, stop: bool, wait| {
+            let args: Vec<OsString> = vec!["/d".into(), "/c".into(), line.into()];
+            run_in_console(&cmd, &args, wait, &AtomicBool::new(stop))
+        };
+        let long = Duration::from_secs(20);
+        assert_eq!(run("exit 0", false, long), Ok(()));
+        let e = run("echo nope& exit 3", false, long).unwrap_err();
+        assert!(e.contains("nope"), "{e}");
+        let started = Instant::now();
+        assert!(
+            run("ping -n 30 127.0.0.1", true, long)
+                .unwrap_err()
+                .contains("stopped")
+        );
+        let e = run("ping -n 30 127.0.0.1", false, Duration::from_millis(300)).unwrap_err();
+        assert!(e.contains("5 minutes"), "{e}");
+        assert!(started.elapsed() < Duration::from_secs(15));
+    }
+}

@@ -481,6 +481,9 @@ pub struct AppSettings {
     /// Subagents on other models (T-130): off until the owner turns it on.
     #[serde(default)]
     pub subagents: SubagentSettings,
+    /// Chats get the two tools that find and suggest extensions (T-211).
+    #[serde(default = "on")]
+    pub suggest_extensions: bool,
     /// The rules every agent follows, whatever model runs it (T-133).
     #[serde(default)]
     pub rules: RulesSettings,
@@ -508,6 +511,10 @@ pub const MAX_THEME_BLUR: u8 = 20;
 pub const MAX_THEME_OFFSET: i8 = 50;
 pub const MIN_THEME_ZOOM: u16 = 50;
 pub const MAX_THEME_ZOOM: u16 = 200;
+
+fn on() -> bool {
+    true
+}
 
 fn default_zoom() -> u16 {
     100

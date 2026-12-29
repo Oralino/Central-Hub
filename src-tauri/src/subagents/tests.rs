@@ -608,6 +608,42 @@ fn the_server_lists_four_tools_and_refuses_others() {
     assert_eq!(err["result"]["isError"], true);
 }
 
+/// The extension tools (T-211) come with or without the team's, and stop when switched off.
+#[test]
+fn a_chat_gets_the_extension_tools_by_the_switch() {
+    let h = harness();
+    let on = Arc::new(AtomicBool::new(true));
+    let o = on.clone();
+    let _ = h.subs.inner.extensions.set(super::ExtensionTools {
+        enabled: Box::new(move || o.load(Ordering::SeqCst)),
+        call: Box::new(|who, tool, _| Ok(format!("{tool} for {:?}", who.chat_id))),
+    });
+    h.parent("run-1", "t1");
+    let names = |h: &Harness| -> Vec<String> {
+        let l = server::dispatch(&h.subs, "t1", json!(1), "tools/list", json!({}));
+        l["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let call = |h: &Harness, name: &str| {
+        let params = json!({ "name": name, "arguments": { "query": "x" } });
+        server::dispatch(&h.subs, "t1", json!(2), "tools/call", params)
+    };
+    assert!(call(&h, "hub_find_extensions").get("error").is_some());
+    if let Some(p) = h.subs.state().parents.get_mut("t1") {
+        (p.has_team, p.has_extensions) = (false, true);
+    }
+    assert_eq!(names(&h), crate::extensions::suggest::TOOLS);
+    assert!(call(&h, "hub_start_subagent").get("error").is_some());
+    let ok = call(&h, "hub_find_extensions");
+    assert!(ok.to_string().contains("chat-run-1"), "{ok}");
+    on.store(false, Ordering::SeqCst);
+    assert_eq!(call(&h, "hub_find_extensions")["result"]["isError"], true);
+}
+
 /// Older Claude Code drops a call that sends nothing for 60 s, so its waits are streamed.
 #[test]
 fn only_a_claude_code_parents_wait_is_streamed() {

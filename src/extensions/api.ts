@@ -3,6 +3,7 @@
 // Secrets never cross this boundary: env and header values are never sent to the UI, and
 // arguments or URLs that look secret arrive masked and are sent back as "keep".
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export type Kind = "mcp" | "plugin" | "skill" | "agent" | "connector";
 export type Tool = "claudeCode" | "antigravity" | "codex" | "claudeAi";
@@ -164,6 +165,99 @@ export const discardPlan = (planId: string) => invoke<void>("discard_plan", { pl
 export const setShared = (id: string, tools: Tool[]) => invoke<void>("set_shared", { id, tools });
 export const listBackups = () => invoke<BackupFile[]>("list_backups");
 export const revealExtension = (id: string) => invoke<void>("reveal_extension", { id });
+
+// Chat extension suggestions and review-before-add contract (T-211).
+export type Trust = "publisherChecked" | "reviewed";
+export type Runs = "online" | "local" | "plugin";
+
+export interface CatalogueInput {
+  key: string;
+  label: string;
+  description: string | null;
+  required: boolean;
+  secret: boolean;
+  default: string | null;
+  choices: string[];
+}
+
+export interface InstallOption {
+  id: string;
+  runs: Runs;
+  sse: boolean;
+  inputs: CatalogueInput[];
+  version: string | null;
+  plugin: string | null;
+  tools: Tool[];
+  /** Full command line or URL, then one line per variable or header the entry sets by itself. */
+  shown: string;
+}
+
+export interface CatalogueEntry {
+  id: string;
+  kind: Kind;
+  title: string;
+  description: string;
+  publisher: string;
+  trust: Trust;
+  sourceUrl: string | null;
+  homepage: string | null;
+  stars: number;
+  topics: string[];
+  options: InstallOption[];
+}
+
+export type SignInState = "done" | "notNeeded" | "needed" | "inTool";
+
+export interface AddedServer {
+  tool: Tool;
+  /** The extension's title; `name` is its key in the tool's config. */
+  title: string;
+  name: string;
+  changeId: string;
+  undoable: boolean;
+  signIn: SignInState;
+}
+
+export type SuggestionStatus = "open" | "dismissed" | "added" | "undone";
+
+export interface Suggestion {
+  id: string;
+  /** The chat's tool. */
+  tool: Tool;
+  reason: string;
+  /** Best first, 1 to 4 entries. */
+  entries: CatalogueEntry[];
+  createdAtMs: number;
+  status: SuggestionStatus;
+  added: AddedServer[];
+}
+
+export const listSuggestions = (tool: Tool, chatId: string | null, runId: string | null) =>
+  invoke<Suggestion[]>("list_extension_suggestions", { tool, chatId, runId });
+
+export const setSuggestion = (id: string, status: SuggestionStatus, added: AddedServer[]) =>
+  invoke<void>("set_extension_suggestion", { id, status, added });
+
+/** `shown` is the option's `shown` as the owner read it: Rust refuses when the catalogue changed since. */
+export const planExtension = (
+  entryId: string,
+  optionId: string,
+  tool: Tool,
+  values: Record<string, string>,
+  shown: string,
+) => invoke<{ plan: Plan; name: string }>("plan_extension", { entryId, optionId, tool, values, shown });
+
+/** Waits for browser sign-in, up to 5 minutes; rejects with a plain sentence. */
+export const signInExtension = (tool: Tool, name: string) =>
+  invoke<"done" | "notNeeded" | "inTool">("extension_sign_in", { tool, name });
+
+export const cancelSignIn = () => invoke<void>("extension_sign_in_cancel");
+
+/** Subscribes to `extension-suggestions` (no payload; caller re-lists). */
+export function onSuggestionsChanged(handler: () => void): () => void {
+  const un = listen("extension-suggestions", () => handler()).catch(() => null);
+  return () => void un.then((f) => f?.());
+}
 
 /** Errors from the core arrive as plain strings written for the owner. */
 export function errorText(e: unknown): string {
