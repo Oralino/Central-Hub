@@ -1,8 +1,8 @@
 # T-211: Find and add extensions from any chat
 
 - **Type:** feature
-- **Status:** in progress (plan approved by the owner 2026-12-29; phase 1 built and tested, waiting for its pull request; phases 2 and 3 not started)
-- **Opened:** 2026-12-29, **Closed:** -
+- **Status:** done (phase 1; phase 2 is [T-212](T-212-discover-extensions.md), phase 3 is parked in [T-213](../open/T-213-sign-in-once.md))
+- **Opened:** 2026-12-29, **Closed:** 2026-12-29
 - **GitHub Issue:** -
 
 ## Summary
@@ -104,6 +104,8 @@ The card and review screen work in the phone's chat. Adding asks for the fingerp
 - The Backups dialog doesn't list Codex's backups yet.
 
 ## Changes
+Pull request [#182](https://github.com/Oralino/Central-Hub/pull/182). Commits: `50c3169` plan and mockup, `90e8eb2` find and add extensions from any chat.
+
 Branch `feat/T-211-find-extensions`. New: `src-tauri/src/extensions/{catalogue,codextoml,signin,suggest}.rs`, `src/extensions/{ReviewDialog,SuggestionCard,DiffBlock}.tsx`, `src/extensions/suggest.ts`. Changed: the extension writer and scanner, `subagents/{mod,parent,server}.rs`, the chat view, Settings, the phone policy. Gemini Neon wrote the catalogue and the screens; the lead wrote the rest and revised both.
 
 ## Verification (phase 1, 2026-12-29)
