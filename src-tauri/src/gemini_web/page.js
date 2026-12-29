@@ -165,13 +165,14 @@
       return "";
     }
   };
+  /** Notebooks and chats may come without a title: a narrow page drops them. chat.ts fills them in. */
   function notebooks() {
     const found = new Map();
     for (const a of all("a[href*=notebook]")) {
       const id = (/^\/notebook\/([\w-]{8,64})$/.exec(linkPath(a)) || [])[1];
       if (id && !(found.get(id) || {}).title) found.set(id, { id, title: words(one(".title-text", a)) || words(a) });
     }
-    return [...found.values()].map((n) => ({ id: n.id, title: n.title || "Untitled notebook" }));
+    return [...found.values()];
   }
   const chatId = () => (/\/app\/([0-9a-f]{8,40})(?:$|[/?#])/.exec(location.pathname) || [])[1] || null;
   const dialog = () => {
@@ -192,7 +193,7 @@
     const chats = all(CHAT)
       .map((c) => ({
         id: (c.getAttribute("data-conversation-id") || "").replace(/^c_/, ""),
-        title: words(one(".title-text", c)) || "Untitled chat",
+        title: words(one(".title-text", c)),
       }))
       .filter((c) => /^[0-9a-f]{8,40}$/.test(c.id));
     const id = chatId();
@@ -206,7 +207,7 @@
       path: location.pathname,
       notebooks: notebooks(),
       chatId: id,
-      title: named ? named.title : id ? pageTitle() : null,
+      title: (named && named.title) || (id ? pageTitle() : null),
       messages: turns.map((t, i) =>
         tag(t) === "user-query"
           ? { role: "user", text: question(t) }

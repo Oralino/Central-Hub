@@ -132,6 +132,14 @@ export interface GeminiChat {
   reload: () => void;
 }
 
+/** The lists of a new reading. Google drops its side menu, or only the titles in it, on a narrow
+ * page, so what an earlier reading knew stays. */
+export function keepRows(now: GeminiChatRow[], before: GeminiChatRow[], untitled: string): GeminiChatRow[] {
+  if (!now.length) return before;
+  const known = new Map(before.map((r) => [r.id, r.title]));
+  return now.map((r) => ({ id: r.id, title: r.title || known.get(r.id) || untitled }));
+}
+
 /** How many exchanges Google's page loads at a time. */
 export const PART = 10;
 

@@ -3,7 +3,7 @@
 // Google's page can't call Central (it has no IPC, on purpose), so reading it is the only way.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { geminiWebApi as api, type GeminiAct } from "./api";
-import { noticeFor, PART, statusOf, type GeminiChat, type GeminiMode, type GeminiPage } from "./chat";
+import { keepRows, noticeFor, PART, statusOf, type GeminiChat, type GeminiMode, type GeminiPage } from "./chat";
 
 const FAST_MS = 350;
 const SLOW_MS = 1500;
@@ -91,14 +91,13 @@ export function useGeminiChat({
   pendingRef.current = pending;
   const pageRef = useRef(page);
   pageRef.current = page;
-  /** Google drops its side menu on a narrow page, so the last lists stay until it has new ones. */
   const keepLists = useCallback((got: GeminiPage): GeminiPage => {
-    const old = pageRef.current;
-    if (!got.signedIn || !old?.signedIn) return got;
+    if (!got.signedIn) return got;
+    const old = pageRef.current?.signedIn ? pageRef.current : null;
     return {
       ...got,
-      chats: got.chats.length ? got.chats : old.chats,
-      notebooks: got.notebooks.length ? got.notebooks : old.notebooks,
+      chats: keepRows(got.chats, old?.chats ?? [], "Untitled chat"),
+      notebooks: keepRows(got.notebooks, old?.notebooks ?? [], "Untitled notebook"),
     };
   }, []);
   /** When the chat was last there on the page. */
