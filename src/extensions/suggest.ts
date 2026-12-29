@@ -120,6 +120,11 @@ export function menuName(name: string): string {
   return name.split("@")[0];
 }
 
+/** For a plugin whose online server its tool doesn't load; the chat still goes on with its skills (T-214). */
+export function noServerText(title: string, tool: Tool): string {
+  return `${TOOL_LABEL[tool]} doesn't load the online server of this plugin, only its skills. To use ${title} itself, add its MCP server: search for it in Discover, or paste its address in Add your own.`;
+}
+
 /** Where a sign-in happens, for the line shown while waiting. Codex reaches a plugin's service through
  * an app in the owner's ChatGPT account (T-214). */
 export function signInWaitText(title: string, tool: Tool, plugin: boolean): string {

@@ -7,7 +7,7 @@ import type { AddedServer } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
 import { TOOL_LABEL } from "./list";
-import { menuName } from "./suggest";
+import { menuName, noServerText } from "./suggest";
 
 export default function SignInNotes({
   servers,
@@ -22,14 +22,25 @@ export default function SignInNotes({
 function Note({ server, onDone }: { server: AddedServer; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Can also turn out when signing in, after a skipped check. */
+  const [noServer, setNoServer] = useState(server.signIn === "noServer");
   const inTool = server.signIn === "inTool";
   const phone = getPhoneTransport() !== null;
+  if (noServer)
+    return (
+      <Callout tone="warning">
+        <p>{noServerText(server.title, server.tool)}</p>
+        <Button variant="ghost" size="sm" className="mt-2" onClick={onDone}>
+          Got it
+        </Button>
+      </Callout>
+    );
   function signIn() {
     setBusy(true);
     setError(null);
     api
       .signInExtension(server.tool, server.name)
-      .then(onDone)
+      .then((result) => (result === "noServer" ? setNoServer(true) : onDone()))
       .catch((e) => {
         setError(errorText(e));
         setBusy(false);

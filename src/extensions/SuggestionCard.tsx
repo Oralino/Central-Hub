@@ -8,7 +8,7 @@ import { api } from "./client";
 import { TOOL_LABEL } from "./list";
 import PreviewDialog from "./PreviewDialog";
 import ReviewDialog from "./ReviewDialog";
-import { entryInitial, entryMetaLine, followUpText, menuName, trustCopy } from "./suggest";
+import { entryInitial, entryMetaLine, followUpText, menuName, noServerText, trustCopy } from "./suggest";
 import { getPhoneTransport } from "../phone/transport";
 import { Badge, Button, Icon, Spinner } from "../ui";
 
@@ -271,6 +271,9 @@ function CardBody({
                   </Button>
                 )}
               </div>
+              {server.signIn === "noServer" && (
+                <p className="px-1 text-[11px] text-text-muted">{noServerText(title, server.tool)}</p>
+              )}
               {err && (
                 <p role="alert" className="px-1 text-[12px] wrap-anywhere text-danger">
                   {err}

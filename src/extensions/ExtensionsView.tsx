@@ -598,7 +598,7 @@ export default function ExtensionsView() {
             setDiscoverNonce((n) => n + 1);
           }}
           onDone={(added) => {
-            const left = added.filter((a) => a.signIn === "needed" || a.signIn === "inTool");
+            const left = added.filter((a) => ["needed", "inTool", "noServer"].includes(a.signIn));
             setToSignIn((cur) => [...cur, ...left]);
             toast.show({
               tone: "success",

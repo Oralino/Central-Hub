@@ -28,7 +28,8 @@ pub fn split(target: &str) -> Option<(&str, &str)> {
 }
 
 /// The online servers of an installed Claude Code plugin: the name its login knows them by
-/// (`plugin:<plugin>:<server>`) and the address.
+/// (`plugin:<plugin>:<server>`) and the address. `<plugin>` is the name in the plugin's own manifest,
+/// which can differ from the list's: Notion's is `Notion`, listed as `notion`.
 pub fn claude_servers(roots: &Roots, target: &str) -> Vec<(String, String)> {
     let Some((plugin, _)) = split(target) else {
         return Vec::new();
@@ -41,9 +42,15 @@ pub fn claude_servers(roots: &Roots, target: &str) -> Vec<(String, String)> {
     else {
         return Vec::new();
     };
-    online_servers(Path::new(dir))
+    let dir = Path::new(dir);
+    let manifest = plugins::json_file(&dir.join(".claude-plugin/plugin.json")).unwrap_or_default();
+    let own = manifest["name"]
+        .as_str()
+        .filter(|n| valid_name(n))
+        .unwrap_or(plugin);
+    online_servers(dir)
         .into_iter()
-        .map(|(name, url)| (format!("plugin:{plugin}:{name}"), url))
+        .map(|(name, url)| (format!("plugin:{own}:{name}"), url))
         .collect()
 }
 
@@ -87,18 +94,21 @@ fn online_servers(dir: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The ChatGPT apps a Codex plugin works through. From the list Codex keeps on this PC, where
-/// `plugins.rs` found the plugin.
+/// Where Codex keeps the files of a plugin from its official list, in which `plugins.rs` found it.
+fn codex_dir(roots: &Roots, target: &str) -> Option<PathBuf> {
+    let (plugin, _) = split(target).filter(|(_, m)| *m == plugins::CODEX)?;
+    Some(roots.codex_dir().join(".tmp/plugins/plugins").join(plugin))
+}
+
+/// Whether a Codex plugin brings an online server that a sign-in would be for.
+pub fn codex_has_server(roots: &Roots, target: &str) -> bool {
+    codex_dir(roots, target).is_some_and(|dir| !online_servers(&dir).is_empty())
+}
+
+/// The ChatGPT apps a Codex plugin works through.
 pub fn codex_apps(roots: &Roots, target: &str) -> Vec<String> {
-    let Some((plugin, _)) = split(target).filter(|(_, m)| *m == plugins::CODEX) else {
-        return Vec::new();
-    };
-    let file: PathBuf = roots
-        .codex_dir()
-        .join(".tmp/plugins/plugins")
-        .join(plugin)
-        .join(".app.json");
-    plugins::json_file(&file)
+    codex_dir(roots, target)
+        .and_then(|dir| plugins::json_file(&dir.join(".app.json")))
         .and_then(|v| {
             let ids = v["apps"].as_object()?.values();
             Some(
@@ -279,7 +289,19 @@ mod tests {
         write(&file, one.clone());
         assert_eq!(claude_servers(&roots, "linear@m"), want);
         std::fs::remove_file(&file).unwrap();
-        write(&dir.join(".claude-plugin/plugin.json"), one);
+        let manifest = dir.join(".claude-plugin/plugin.json");
+        write(&manifest, one.clone());
+        assert_eq!(claude_servers(&roots, "linear@m"), want);
+        // The manifest's own name wins over the list's, unless it isn't a plain one.
+        let mut named = one;
+        named["name"] = json!("Linear");
+        write(&manifest, named.clone());
+        assert_eq!(
+            claude_servers(&roots, "linear@m")[0].0,
+            "plugin:Linear:linear"
+        );
+        named["name"] = json!("--x y");
+        write(&manifest, named);
         assert_eq!(claude_servers(&roots, "linear@m"), want);
     }
 
@@ -309,7 +331,15 @@ mod tests {
         let apps = codex_apps(&roots, "linear@openai-curated");
         assert_eq!(apps, ["app_1", "app_2"]);
         assert!(codex_apps(&roots, "linear@elsewhere").is_empty());
+        write(
+            &roots
+                .codex_dir()
+                .join(".tmp/plugins/plugins/sentry/.mcp.json"),
+            json!({"mcpServers": {"sentry": {"url": "https://mcp.sentry.dev/mcp"}}}),
+        );
         assert!(codex_apps(&roots, "sentry@openai-curated").is_empty());
+        assert!(codex_has_server(&roots, "sentry@openai-curated"));
+        assert!(!codex_has_server(&roots, "linear@openai-curated"));
         let installed = json!({"apps": [{"id": "app_1", "callable": true}]});
         assert_eq!(missing(&apps, &installed), ["app_2"]);
         assert_eq!(missing(&apps, &Value::Null), apps);

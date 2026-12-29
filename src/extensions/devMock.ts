@@ -545,10 +545,10 @@ export const planExtension = (
 };
 
 /** Only the mock's Linear plugins need a sign-in (T-214). */
-export const pluginSignInState = (tool: Tool, name: string): Promise<"needed" | "notNeeded" | "inTool"> =>
+export const pluginSignInState = (tool: Tool, name: string): Promise<"needed" | "notNeeded" | "inTool" | "noServer"> =>
   pause(!name.includes("linear") ? "notNeeded" : tool === "antigravity" ? "inTool" : "needed", 300);
 
-export const signInExtension = (tool: Tool, _name: string): Promise<"done" | "notNeeded" | "inTool"> => {
+export const signInExtension = (tool: Tool, _name: string): Promise<"done" | "notNeeded" | "inTool" | "noServer"> => {
   if (tool === "antigravity") return pause("inTool", 100);
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => {

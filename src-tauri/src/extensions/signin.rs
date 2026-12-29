@@ -15,7 +15,7 @@ use super::model::Tool;
 use super::plugin_signin;
 use super::roots::Roots;
 use super::writer;
-use crate::providers::process::{Job, run_collect_cancellable};
+use crate::providers::process::{Job, run_collect, run_collect_cancellable};
 
 /// How long the owner has to finish in the browser.
 const WAIT: Duration = Duration::from_secs(5 * 60);
@@ -58,6 +58,9 @@ pub enum Outcome {
     InTool,
     /// A plugin's sign-in is still to do. Only `plugin_sign_in_state` answers this.
     Needed,
+    /// The plugin works, but not its online server: Codex doesn't load it, so there is nothing to
+    /// sign in to (openai/codex issue 34859).
+    NoServer,
 }
 
 /// The program and arguments that sign `tool` in to `name`.
@@ -238,6 +241,30 @@ fn shown(e: &str) -> String {
     writer::mask_text(e).chars().take(300).collect()
 }
 
+/// Whether Claude Code already holds a sign-in for `name`, from its own live check. Any doubt counts
+/// as no: then its login runs, which is right for a new server.
+fn claude_signed_in(name: &str) -> bool {
+    let Some(claude) = writer::find_on_path("claude") else {
+        return false;
+    };
+    let args = vec!["mcp".into(), "get".into(), name.into()];
+    run_collect(&claude, args, PROBE, "The check").is_ok_and(|out| says_connected(&out))
+}
+
+/// Reads the `Status:` line of `claude mcp get`.
+fn says_connected(out: &str) -> bool {
+    out.lines()
+        .filter_map(|l| l.trim().strip_prefix("Status:"))
+        .any(|s| s.trim_matches(|c: char| !c.is_alphabetic()) == "Connected")
+}
+
+/// The names of a Claude Code plugin's servers that need a sign-in it doesn't have yet.
+fn claude_asking(roots: &Roots, target: &str) -> Vec<String> {
+    let mut names = asking(plugin_signin::claude_servers(roots, target));
+    names.retain(|name| !claude_signed_in(name));
+    names
+}
+
 /// The names of the servers that turn away a call without a token.
 fn asking(servers: Vec<(String, String)>) -> Vec<String> {
     servers
@@ -250,9 +277,12 @@ fn asking(servers: Vec<(String, String)>) -> Vec<String> {
 /// Whether the plugin `target` (`name@marketplace`) can't be used before a sign-in.
 fn plugin_state(roots: &Roots, tool: Tool, target: &str) -> Result<Outcome, String> {
     let needed = match tool {
-        Tool::ClaudeCode => !asking(plugin_signin::claude_servers(roots, target)).is_empty(),
+        Tool::ClaudeCode => !claude_asking(roots, target).is_empty(),
         Tool::Codex => {
             let apps = plugin_signin::codex_apps(roots, target);
+            if apps.is_empty() && plugin_signin::codex_has_server(roots, target) {
+                return Ok(Outcome::NoServer);
+            }
             !apps.is_empty()
                 && !plugin_signin::codex_missing(&apps, &AtomicBool::new(false))
                     .map_err(|e| shown(&e))?
@@ -280,6 +310,9 @@ impl SignIn {
         }
         if tool == Tool::Antigravity {
             return Ok(Outcome::InTool);
+        }
+        if tool == Tool::ClaudeCode && claude_signed_in(name) {
+            return Ok(Outcome::NotNeeded);
         }
         let _one = self
             .busy
@@ -312,7 +345,7 @@ impl SignIn {
         self.begin(attempt);
         match tool {
             Tool::ClaudeCode => {
-                let servers = asking(plugin_signin::claude_servers(roots, target));
+                let servers = claude_asking(roots, target);
                 // Skipped while the servers were still being asked.
                 if self.cancel.load(Ordering::SeqCst) {
                     return Err("The sign-in was stopped.".into());
@@ -329,6 +362,9 @@ impl SignIn {
             }
             Tool::Codex => {
                 let mut apps = plugin_signin::codex_apps(roots, target);
+                if apps.is_empty() && plugin_signin::codex_has_server(roots, target) {
+                    return Ok(Outcome::NoServer);
+                }
                 if !apps.is_empty() {
                     apps =
                         plugin_signin::codex_missing(&apps, &self.cancel).map_err(|e| shown(&e))?;
@@ -414,6 +450,18 @@ mod tests {
         s.skip(2);
         s.begin(3);
         assert!(stopped(), "an older skip doesn't undo a newer one");
+    }
+
+    #[test]
+    fn only_a_connected_server_counts_as_signed_in() {
+        let get = |status: &str| {
+            format!("plugin:a:a:\n  Scope: User config\n  Status: {status}\n  Type: http\n")
+        };
+        assert!(says_connected(&get("✔ Connected")));
+        assert!(!says_connected(&get("! Needs authentication")));
+        assert!(!says_connected(&get("✘ Failed to connect")));
+        assert!(!says_connected(&get("✘ Not Connected")));
+        assert!(!says_connected("Connected"));
     }
 
     #[test]

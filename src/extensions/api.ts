@@ -206,7 +206,8 @@ export interface CatalogueEntry {
   options: InstallOption[];
 }
 
-export type SignInState = "done" | "notNeeded" | "needed" | "inTool";
+/** `noServer`: the plugin works, but Codex doesn't load its online server (T-214). */
+export type SignInState = "done" | "notNeeded" | "needed" | "inTool" | "noServer";
 
 export interface AddedServer {
   tool: Tool;
@@ -253,12 +254,12 @@ let attempt = Date.now();
 /** Whether a plugin that was just added (`name@marketplace`) brings a server or app that still needs a
  * sign-in (T-214). Signs in to nothing. */
 export const pluginSignInState = (tool: Tool, name: string) =>
-  invoke<"needed" | "notNeeded" | "inTool">("plugin_sign_in_state", { tool, name });
+  invoke<"needed" | "notNeeded" | "inTool" | "noServer">("plugin_sign_in_state", { tool, name });
 
 /** Waits for browser sign-in, up to 5 minutes; rejects with a plain sentence. `name` is a server's name,
  * or a plugin's `name@marketplace`. */
 export const signInExtension = (tool: Tool, name: string) =>
-  invoke<"done" | "notNeeded" | "inTool">("extension_sign_in", { tool, name, attempt: ++attempt });
+  invoke<"done" | "notNeeded" | "inTool" | "noServer">("extension_sign_in", { tool, name, attempt: ++attempt });
 
 /** Starts a just-added server that runs on this PC once, so its download is done and it is known to
  * work (T-212). Rejects with the reason it didn't; `cancelSignIn` skips it. */

@@ -22,16 +22,19 @@ After a plugin is installed, Central looks at what it brings and asks for the si
 
 - A server that is down doesn't count as needing a sign-in: the plugin's skills still work.
 - Only `https://chatgpt.com/` pages are opened. Names from plugin files must be plain letters, digits, dots, dashes and underscores.
+- Claude Code is asked first (`claude mcp get`) whether it still has a sign-in, for plugins and servers. Only then does a browser open.
+- `<plugin>` in the login is the name in the plugin's own manifest: Notion's is `Notion`, listed as `notion`.
+- A Codex plugin with an online server but no ChatGPT app: the chat goes on, and the card or reminder says that only the plugin's skills work and how to add the server itself.
 - "Skip for now" works during the check and the sign-in. The card or reminder then offers it again.
 
 Rejected: installing Codex plugins through its app-server, which names the missing apps in its answer. The preview shows the `codex plugin add` command, and that is what should run.
 
 ## Phone
-Asking whether a sign-in is needed is allowed; signing in stays on the PC, as for servers. The card then says to finish on the PC. Not tested on a phone.
+Asking whether a sign-in is needed is allowed; signing in stays on the PC, as for servers. The card then says to finish on the PC.
 
 ## Known limits
-- Codex plugins with an online server but no ChatGPT app (Sentry) get no sign-in: `codex mcp login` doesn't know the plugin's server.
-- Adding a Claude Code plugin again asks for the sign-in again, even if Claude Code still has the old one. Servers do the same.
+- Codex doesn't load the online server of Sentry's and Cloudflare's plugins, the only two of 26 without a ChatGPT app. Neither `codex mcp login` nor a sign-in through a running session finds it: [openai/codex 34859](https://github.com/openai/codex/issues/34859), still open.
+- Antigravity has no login command; [its docs](https://antigravity.google/docs/mcp/?tab=cli) describe the `/mcp` menu only.
 - For Codex, only plugins from its official list are checked.
 
 ## Changes
@@ -45,8 +48,14 @@ Dev app through the debug port, with the real Linear plugin:
 - **A plugin with only skills** (playground): no reminder.
 - No login or Codex process was left behind. Afterwards: signed out of Linear in Claude Code, plugins uninstalled, both chats archived, configs as before. The Linear app stays connected in the owner's ChatGPT account.
 
-Not tested: a real phone, the light theme, finishing the sign-in in Antigravity, a plugin with several online servers, Notion and Slack.
+Second round, after research into how others handle the gaps:
+- **Phone:** a simulated one (phone-sized Chrome with a virtual fingerprint, paired to the dev app and removed again), on the real phone page and server. A failing fingerprint changed nothing. A good one added Linear; the card said to finish on the PC and the chat waited. After the owner signed in on the PC, the phone showed the chat carrying on and counting the issues. Discover fits at 390 px.
+- **Adding Linear to Claude Code again while signed in:** no browser.
+- **Sentry in Codex:** the note shows, also when "Sign in" is asked for after a skipped check (by command).
+- **Notion and Slack in Claude Code:** both ask for the sign-in. Notion's login first got the wrong name; fixed, and it then waited for the browser. Neither was completed.
 
-Checks: `cargo fmt`, clippy, `cargo test`, `npm run lint`, `format:check`, `npm test`, `npm run build`: all pass. Review and QA by Gemini Hydrogen: no bugs. Fixed after it: the check couldn't be skipped, and Skip was ignored while servers were asked. Left: four extra seconds on the five-minute limit. Fixes re-checked by the same reviewer.
+Not tested: the owner's own phone by hand, the light theme, finishing the sign-in in Antigravity, a plugin with several online servers.
 
-Screenshots: [waiting for Codex](../img/T-214-codex.png), [reminders](../img/T-214-notes.png).
+Checks: `cargo fmt`, clippy, `cargo test`, `npm run lint`, `format:check`, `npm test`, `npm run build`: all pass. Review and QA by Gemini Hydrogen: no bugs. Fixed after it: the check couldn't be skipped, and Skip was ignored while servers were asked. Left: four extra seconds on the five-minute limit. Second round: "Sign in" hid the Codex note after a skipped check, fixed. Fixes re-checked by the same reviewer.
+
+Screenshots: [waiting for Codex](../img/T-214-codex.png), [reminders](../img/T-214-notes.png), [phone](../img/T-214-phone.png).
