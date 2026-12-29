@@ -24,6 +24,26 @@ const PROBE: Duration = Duration::from_secs(15);
 pub struct SignIn {
     busy: Mutex<()>,
     cancel: AtomicBool,
+    /// The attempt that runs, and the last one the owner skipped. The page numbers them, so a skip
+    /// that overtakes its own start still counts, and never hits the next attempt.
+    attempts: Mutex<(u64, u64)>,
+}
+
+impl SignIn {
+    /// Called once this attempt holds `busy`.
+    fn begin(&self, attempt: u64) {
+        let mut a = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
+        a.0 = attempt;
+        self.cancel.store(a.1 == attempt, Ordering::SeqCst);
+    }
+
+    fn skip(&self, attempt: u64) {
+        let mut a = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
+        a.1 = a.1.max(attempt);
+        if a.0 == attempt {
+            self.cancel.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -201,7 +221,7 @@ fn last_line(raw: &str) -> String {
 }
 
 impl SignIn {
-    fn run(&self, roots: &Roots, tool: Tool, name: &str) -> Result<Outcome, String> {
+    fn run(&self, roots: &Roots, tool: Tool, name: &str, attempt: u64) -> Result<Outcome, String> {
         writer::valid_name(name)?;
         let (url, has_headers) = writer::online_url(roots, tool, name)?;
         // A server added with a key in a header signs in with that key.
@@ -215,7 +235,7 @@ impl SignIn {
             .busy
             .try_lock()
             .map_err(|_| "Another sign-in is still open. Finish or skip it first.")?;
-        self.cancel.store(false, Ordering::SeqCst);
+        self.begin(attempt);
         let (program, args) = login_command(tool, name)?;
         let ran = if tool == Tool::ClaudeCode {
             run_in_console(&program, &args, WAIT, &self.cancel)
@@ -228,19 +248,57 @@ impl SignIn {
 }
 
 #[tauri::command]
-pub fn extension_sign_in(app: AppHandle, tool: Tool, name: String) -> Result<Outcome, String> {
+pub fn extension_sign_in(
+    app: AppHandle,
+    tool: Tool,
+    name: String,
+    attempt: u64,
+) -> Result<Outcome, String> {
     let roots = app.state::<super::ExtensionsState>().roots.clone();
-    app.state::<SignIn>().run(&roots, tool, &name)
+    app.state::<SignIn>().run(&roots, tool, &name, attempt)
+}
+
+/// Starts a server that was just added once, see `tryout`. Shares "Skip" with the sign-in.
+#[tauri::command]
+pub fn extension_try(app: AppHandle, tool: Tool, name: String, attempt: u64) -> Result<(), String> {
+    writer::valid_name(&name)?;
+    let entry = writer::stored_entry(&app.state::<super::ExtensionsState>().roots, tool, &name)?;
+    let state = app.state::<SignIn>();
+    let _one = state
+        .busy
+        .try_lock()
+        .map_err(|_| "Another server is still being checked.")?;
+    state.begin(attempt);
+    super::tryout::run(&entry, &state.cancel)
 }
 
 #[tauri::command]
-pub fn extension_sign_in_cancel(state: tauri::State<'_, SignIn>) {
-    state.cancel.store(true, Ordering::SeqCst);
+pub fn extension_sign_in_cancel(state: tauri::State<'_, SignIn>, attempt: u64) {
+    state.skip(attempt);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skip_counts_for_its_own_attempt_only() {
+        let s = SignIn::default();
+        let stopped = || s.cancel.load(Ordering::SeqCst);
+        s.skip(1);
+        s.begin(1);
+        assert!(stopped(), "it came before the start");
+        s.begin(2);
+        assert!(!stopped());
+        s.skip(1);
+        assert!(!stopped(), "a late skip of the last one");
+        s.skip(2);
+        assert!(stopped());
+        s.skip(3);
+        s.skip(2);
+        s.begin(3);
+        assert!(stopped(), "an older skip doesn't undo a newer one");
+    }
 
     #[test]
     fn the_reason_is_read_without_terminal_codes() {

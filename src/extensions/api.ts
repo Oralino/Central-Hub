@@ -247,11 +247,19 @@ export const planExtension = (
   shown: string,
 ) => invoke<{ plan: Plan; name: string }>("plan_extension", { entryId, optionId, tool, values, shown });
 
+/** Numbers sign-ins and first starts, so a skip only ever ends the one on screen (T-212). */
+let attempt = Date.now();
+
 /** Waits for browser sign-in, up to 5 minutes; rejects with a plain sentence. */
 export const signInExtension = (tool: Tool, name: string) =>
-  invoke<"done" | "notNeeded" | "inTool">("extension_sign_in", { tool, name });
+  invoke<"done" | "notNeeded" | "inTool">("extension_sign_in", { tool, name, attempt: ++attempt });
 
-export const cancelSignIn = () => invoke<void>("extension_sign_in_cancel");
+/** Starts a just-added server that runs on this PC once, so its download is done and it is known to
+ * work (T-212). Rejects with the reason it didn't; `cancelSignIn` skips it. */
+export const tryExtension = (tool: Tool, name: string) =>
+  invoke<void>("extension_try", { tool, name, attempt: ++attempt });
+
+export const cancelSignIn = () => invoke<void>("extension_sign_in_cancel", { attempt });
 
 /** Subscribes to `extension-suggestions` (no payload; caller re-lists). */
 export function onSuggestionsChanged(handler: () => void): () => void {

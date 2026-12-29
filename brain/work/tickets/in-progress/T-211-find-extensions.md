@@ -116,7 +116,7 @@ Dev app through the debug port, with real chats in a `-scratch` folder (13, all 
 - Dismiss, show again, duplicate, Esc, and the Settings switch (saved both ways).
 - Light theme, a 360 px window and the required-key message: in the browser mock.
 
-Not tested: a real phone, installing a plugin from a card, adding with a real key, Antigravity's sign-in, local models, adding while background work runs.
+Tested later, in [T-212](T-212-discover-extensions.md): a plugin from a card, a server with a key, a local model, background work, and Codex with an empty download cache, where the longer start limit turned out not to be enough (fixed there). Still open: a real phone and Antigravity's sign-in.
 
 Checks: `cargo fmt`, clippy, `cargo test`, `npm run lint`, `format:check`, `npm test`, `npm run build`: all pass. Review and QA by GPT-6-Luna: sign-in processes now always run in a job, and "Skip for now" can't skip two sign-ins. One finding (garbled bullets) was false. A third, short round passed the last fixes.
 

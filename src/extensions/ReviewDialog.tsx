@@ -83,8 +83,14 @@ export default function ReviewDialog({
   previewPlansRef.current = previewPlans;
   const [busy, setBusy] = useState(false);
   const [signingInTool, setSigningInTool] = useState<Tool | null>(null);
+  /** The new server is being started for the first time (T-212). */
+  const [trying, setTrying] = useState(false);
+  /** Added, but it didn't start: the reason. */
+  const [tryFailed, setTryFailed] = useState<string | null>(null);
   /** "Skip for now" was pressed for this sign-in: a second press would skip the next one too. */
   const [skipping, setSkipping] = useState(false);
+  /** Also kept outside the state: `handleAdd` reads it after its wait. */
+  const skippedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const option = useMemo(
@@ -275,6 +281,7 @@ export default function ReviewDialog({
       for (const server of applied) {
         setSigningInTool(server.tool);
         setSkipping(false);
+        skippedRef.current = false;
         try {
           server.signIn = await api.signInExtension(server.tool, server.name);
         } catch {
@@ -283,6 +290,25 @@ export default function ReviewDialog({
         }
       }
       setSigningInTool(null);
+    }
+
+    // One start is enough for all ticked tools: they run the same command on this PC.
+    if (option.runs === "local" && !phone && applied.length > 0) {
+      setTrying(true);
+      setSkipping(false);
+      let failed: string | null = null;
+      try {
+        await api.tryExtension(applied[0].tool, applied[0].name);
+      } catch (e) {
+        failed = skippedRef.current ? null : errorText(e);
+      }
+      skippedRef.current = false;
+      setTrying(false);
+      if (failed) {
+        setTryFailed(failed);
+        setBusy(false);
+        return;
+      }
     }
 
     if (onRecord) {
@@ -295,6 +321,11 @@ export default function ReviewDialog({
       }
     }
 
+    finish();
+  }
+
+  /** Closes the dialog and lets the chat, or Discover, go on with what was added. */
+  function finish() {
     const doneAdded = [...addedSoFarRef.current];
     setValues({});
     setBusy(false);
@@ -319,17 +350,29 @@ export default function ReviewDialog({
       footer={
         <>
           <Button size="sm" onClick={handleClose} disabled={busy}>
-            Cancel
+            {tryFailed ? "Close" : "Cancel"}
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => void handleAdd()}
-            busy={busy}
-            disabled={selectedTools.length === 0}
-          >
-            {signingInTool ? "Waiting for sign-in" : busy ? "Adding" : addButtonLabel(option, phone, entry.trust)}
-          </Button>
+          {tryFailed ? (
+            <Button variant="primary" size="sm" onClick={finish}>
+              Use it anyway
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void handleAdd()}
+              busy={busy}
+              disabled={selectedTools.length === 0}
+            >
+              {signingInTool
+                ? "Waiting for sign-in"
+                : trying
+                  ? "Starting it"
+                  : busy
+                    ? "Adding"
+                    : addButtonLabel(option, phone, entry.trust)}
+            </Button>
+          )}
         </>
       }
     >
@@ -543,7 +586,17 @@ export default function ReviewDialog({
           </div>
         )}
 
-        {signingInTool && (
+        {tryFailed && (
+          <Callout tone="danger">
+            <p role="alert">{entry.title} was added, but it didn't start.</p>
+            <p className="mt-1 wrap-anywhere">{tryFailed}</p>
+            <p className="mt-1">
+              {tool ? "You can undo it on its card in the chat." : "You can remove it under Installed."}
+            </p>
+          </Callout>
+        )}
+
+        {(signingInTool || trying) && (
           <div
             role="status"
             aria-live="polite"
@@ -552,7 +605,9 @@ export default function ReviewDialog({
             <div className="flex min-w-0 items-center gap-2 text-[12px] text-text">
               <Spinner size={14} />
               <span>
-                Waiting for you to sign in to {entry.title} for {TOOL_LABEL[signingInTool]} in your browser
+                {signingInTool
+                  ? `Waiting for you to sign in to ${entry.title} for ${TOOL_LABEL[signingInTool]} in your browser`
+                  : `Starting ${entry.title} for the first time. Its download can take a minute.`}
               </span>
             </div>
             <Button
@@ -561,6 +616,7 @@ export default function ReviewDialog({
               disabled={skipping}
               onClick={() => {
                 setSkipping(true);
+                skippedRef.current = true;
                 api.cancelSignIn().catch(() => {});
               }}
             >

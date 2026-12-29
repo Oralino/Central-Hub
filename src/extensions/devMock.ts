@@ -559,6 +559,8 @@ export const signInExtension = (tool: Tool, _name: string): Promise<"done" | "no
   });
 };
 
+export const tryExtension = (_tool: Tool, _name: string): Promise<void> => pause(undefined, 900);
+
 export const cancelSignIn = (): Promise<void> => {
   signInCancelResolve?.();
   return pause(undefined, 0);

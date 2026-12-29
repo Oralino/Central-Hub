@@ -270,6 +270,48 @@ fn risky_commands_run_only_after_a_confirmation_of_exactly_that() {
     );
 }
 
+/// Extensions from a phone (T-211, T-212): looking and previewing are free, adding needs the
+/// fingerprint for exactly that preview, and what happens on the PC's screen stays there.
+#[test]
+fn a_phone_browses_extensions_freely_and_confirms_adding_one() {
+    let s = setup();
+    let cookie = s.pair();
+    let call = |cmd: &str, args: Value| json!({ "cmd": cmd, "args": args });
+    for (cmd, args) in [
+        ("browse_extensions", json!({ "query": "x", "offset": 0 })),
+        ("search_community_extensions", json!({ "query": "x" })),
+        ("read_pasted_extension", json!({ "text": "npx -y x" })),
+        ("list_extension_updates", json!({})),
+        ("list_extension_suggestions", json!({ "tool": "codex" })),
+        ("plan_extension", json!({ "entryId": "mcp:x/y" })),
+    ] {
+        assert_eq!(s.post("invoke", &cookie, &call(cmd, args)).0, 200, "{cmd}");
+    }
+    let before = s.ran();
+    for cmd in [
+        "extension_try",
+        "extension_sign_in",
+        "extension_sign_in_cancel",
+    ] {
+        let (status, _) = s.post("invoke", &cookie, &call(cmd, json!({ "tool": "codex" })));
+        assert_eq!(status, 403, "{cmd}");
+    }
+    let finger = Finger::new();
+    assert_eq!(s.set_up_finger(&cookie, &finger, None).0, 200);
+    let add = call("apply_change", json!({ "planId": "plan-1" }));
+    let (status, r) = s.post("invoke", &cookie, &add);
+    assert_eq!((status, s.ran()), (428, before));
+    let good = proof(&finger, &r["confirm"]["challenge"]);
+    let mut other = call("apply_change", json!({ "planId": "plan-2" }));
+    other["proof"] = good;
+    assert_eq!(s.post("invoke", &cookie, &other).0, 400, "another preview");
+    let (_, r) = s.post("invoke", &cookie, &add);
+    let mut right = add.clone();
+    right["proof"] = proof(&finger, &r["confirm"]["challenge"]);
+    assert_eq!(s.post("invoke", &cookie, &right).0, 200);
+    assert_eq!(s.ran(), before + 1);
+}
+
 #[test]
 fn starting_a_job_is_confirmed_with_full_access_or_a_check_off() {
     let s = setup();

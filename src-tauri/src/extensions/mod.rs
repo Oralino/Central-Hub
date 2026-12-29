@@ -18,6 +18,7 @@ pub mod scan;
 pub mod share;
 pub mod signin;
 pub mod suggest;
+pub mod tryout;
 pub mod writer;
 
 use crate::store::io::{load_or_default, write_atomic_verified};

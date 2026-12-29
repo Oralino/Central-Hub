@@ -231,6 +231,7 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "apply_change"
         | "set_shared" => Confirm,
         // The sign-in page opens in the PC's browser (T-211).
+        "extension_try" => Desktop("A new server is tried out in Central on the PC."),
         "extension_sign_in" | "extension_sign_in_cancel" => PC_SCREEN,
         "list_system_fonts"
         | "import_theme_background"
