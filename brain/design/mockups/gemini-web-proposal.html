@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<title>Central: Embedded Gemini web view (mockup, proposal)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+@font-face{font-family:"Geist Mono Variable";src:url("../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{
+  --font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;
+  --font-mono:"Geist Mono Variable","Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0}
+body{
+  background:var(--bg);
+  color:var(--text);
+  font:400 13px/20px var(--font-sans);
+  -webkit-font-smoothing:antialiased;
+  padding:28px 32px 44px;
+  width:1280px;
+}
+button{font:inherit;color:inherit;background:none;border:0}
+svg.i{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.mono{font-family:var(--font-mono)}
+
+/* Page header */
+.head{display:flex;align-items:baseline;gap:10px;margin-bottom:4px}
+h1{font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.pill{
+  display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;
+  font:500 11px var(--font-mono);border:1px solid var(--line-strong);color:var(--text-secondary);
+}
+.lede{color:var(--text-secondary);font-size:13px;margin-bottom:22px;max-width:920px}
+.cap{display:flex;align-items:center;gap:8px;margin:24px 0 10px;font-size:14px;font-weight:600}
+.cap .n{
+  display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;
+  border-radius:999px;background:var(--surface-raised);border:1px solid var(--line-strong);
+  font:500 11px var(--font-mono);color:var(--text-secondary);
+}
+.cap small{font-weight:400;font-size:12px;color:var(--text-tertiary);margin-left:2px}
+
+/* Full app frame */
+.app{
+  display:grid;grid-template-columns:240px 1fr;height:560px;
+  background:var(--bg);border:1px solid var(--line-strong);border-radius:14px;overflow:hidden;
+}
+.side{
+  display:flex;flex-direction:column;gap:1px;padding:14px 10px 10px;
+  background:var(--surface-sunk);border-right:1px solid var(--line);
+}
+.logo{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:0 6px 14px;color:var(--text);font:600 15px var(--font-sans);letter-spacing:-.01em;
+}
+.badge{
+  font:500 10px var(--font-mono);padding:1px 6px;border-radius:999px;
+  border:1px solid var(--line-strong);color:var(--text-muted);
+}
+.new-btn{
+  display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;margin-bottom:10px;
+  border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-card);
+  color:var(--text);font-size:13px;font-weight:500;
+}
+.new-btn span{flex:1;text-align:left}
+.kbd{font:400 10px var(--font-mono);color:var(--text-muted)}
+.nav{
+  display:flex;align-items:center;gap:10px;height:30px;padding:0 8px;
+  border-radius:6px;color:var(--text-tertiary);font-size:13px;
+}
+.nav.on{background:var(--surface-raised);color:var(--text);font-weight:500}
+.nav .tag-new{
+  margin-left:auto;font:500 10px var(--font-mono);color:var(--text-secondary);
+  border:1px solid var(--line-strong);border-radius:999px;padding:0 6px;line-height:16px;
+}
+.sec-h{
+  display:flex;align-items:center;gap:8px;padding:12px 6px 6px;
+  font:500 11px var(--font-sans);color:var(--text-muted);letter-spacing:.02em;
+}
+.sec-h::after{content:"";flex:1;height:1px;background:var(--line)}
+.projects{flex:1;display:flex;flex-direction:column;gap:2px}
+.proj{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;color:var(--text-tertiary);font-size:12px}
+.set-foot{border-top:1px solid var(--line);padding-top:8px}
+
+/* Main webview pane */
+.main{display:flex;flex-direction:column;min-width:0;background:var(--bg)}
+.toolbar{
+  display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;
+  border-bottom:1px solid var(--line);background:var(--bg);flex-shrink:0;
+}
+.ib{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:28px;height:28px;border-radius:6px;color:var(--text-secondary);
+}
+.ib.dis{color:var(--text-muted);opacity:.45}
+.addr{
+  flex:1;display:flex;align-items:center;gap:8px;height:28px;padding:0 12px;margin:0 4px;
+  border-radius:999px;background:var(--surface-sunk);border:1px solid var(--line);
+  font:400 12px var(--font-mono);color:var(--text-secondary);min-width:0;
+}
+.btn{
+  display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;
+  border-radius:6px;border:1px solid var(--line-strong);background:var(--surface-raised);
+  font-size:12px;font-weight:500;color:var(--text);white-space:nowrap;
+}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--text-secondary)}
+.btn.pri{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+
+/* Live gemini.google.com stand-in */
+.body{position:relative;flex:1;overflow:hidden;background:var(--surface-card)}
+.web-standin{
+  position:absolute;inset:0;display:grid;grid-template-columns:200px 1fr;
+  background:var(--surface-card);
+}
+.web-tag{
+  position:absolute;right:12px;top:10px;z-index:2;
+  font:400 11px var(--font-mono);color:var(--text-muted);
+  background:var(--surface-sunk);border:1px solid var(--line);border-radius:6px;padding:2px 8px;
+}
+.g-side{
+  border-right:1px solid var(--line);background:var(--surface-sunk);
+  padding:14px 12px;display:flex;flex-direction:column;gap:6px;
+}
+.g-new{
+  display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;margin-bottom:8px;
+  border-radius:999px;background:var(--surface-raised);color:var(--text-secondary);font-size:12px;
+}
+.g-sec{font-size:11px;color:var(--text-muted);padding:6px 8px 2px}
+.g-item{padding:6px 8px;border-radius:8px;font-size:12px;color:var(--text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-item.on{background:var(--surface-raised);color:var(--text)}
+.g-chat{
+  display:flex;flex-direction:column;justify-content:space-between;
+  padding:40px 56px 24px;max-width:760px;width:100%;margin:0 auto;
+}
+.g-msgs{display:flex;flex-direction:column;gap:20px}
+.g-user{
+  align-self:flex-end;background:var(--surface-raised);border:1px solid var(--line);
+  border-radius:16px 16px 4px 16px;padding:10px 14px;font-size:13px;max-width:460px;
+}
+.g-reply{display:flex;gap:12px;align-items:flex-start}
+.g-avatar{
+  width:24px;height:24px;border-radius:999px;border:1px solid var(--line-strong);
+  background:var(--surface-raised);display:grid;place-items:center;flex-shrink:0;color:var(--text-secondary);
+}
+.g-reply-text{display:flex;flex-direction:column;gap:8px;color:var(--text-secondary);font-size:13px;line-height:20px}
+.g-reply-text b{color:var(--text);font-weight:500}
+.g-comp{
+  border:1px solid var(--line-strong);border-radius:20px;background:var(--surface-sunk);
+  padding:12px 16px;display:flex;flex-direction:column;gap:10px;
+}
+.g-ph{color:var(--text-muted);font-size:13px}
+.g-comp-row{display:flex;align-items:center;justify-content:space-between;color:var(--text-muted);font-size:12px}
+.g-chips{display:flex;gap:6px}
+.g-chip{
+  padding:2px 8px;border-radius:999px;border:1px solid var(--line);
+  font-size:11px;color:var(--text-tertiary);
+}
+
+/* Two-up sections */
+.two{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.stage{
+  border:1px solid var(--line-strong);border-radius:14px;background:var(--bg);
+  overflow:hidden;display:flex;flex-direction:column;
+}
+.stage-head{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:10px 14px;border-bottom:1px solid var(--line);background:var(--surface-sunk);
+  font-size:12px;color:var(--text-secondary);
+}
+.stage-body{
+  flex:1;padding:24px;display:flex;align-items:center;justify-content:center;min-height:230px;
+}
+.card{
+  width:440px;max-width:100%;border:1px solid var(--line);border-radius:12px;
+  background:var(--surface-card);padding:20px;display:flex;flex-direction:column;gap:12px;
+}
+.card h3{font-size:15px;font-weight:600;color:var(--text)}
+.card p{font-size:12px;line-height:18px;color:var(--text-tertiary)}
+.card .actions{display:flex;gap:8px;margin-top:2px}
+.callout{
+  display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border-radius:8px;
+  background:var(--warning-tint);border:1px solid var(--line);color:var(--warning);
+  font-size:12px;line-height:17px;
+}
+
+/* Sidebar option comparison */
+.sb-wrap{display:flex;align-items:flex-start;justify-content:center;padding:20px 24px;gap:24px}
+.sb-mini{
+  width:240px;border:1px solid var(--line);border-radius:10px;background:var(--surface-sunk);
+  padding:10px;display:flex;flex-direction:column;gap:1px;
+}
+.sb-note{flex:1;display:flex;flex-direction:column;gap:8px;font-size:12px;color:var(--text-secondary);line-height:18px;padding-top:4px}
+.sb-note b{color:var(--text);font-weight:500;font-size:13px}
+
+/* Bottom spec strip */
+.notes{margin-top:22px;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.note{
+  border:1px solid var(--line);border-radius:12px;padding:14px 16px;
+  background:var(--surface-card);color:var(--text-secondary);font-size:12px;line-height:18px;
+}
+.note b{display:block;color:var(--text);font-weight:600;margin-bottom:4px;font-size:13px}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="alert" viewBox="0 0 24 24"><path d="M12 4 3.5 19h17zM12 10v4M12 16.8v.2"/></symbol>
+    <symbol id="jobs" viewBox="0 0 24 24"><path d="M3 12h3.5l2.5-6 4 12 2.5-6H21"/></symbol>
+    <symbol id="roster" viewBox="0 0 24 24"><path d="M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11zM3.5 19.5c0-3 2.5-5.5 5.5-5.5s5.5 2.5 5.5 5.5M16 4.8a3.2 3.2 0 0 1 0 6M20.5 19.5c0-2.6-1.5-4.6-3.8-5.3"/></symbol>
+    <symbol id="extensions" viewBox="0 0 24 24"><path d="M4 9V5h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v4h-4a2 2 0 1 0-4 0H4v-4a2 2 0 1 0 0-4z"/></symbol>
+    <symbol id="usage" viewBox="0 0 24 24"><path d="M4 19.5h16M6.5 16v-4M11 16V6M15.5 16v-7M20 16v-2.5"/></symbol>
+    <symbol id="globe" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="M12 3.5 20.5 8 12 12.5 3.5 8zM3.5 12.5 12 17l8.5-4.5"/></symbol>
+    <symbol id="sparkle" viewBox="0 0 24 24"><path d="M12 3.5c.6 4.3 2.2 6.7 6.5 7.5-4.3.8-5.9 3.2-6.5 7.5-.6-4.3-2.2-6.7-6.5-7.5 4.3-.8 5.9-3.2 6.5-7.5z"/><path d="M19 4h.01M5 19h.01" stroke-width="2.4"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></symbol>
+    <symbol id="settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol>
+    <symbol id="arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+    <symbol id="arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M14 4.5h5.5V10M19.5 4.5l-8.5 8.5M17.5 14v5.5h-13v-13H10"/></symbol>
+  </defs>
+</svg>
+
+<div class="head">
+  <h1>Embedded Gemini web view</h1>
+  <span class="pill">proposal</span>
+</div>
+<p class="lede">Hosts gemini.google.com in its own isolated WebView2 profile inside Central, matching the Claude web pattern. Uses your consumer Gemini subscription quota without touching Antigravity.</p>
+
+<!-- Frame 1 -->
+<div class="cap"><span class="n">1</span> Gemini selected <small>Live gemini.google.com page inside Central's frame</small></div>
+<div class="app">
+  <nav class="side">
+    <div class="logo">Central <span class="badge">beta</span></div>
+    <div class="new-btn"><svg class="i" width="14" height="14"><use href="#plus"/></svg><span>New chat</span><span class="kbd">ctrl n</span></div>
+    <div class="nav"><svg class="i" width="16" height="16"><use href="#alert"/></svg>Needs you</div>
+    <div class="nav"><svg class="i" width="16" height="16"><use href="#jobs"/></svg>Jobs</div>
+    <div class="nav"><svg class="i" width="16" height="16"><use href="#roster"/></svg>Roster</div>
+    <div class="nav"><svg class="i" width="16" height="16"><use href="#extensions"/></svg>Extensions</div>
+    <div class="nav"><svg class="i" width="16" height="16"><use href="#usage"/></svg>Usage</div>
+
+    <div class="sec-h">Web</div>
+    <div class="nav"><svg class="i" width="16" height="16"><use href="#globe"/></svg>Explore</div>
+    <div class="nav"><svg class="i" width="16" height="16"><use href="#layers"/></svg>Claude artifacts</div>
+    <div class="nav on"><svg class="i" width="16" height="16"><use href="#sparkle"/></svg>Gemini <span class="tag-new">new</span></div>
+
+    <div class="sec-h">Projects</div>
+    <div class="projects">
+      <div class="proj"><svg class="i" width="14" height="14"><use href="#folder"/></svg>Central Hub</div>
+      <div class="proj"><svg class="i" width="14" height="14"><use href="#folder"/></svg>PowerTray</div>
+    </div>
+
+    <div class="set-foot">
+      <div class="nav"><svg class="i" width="16" height="16"><use href="#settings"/></svg>Settings <span class="kbd" style="margin-left:auto">ctrl ,</span></div>
+    </div>
+  </nav>
+
+  <section class="main">
+    <div class="toolbar">
+      <span class="ib"><svg class="i" width="14" height="14"><use href="#arrow-left"/></svg></span>
+      <span class="ib dis"><svg class="i" width="14" height="14"><use href="#arrow-right"/></svg></span>
+      <span class="ib"><svg class="i" width="14" height="14"><use href="#refresh"/></svg></span>
+      <div class="addr">
+        <svg class="i" width="13" height="13"><use href="#sparkle"/></svg>
+        <span>gemini.google.com/app</span>
+      </div>
+      <span class="btn ghost"><svg class="i" width="14" height="14"><use href="#plus"/></svg>New chat</span>
+      <span class="btn"><svg class="i" width="14" height="14"><use href="#external"/></svg>Open in browser</span>
+    </div>
+
+    <div class="body">
+      <div class="web-tag">gemini.google.com (live page, drawn by Google, stand-in)</div>
+      <div class="web-standin">
+        <div class="g-side">
+          <div class="g-new"><svg class="i" width="13" height="13"><use href="#plus"/></svg>New chat</div>
+          <div class="g-sec">Recent</div>
+          <div class="g-item on">Compare SQLite WAL modes</div>
+          <div class="g-item">Draft release notes for v0.1.17</div>
+          <div class="g-item">Regex for Windows drive paths</div>
+          <div class="g-sec">Gems</div>
+          <div class="g-item">Code explainer</div>
+        </div>
+        <div class="g-chat">
+          <div class="g-msgs">
+            <div class="g-user">Compare SQLite WAL mode vs rollback journal for a single-user desktop app with concurrent read threads.</div>
+            <div class="g-reply">
+              <div class="g-avatar"><svg class="i" width="13" height="13"><use href="#sparkle"/></svg></div>
+              <div class="g-reply-text">
+                <div><b>WAL mode</b> is usually the better default for a desktop app with background readers: readers do not block the writer, and the writer does not block readers.</div>
+                <div>Watch out for two things on Windows: keep all handles in the same process or clean up the <code>-wal</code> and <code>-shm</code> sidecar files on shutdown, and run a passive checkpoint periodically if writes stay busy.</div>
+              </div>
+            </div>
+          </div>
+          <div class="g-comp">
+            <div class="g-ph">Ask Gemini</div>
+            <div class="g-comp-row">
+              <div class="g-chips">
+                <span class="g-chip">Deep Research</span>
+                <span class="g-chip">Canvas</span>
+              </div>
+              <span class="mono" style="font-size:11px">2.5 Pro</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- Frame 2 -->
+<div class="cap"><span class="n">2</span> Sign-in and fallback states <small>Hub-drawn cards shown when signed out or if Google refuses embedded login</small></div>
+<div class="two">
+  <div class="stage">
+    <div class="stage-head"><span>Signed out</span><span class="mono">first visit</span></div>
+    <div class="stage-body">
+      <div class="card">
+        <h3>Sign in to Gemini</h3>
+        <p>Gemini runs inside Central's isolated web view using your gemini.google.com quota, separate from Antigravity. Sign in once here; Central never reads or stores your Google session.</p>
+        <div class="actions">
+          <span class="btn pri">Sign in with Google</span>
+          <span class="btn"><svg class="i" width="14" height="14"><use href="#external"/></svg>Open in browser</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="stage-head"><span>If Google blocks embedded sign-in</span><span class="mono">fallback</span></div>
+    <div class="stage-body">
+      <div class="card">
+        <h3>Google blocked sign-in in this view</h3>
+        <div class="callout">
+          <svg class="i" width="14" height="14" style="margin-top:2px"><use href="#alert"/></svg>
+          <span>Google sometimes blocks accounts.google.com inside embedded web views. Open Gemini in your default browser instead.</span>
+        </div>
+        <div class="actions">
+          <span class="btn pri"><svg class="i" width="14" height="14"><use href="#external"/></svg>Open gemini.google.com in browser</span>
+          <span class="btn">Try again</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Frame 3 -->
+<div class="cap"><span class="n">3</span> Sidebar placement choice <small>Pick how Gemini sits next to Explore and Claude artifacts</small></div>
+<div class="two">
+  <div class="stage">
+    <div class="stage-head"><span>Option A (recommended)</span><span class="mono">one compact section</span></div>
+    <div class="sb-wrap">
+      <div class="sb-mini">
+        <div class="sec-h" style="padding-top:4px">Web</div>
+        <div class="nav"><svg class="i" width="16" height="16"><use href="#globe"/></svg>Explore</div>
+        <div class="nav"><svg class="i" width="16" height="16"><use href="#layers"/></svg>Claude artifacts</div>
+        <div class="nav on"><svg class="i" width="16" height="16"><use href="#sparkle"/></svg>Gemini</div>
+      </div>
+      <div class="sb-note">
+        <b>One "Web" section</b>
+        <span>Replaces the "From Claude" header with "Web" and puts Gemini right underneath. Adds only one 30px row so Projects keeps its height on a 600px window.</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="stage-head"><span>Option B</span><span class="mono">separate provider cards</span></div>
+    <div class="sb-wrap">
+      <div class="sb-mini">
+        <div class="sec-h" style="padding-top:4px">From Claude</div>
+        <div class="nav"><svg class="i" width="16" height="16"><use href="#globe"/></svg>Explore</div>
+        <div class="nav"><svg class="i" width="16" height="16"><use href="#layers"/></svg>Claude artifacts</div>
+        <div class="sec-h">From Google</div>
+        <div class="nav on"><svg class="i" width="16" height="16"><use href="#sparkle"/></svg>Gemini</div>
+      </div>
+      <div class="sb-note">
+        <b>Separate "From Google" card</b>
+        <span>Keeps "From Claude" unchanged and gives Google its own card. Clear provider grouping, at the cost of one extra header row above Projects.</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="notes">
+  <div class="note">
+    <b>Isolated profile and safety</b>
+    Own WebView2 profile folder (&lt;app data&gt;/gemini-web-profile), separate from agent browsers. No Tauri IPC, navigation locked to Google and Gemini hosts, other links open in your default browser.
+  </div>
+  <div class="note">
+    <b>Memory and overlays</b>
+    Hides automatically whenever Settings, a dialog, a menu or a toast opens over the view. Closes the webview 400ms after you leave the tab to stay under the 200 MB idle RAM cap while preserving your sign-in.
+  </div>
+  <div class="note">
+    <b>Desktop only (phone policy)</b>
+    All gemini_web commands will be marked desktop-only in policy.rs; no phone screen is needed because phones already have the Gemini app and browser.
+  </div>
+</div>
+
+</body>
+</html>

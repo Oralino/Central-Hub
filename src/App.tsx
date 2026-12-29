@@ -19,6 +19,7 @@ import { useAwayJobs } from "./home/useAwayJobs";
 import ClaudeArtifactsView from "./claudeweb/ClaudeArtifactsView";
 import ExploreView from "./claudeweb/ExploreView";
 import { START_CHAT_EVENT, type ChatSeed, type StartChatRequest } from "./claudeweb/seed";
+import GeminiWebView from "./geminiweb/GeminiWebView";
 import ExtensionsView from "./extensions/ExtensionsView";
 import JobsView, { type JobFocusRequest, type JobLimitConfig } from "./jobs/JobsView";
 import { mockInitialView } from "./jobs/mockGate";
@@ -605,6 +606,8 @@ export default function App() {
           <ExploreView onStart={startFromArtifact} />
         ) : view === "claude-artifacts" ? (
           <ClaudeArtifactsView onStart={startFromArtifact} />
+        ) : view === "gemini" ? (
+          <GeminiWebView />
         ) : (
           <UsageView />
         )}

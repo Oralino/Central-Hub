@@ -1,0 +1,283 @@
+//! Embedded Gemini web view (T-210): hosts `gemini.google.com` in one WebView2 child webview
+//! laid over the view's body, mirroring `claude_web/`. Kept out of `BrowserState` on purpose so
+//! no agent's hub-browser tools can see or drive the owner's Google session. Uses its own profile
+//! folder (cookies stay inside WebView2, the hub never reads them), gets no devtools script and
+//! no Tauri IPC, may only navigate inside `HOSTS`, refuses downloads, and opens other links in
+//! the owner's default browser. `src/geminiweb/GeminiWebView.tsx` owns the toolbar and bounds.
+
+use serde::Serialize;
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Rect, Size, Url,
+    WebviewUrl,
+};
+use tauri_plugin_opener::OpenerExt;
+
+const LABEL: &str = "gemini-web";
+const APP_URL: &str = "https://gemini.google.com/app";
+
+/// Sites the page may stay on: Gemini itself plus Google's sign-in, consent and account hosts.
+/// Everything else opens in the owner's default browser.
+const HOSTS: &[&str] = &[
+    "gemini.google.com",
+    "accounts.google.com",
+    "accounts.youtube.com",
+    "myaccount.google.com",
+    "consent.google.com",
+    "gds.google.com",
+    "ogs.google.com",
+    "googleusercontent.com",
+];
+
+fn app_url() -> Url {
+    Url::parse(APP_URL).expect("static url")
+}
+
+/// What the toolbar shows; emitted as `gemini-web://state`.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct StateEvent {
+    url: String,
+    loading: bool,
+}
+
+/// Serialises open and close so a close arriving while open is running sees the webview.
+fn gate() -> &'static tauri::async_runtime::Mutex<()> {
+    static GATE: std::sync::OnceLock<tauri::async_runtime::Mutex<()>> = std::sync::OnceLock::new();
+    GATE.get_or_init(|| tauri::async_runtime::Mutex::new(()))
+}
+
+/// True when the page may load `u`: https on an allowed host (or subdomain), or `about:`.
+/// Used by the navigation, new-window and open-external handlers below.
+pub(crate) fn host_allowed(u: &Url) -> bool {
+    if u.scheme() == "about" {
+        return true;
+    }
+    if u.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = u.host_str() else {
+        return false;
+    };
+    HOSTS
+        .iter()
+        .any(|d| host == *d || host.strip_suffix(d).is_some_and(|p| p.ends_with('.')))
+}
+
+/// Sends a link the page may not load to the owner's default browser (http and https only).
+fn open_outside(app: &AppHandle, u: &Url) {
+    if matches!(u.scheme(), "http" | "https") {
+        let _ = app.opener().open_url(u.as_str(), None::<&str>);
+    }
+}
+
+fn finite(v: f64, fallback: f64) -> f64 {
+    if v.is_finite() { v } else { fallback }
+}
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect {
+        position: Position::Logical(LogicalPosition::new(finite(x, 0.0), finite(y, 0.0))),
+        size: Size::Logical(LogicalSize::new(
+            finite(w, 1.0).max(1.0),
+            finite(h, 1.0).max(1.0),
+        )),
+    }
+}
+
+/// Creates the Gemini child webview over the view's body at (x, y, w, h) in CSS pixels, or moves
+/// and shows/hides it when it already exists. Called by `GeminiWebView` on mount and resize.
+#[tauri::command]
+pub async fn gemini_web_open(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    visible: bool,
+) -> Result<(), String> {
+    crate::guard::answered(async move {
+        let _turn = gate().lock().await;
+        if let Some(wv) = app.get_webview(LABEL) {
+            wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
+            if visible {
+                wv.show().map_err(|e| e.to_string())?;
+            } else {
+                wv.hide().map_err(|e| e.to_string())?;
+            }
+            if let Ok(url) = wv.url() {
+                let _ = app.emit(
+                    "gemini-web://state",
+                    StateEvent {
+                        url: url.to_string(),
+                        loading: false,
+                    },
+                );
+            }
+            return Ok(());
+        }
+        let window = app
+            .get_window("main")
+            .ok_or("The main window isn't ready.")?;
+        // Dedicated profile folder keeps the Google sign-in isolated from agent browsers.
+        let profile = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| e.to_string())?
+            .join("gemini-web-profile");
+        std::fs::create_dir_all(&profile)
+            .map_err(|e| format!("Couldn't create the profile: {e}"))?;
+        let (app_nav, app_new, app_load) = (app.clone(), app.clone(), app.clone());
+        let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(app_url()))
+            .data_directory(profile)
+            .on_navigation(move |u| {
+                if host_allowed(u) {
+                    return true;
+                }
+                open_outside(&app_nav, u);
+                false
+            })
+            .on_new_window(move |u, _| {
+                if host_allowed(&u) {
+                    if let Some(wv) = app_new.get_webview(LABEL) {
+                        let _ = wv.navigate(u);
+                    }
+                } else {
+                    open_outside(&app_new, &u);
+                }
+                NewWindowResponse::Deny
+            })
+            .on_page_load(move |_, payload| {
+                let _ = app_load.emit(
+                    "gemini-web://state",
+                    StateEvent {
+                        url: payload.url().to_string(),
+                        loading: matches!(payload.event(), PageLoadEvent::Started),
+                    },
+                );
+            })
+            .on_download(|_, _| false);
+        let wv = window
+            .add_child(
+                builder,
+                LogicalPosition::new(finite(x, 0.0), finite(y, 0.0)),
+                LogicalSize::new(finite(w, 1.0).max(1.0), finite(h, 1.0).max(1.0)),
+            )
+            .map_err(|e| format!("Couldn't start the Gemini page: {e}"))?;
+        if !visible {
+            let _ = wv.hide();
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Moves and shows or hides the webview; hidden while a hub dialog, menu or toast is open.
+#[tauri::command]
+pub async fn gemini_web_bounds(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    visible: bool,
+) -> Result<(), String> {
+    crate::guard::answered(async move {
+        let Some(wv) = app.get_webview(LABEL) else {
+            return Ok(());
+        };
+        wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
+        if visible {
+            wv.show().map_err(|e| e.to_string())
+        } else {
+            wv.hide().map_err(|e| e.to_string())
+        }
+    })
+    .await
+}
+
+/// Back, forward, reload or new chat, using fixed actions only (never text from the page).
+#[tauri::command]
+pub async fn gemini_web_go(app: AppHandle, action: String) -> Result<(), String> {
+    crate::guard::answered(async move {
+        let Some(wv) = app.get_webview(LABEL) else {
+            return Ok(());
+        };
+        match action.as_str() {
+            "back" => wv.eval("history.back()").map_err(|e| e.to_string()),
+            "forward" => wv.eval("history.forward()").map_err(|e| e.to_string()),
+            "reload" => wv.eval("location.reload()").map_err(|e| e.to_string()),
+            "new_chat" => wv.navigate(app_url()).map_err(|e| e.to_string()),
+            other => Err(format!("Unknown action: {other}.")),
+        }
+    })
+    .await
+}
+
+/// Opens the webview's current allowed URL (or `gemini.google.com/app`) in the owner's browser.
+#[tauri::command]
+pub async fn gemini_web_open_external(app: AppHandle) -> Result<(), String> {
+    crate::guard::answered(async move {
+        let url = app
+            .get_webview(LABEL)
+            .and_then(|wv| wv.url().ok())
+            .filter(host_allowed)
+            .unwrap_or_else(app_url);
+        app.opener()
+            .open_url(url.as_str(), None::<&str>)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Closes the webview when the owner leaves the view (frees RAM; sign-in stays in the profile).
+#[tauri::command]
+pub async fn gemini_web_close(app: AppHandle) -> Result<(), String> {
+    crate::guard::answered(async move {
+        let _turn = gate().lock().await;
+        if let Some(wv) = app.get_webview(LABEL) {
+            wv.close().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ok(s: &str) -> bool {
+        host_allowed(&Url::parse(s).unwrap())
+    }
+
+    #[test]
+    fn allows_gemini_and_google_auth_hosts() {
+        assert!(ok("https://gemini.google.com/app"));
+        assert!(ok("https://gemini.google.com/app/abc123"));
+        assert!(ok("https://accounts.google.com/v3/signin/identifier"));
+        assert!(ok("https://accounts.youtube.com/accounts/SetSID"));
+        assert!(ok("https://myaccount.google.com/"));
+        assert!(ok("https://consent.google.com/m"));
+        assert!(ok("https://lh3.googleusercontent.com/a/avatar"));
+        assert!(ok("about:blank"));
+    }
+
+    #[test]
+    fn refuses_lookalikes_other_hosts_and_schemes() {
+        assert!(!ok("https://evilgemini.google.com/"));
+        assert!(!ok("https://gemini.google.com.evil.com/"));
+        assert!(!ok("https://evilaccounts.google.com/"));
+        assert!(!ok("http://gemini.google.com/app"));
+        assert!(!ok("https://example.com/"));
+        assert!(!ok("file:///C:/Windows/win.ini"));
+        assert!(!ok("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn app_url_is_allowed() {
+        let url = app_url();
+        assert_eq!(url.as_str(), "https://gemini.google.com/app");
+        assert!(host_allowed(&url));
+    }
+}

@@ -15,6 +15,7 @@ pub mod chats;
 pub mod claude_web;
 pub mod extensions;
 pub mod files;
+pub mod gemini_web;
 pub mod github;
 mod guard;
 pub mod harness;
@@ -65,6 +66,11 @@ const ASYNC_COMMANDS: &[&str] = &[
     "delete_chat",
     "delete_provider_key",
     "disconnect_central_api",
+    "gemini_web_bounds",
+    "gemini_web_close",
+    "gemini_web_go",
+    "gemini_web_open",
+    "gemini_web_open_external",
     "install_update",
     "list_archived_chats",
     "list_chats",
@@ -404,6 +410,11 @@ pub fn run() {
             claude_web::data::claude_explore_read,
             claude_web::data::claude_artifacts_read,
             claude_web::data::claude_artifact_source,
+            gemini_web::gemini_web_open,
+            gemini_web::gemini_web_bounds,
+            gemini_web::gemini_web_go,
+            gemini_web::gemini_web_open_external,
+            gemini_web::gemini_web_close,
             extensions::list_extensions,
             extensions::get_mcp_form,
             extensions::plan_change,
