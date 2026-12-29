@@ -12,6 +12,7 @@ Add an embedded `gemini.google.com` view under a "From Google" section in the si
 - **Central's own chat on top of Google's page** (owner, 2026-12-28, mockup [gemini-chat-native.html](../../../design/mockups/gemini-chat-native.html)): the owner types and reads in Central; `page.js` reads Google's page and passes on what they do. Google's page stays one click away ("Show Google's page"). The owner accepted the risk that Google's terms forbid automated access against its `robots.txt` and that a page redesign can break it. Rejected: the official Gemini API, which doesn't use the web quota.
 - **Limits that follow from it**: a message leaves only on the owner's Send or Enter, only to the chat on screen, and is never retried by itself; no agent tool reaches the page; no chat is stored in Central.
 - **The page is parked outside the window, not hidden**: a hidden webview pauses Google's animations, and then a finished reply never gets its "Redo" button.
+- **Gemini's menu in the right column** (owner, 2026-12-28, mockup [gemini-chat-menu.html](../../../design/mockups/gemini-chat-menu.html)): Search chats, Agent, Library, Images, Scheduled, Students, More (Customize, Videos, Labs) and notebooks open Google's own page in the middle, with the column kept; chats stay Central's own screen, also when picked in Google's search. Central's own version of each section was rejected for now: each is a separate build that breaks with Google's page.
 - **Not drawn by Central in this version**: uploads, generated images and other rich items (a line points to Google's page), and formulas (shown as LaTeX source).
 - **Isolated WebView2 child webview (`src-tauri/src/gemini_web/mod.rs`), matching `claude_web/`**: own profile folder (`<app data>/gemini-web-profile`), kept out of `BrowserState` so agents cannot see or drive the owner's Google session. No Tauri IPC, no cookie extraction, no downloads, navigation restricted to Gemini and Google auth hosts (unit-tested); external links open in the default browser.
 - **Separate "From Google" sidebar box (Option B, approved by owner 2026-12-28)**: sits below "From Claude" with a `Gemini` item (`sparkle` icon).
@@ -27,7 +28,15 @@ Branch `feat/T-210-gemini-web`.
 
 - Native chat: `src-tauri/src/gemini_web/{page.js,chat.rs,mod.rs}`, `src/geminiweb/{chat.ts,useGeminiChat.ts,GeminiChatScreen.tsx,GeminiTranscript.tsx,GeminiComposer.tsx,GeminiWebView.tsx,api.ts}`, `src/App.tsx`, `tests/geminiweb/{page,chat}.test.ts`.
 
+- Menu: `src/geminiweb/GeminiPanel.tsx` (new) and the files above, `src/ui/NavItem.tsx` (`expanded`).
+
 ## Verification
+### Menu and notebooks (2026-12-28)
+- Checks: typecheck, lint, format, build, 264 unit tests, `cargo fmt --check`, clippy, `cargo test` (1,242 passed).
+- Dev app, signed in, titles neither printed nor shown: Agent, Library, Images, Scheduled, Students, Customize, Videos, Labs and a notebook open Google's page; Search opens Google's pop-up and a picked result opens in Central; back arrow; fast switching between sections and a chat; list and titles stay while a section is open; narrow view (960 px, emulated) with the menu in the header.
+- Review: QA and Reviewer (Gemini Hydrogen, `hub-672431f9c86f`). Fixed: a possible flash of "Gemini's page has changed" after a long search; the old chat's messages standing under the new title during a switch.
+- Not tested: New notebook (same code path as the others), making an image or notebook on Google's page.
+
 ### Native chat (2026-12-28)
 - Checks: typecheck, lint, format, build, 259 unit tests, `cargo fmt --check`, clippy, `cargo test` (1,241 passed).
 - Dev app, signed out in a throwaway browser folder: sending with real typing, streaming, table, code and formula, model list, Try again, Stop, a message with line breaks and HTML-like text, Continue in a Central chat, a Google dialog blocking a send (nothing sent, message kept), a missing message box ("Gemini's page has changed", message kept), leaving during a reply (the page closes when it ends).

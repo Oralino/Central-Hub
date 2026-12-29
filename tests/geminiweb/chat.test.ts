@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   continuePrompt,
+  keepRows,
   noticeFor,
   READY_WAIT_MS,
   sectionAt,
@@ -55,6 +56,16 @@ describe("Gemini menu", () => {
     assert.equal(sectionAt("/u/1/library/x"), "/library");
     assert.equal(sectionAt("/notebook/abc-123/more"), "/notebook/abc-123");
     for (const p of ["/app", "/app/0123456789abcdef", "/images", null]) assert.equal(sectionAt(p), null);
+  });
+  it("keeps lists and titles that a narrow page leaves out", () => {
+    const before = [{ id: "a", title: "Tea" }];
+    const none = (id: string) => ({ id, title: "" });
+    assert.deepEqual(keepRows([], before, "Untitled"), before);
+    assert.deepEqual(keepRows([none("a"), none("b")], before, "Untitled"), [
+      { id: "a", title: "Tea" },
+      { id: "b", title: "Untitled" },
+    ]);
+    assert.equal(keepRows([{ id: "a", title: "Coffee" }], before, "Untitled")[0].title, "Coffee");
   });
   it("names the open entry", () => {
     assert.equal(sectionTitle("/labs", []), "Labs");

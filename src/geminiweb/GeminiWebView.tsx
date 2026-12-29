@@ -165,6 +165,7 @@ export default function GeminiWebView({ onStart }: { onStart: (seed: Omit<ChatSe
     const at = sectionAt(path);
     if (at) setSection(at);
     else if (sectionRef.current === SEARCH && /\/app\/[0-9a-f]{8,}/.test(path)) {
+      setLoadedAt(Date.now());
       setSection(null);
       setShowing("chat");
     }

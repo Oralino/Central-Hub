@@ -235,8 +235,8 @@ export function useGeminiChat({
   const dialog = page?.dialog ?? null;
   const asks = dialog && dialog !== dismissed ? `Google's page says: ${dialog.replace(/\n+/g, " ")}` : null;
 
-  // Between two chats there is nothing to show yet; an empty new chat would be the wrong thing.
-  const between = !!opening?.id && chatId !== opening.id && !page?.messages?.length;
+  // Between two chats: the old one's messages must not stand under the new one's title.
+  const between = !!opening && chatId !== opening.id;
   const status = failed
     ? "error"
     : between
