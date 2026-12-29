@@ -166,8 +166,8 @@ export const setShared = (id: string, tools: Tool[]) => invoke<void>("set_shared
 export const listBackups = () => invoke<BackupFile[]>("list_backups");
 export const revealExtension = (id: string) => invoke<void>("reveal_extension", { id });
 
-// Chat extension suggestions and review-before-add contract (T-211).
-export type Trust = "publisherChecked" | "reviewed";
+// Chat extension suggestions and review-before-add contract (T-211, T-212).
+export type Trust = "publisherChecked" | "reviewed" | "unreviewed";
 export type Runs = "online" | "local" | "plugin";
 
 export interface CatalogueInput {
@@ -258,6 +258,52 @@ export function onSuggestionsChanged(handler: () => void): () => void {
   const un = listen("extension-suggestions", () => handler()).catch(() => null);
   return () => void un.then((f) => f?.());
 }
+
+// Discover catalogue, community search, pasted installs and updates contract (T-212).
+export interface BrowseItem {
+  entry: CatalogueEntry;
+  installed: { tool: Tool; name: string; enabled: boolean }[];
+}
+
+export interface BrowsePage {
+  items: BrowseItem[];
+  total: number;
+  /** Unix seconds when the catalogue was last fetched, or null if not fetched yet. */
+  fetchedAt: number | null;
+}
+
+export const browseExtensions = (q: {
+  query: string;
+  kind: "mcp" | "plugin" | null;
+  tool: Tool | null;
+  offset: number;
+}) => invoke<BrowsePage>("browse_extensions", q);
+
+export const refreshCatalogue = () => invoke<void>("refresh_extension_catalogue");
+
+export const searchCommunity = (query: string, tool: Tool | null) =>
+  invoke<BrowseItem[]>("search_community_extensions", { query, tool });
+
+export interface Pasted {
+  entry: CatalogueEntry;
+  values: Record<string, string>;
+  listed: CatalogueEntry | null;
+}
+
+export const readPastedExtension = (text: string) => invoke<Pasted[]>("read_pasted_extension", { text });
+
+export interface ExtensionUpdate {
+  id: string;
+  tool: Tool;
+  name: string;
+  title: string;
+  from: string;
+  to: string;
+}
+
+export const listExtensionUpdates = () => invoke<ExtensionUpdate[]>("list_extension_updates");
+
+export const planExtensionUpdate = (id: string, to: string) => invoke<Plan>("plan_extension_update", { id, to });
 
 /** Errors from the core arrive as plain strings written for the owner. */
 export function errorText(e: unknown): string {

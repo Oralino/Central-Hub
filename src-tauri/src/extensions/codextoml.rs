@@ -58,13 +58,18 @@ fn parse(text: &str) -> Result<toml::Table, String> {
     })
 }
 
-/// The file with `[mcp_servers.<name>]` turned on or off through Codex's own `enabled` key. Only
+/// The file with `[<table>.<name>]`, a server or a plugin, turned on or off through Codex's own `enabled` key. Only
 /// that one line changes; as in `append_server`, a parse proves it. Called by
 /// `writer::plan_set_enabled`.
-pub fn set_enabled(original: &str, name: &str, enabled: bool) -> Result<String, String> {
+pub fn set_enabled(
+    original: &str,
+    table: &str,
+    name: &str,
+    enabled: bool,
+) -> Result<String, String> {
     let mut expected = parse(original)?;
     let server = expected
-        .get_mut("mcp_servers")
+        .get_mut(table)
         .and_then(|m| m.get_mut(name))
         .and_then(toml::Value::as_table_mut)
         .ok_or_else(|| format!("{name} isn't in Codex's config any more. Rescan."))?;
@@ -78,23 +83,8 @@ pub fn set_enabled(original: &str, name: &str, enabled: bool) -> Result<String, 
     }
     server.insert("enabled".into(), toml::Value::Boolean(enabled));
 
-    let quoted = Value::String(name.to_string()).to_string();
-    let headers = [
-        format!("[mcp_servers.{name}]"),
-        format!("[mcp_servers.{quoted}]"),
-        format!("[mcp_servers.'{name}']"),
-    ];
     let mut lines: Vec<String> = original.split_inclusive('\n').map(str::to_string).collect();
-    let head = lines
-        .iter()
-        .position(|l| {
-            let l = l.trim_start_matches('\u{feff}').trim();
-            headers.iter().any(|h| {
-                l.strip_prefix(h.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.trim_start().starts_with('#'))
-            })
-        })
-        .ok_or(CANT_ADD)?;
+    let head = header(&lines, table, name).ok_or(CANT_ADD)?;
     let newline = if original.contains("\r\n") {
         "\r\n"
     } else {
@@ -116,6 +106,55 @@ pub fn set_enabled(original: &str, name: &str, enabled: bool) -> Result<String, 
                 lines[head].push_str(newline);
             }
             lines.insert(head + 1, line);
+        }
+    }
+    let out = lines.concat();
+    match parse(&out) {
+        Ok(after) if after == expected => Ok(out),
+        _ => Err(CANT_ADD.into()),
+    }
+}
+
+/// The line of `[<table>.<name>]`, written in any of TOML's ways.
+fn header(lines: &[String], table: &str, name: &str) -> Option<usize> {
+    let quoted = Value::String(name.to_string()).to_string();
+    let headers = [
+        format!("[{table}.{name}]"),
+        format!("[{table}.{quoted}]"),
+        format!("[{table}.'{name}']"),
+    ];
+    lines.iter().position(|l| {
+        let l = l.trim_start_matches('\u{feff}').trim();
+        headers.iter().any(|h| {
+            l.strip_prefix(h.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.trim_start().starts_with('#'))
+        })
+    })
+}
+
+/// The file with one argument of a server replaced, for a version update (T-212). Only that text
+/// changes, and a parse proves it. Called by `writer::plan_update`.
+pub fn set_arg(original: &str, name: &str, from: &str, to: &str) -> Result<String, String> {
+    let mut expected = parse(original)?;
+    let arg = expected
+        .get_mut("mcp_servers")
+        .and_then(|m| m.get_mut(name))
+        .and_then(|s| s.get_mut("args"))
+        .and_then(toml::Value::as_array_mut)
+        .and_then(|a| a.iter_mut().find(|v| v.as_str() == Some(from)))
+        .ok_or_else(|| format!("{name} changed in Codex's config. Rescan."))?;
+    *arg = toml::Value::String(to.to_string());
+    let mut lines: Vec<String> = original.split_inclusive('\n').map(str::to_string).collect();
+    let head = header(&lines, "mcp_servers", name).ok_or(CANT_ADD)?;
+    let quote = |s: &str| [Value::String(s.to_string()).to_string(), format!("'{s}'")];
+    let new = Value::String(to.to_string()).to_string();
+    let own = lines[head + 1..]
+        .iter_mut()
+        .take_while(|l| !l.trim_start().starts_with('['));
+    for line in own {
+        if let Some(old) = quote(from).iter().find(|q| line.contains(q.as_str())) {
+            *line = line.replacen(old.as_str(), &new, 1);
+            break;
         }
     }
     let out = lines.concat();
@@ -243,21 +282,40 @@ mod tests {
     #[test]
     fn a_server_is_turned_off_and_on_by_one_line() {
         let old = "# mine\n[mcp_servers.a]\ncommand = 'x'\n\n[mcp_servers.a.env]\nK = 'v'\n\n[mcp_servers.\"b.c\"] # note\r\nurl = 'https://b.dev'";
-        let off = set_enabled(old, "a", false).unwrap();
+        let off = set_enabled(old, "mcp_servers", "a", false).unwrap();
         assert_eq!(off.replace("enabled = false\r\n", ""), old);
         assert!(
-            set_enabled(&off, "a", false)
+            set_enabled(&off, "mcp_servers", "a", false)
                 .unwrap_err()
                 .contains("already off")
         );
-        let on = set_enabled(&off, "a", true).unwrap();
+        let on = set_enabled(&off, "mcp_servers", "a", true).unwrap();
         assert_eq!(on.replace("enabled = true\r\n", ""), old);
-        let b = set_enabled(old, "b.c", false).unwrap();
+        let plugin = "[plugins.\"x@y\"]\nenabled = true\n";
+        let off = set_enabled(plugin, "plugins", "x@y", false).unwrap();
+        assert_eq!(off.lines().nth(1), Some("enabled = false"));
+        let b = set_enabled(old, "mcp_servers", "b.c", false).unwrap();
         let t: toml::Table = toml::from_str(&b).unwrap();
         assert_eq!(t["mcp_servers"]["b.c"]["enabled"].as_bool(), Some(false));
-        assert!(set_enabled(old, "zz", false).is_err());
+        assert!(set_enabled(old, "mcp_servers", "zz", false).is_err());
         // Not under its own header: refused, not guessed at.
-        assert!(set_enabled("[mcp_servers]\na = { command = 'x' }\n", "a", false).is_err());
+        assert!(
+            set_enabled(
+                "[mcp_servers]\na = { command = 'x' }\n",
+                "mcp_servers",
+                "a",
+                false
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_version_is_replaced_in_that_server_only() {
+        let old = "[mcp_servers.a]\nargs = ['x@1.0']\n\n[mcp_servers.b] # b\r\nargs = [\n  \"-y\",\n  \"x@1.0\", # pin\n]\n";
+        let new = set_arg(old, "b", "x@1.0", "x@1.1").unwrap();
+        assert_eq!(new, old.replace("\"x@1.0\"", "\"x@1.1\""));
+        assert!(set_arg(old, "b", "y@1.0", "y@2").is_err());
     }
 
     #[test]

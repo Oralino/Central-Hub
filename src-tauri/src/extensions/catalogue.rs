@@ -13,8 +13,17 @@ use serde_json::Value;
 use crate::store::io::write_atomic_verified;
 
 use super::model::{ArgInput, Kind, McpSpec, SecretInput, Tool, Transport};
+use super::plugins::PluginLists;
 
 const GITHUB_MCP_URL: &str = "https://api.mcp.github.com/v0.1/servers?limit=100";
+/// Starts the id of an entry from the open registry.
+pub const COMMUNITY: &str = "community:";
+const REGISTRY_URL: &str =
+    "https://registry.modelcontextprotocol.io/v0.1/servers?limit=50&version=latest";
+const NO_REGISTRY: &str =
+    "The MCP Registry didn't answer. Check the internet connection and try again.";
+const MAX_COMMUNITY: usize = 30;
+const MAX_SEEN: usize = 1000;
 const CACHE_VERSION: u32 = 1;
 const CACHE_TTL_SECS: u64 = 24 * 60 * 60;
 const RETRY_WAIT_SECS: u64 = 10 * 60;
@@ -58,6 +67,8 @@ const STOP_WORDS: &[&str] = &[
 pub enum Trust {
     PublisherChecked,
     Reviewed,
+    /// From the open registry or pasted by the owner (T-212).
+    Unreviewed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,8 +170,11 @@ struct MemCache {
 /// Never holds `cache` across disk or network I/O; serializes refreshes with `refresh_lock`.
 pub struct Catalogue {
     file: PathBuf,
-    plugins_file: PathBuf,
+    plugins: PluginLists,
     fetch: Fetch,
+    /// Community and pasted entries seen since Central started, by id (T-212): what the owner
+    /// reviews is what gets added, without looking it up again.
+    seen: Mutex<HashMap<String, Entry>>,
     cache: Mutex<MemCache>,
     refresh_lock: Mutex<()>,
 }
@@ -180,11 +194,12 @@ pub fn http_fetch() -> Fetch {
 impl Catalogue {
     /// Creates a new catalogue backed by `file` for cached MCP entries and `plugins_file` for
     /// Claude's local plugin manifest (T-211).
-    pub fn new(file: PathBuf, plugins_file: PathBuf, fetch: Fetch) -> Self {
+    pub fn new(file: PathBuf, plugins: impl Into<PluginLists>, fetch: Fetch) -> Self {
         Self {
             file,
-            plugins_file,
+            plugins: plugins.into(),
             fetch,
+            seen: Mutex::new(HashMap::new()),
             cache: Mutex::new(MemCache::default()),
             refresh_lock: Mutex::new(()),
         }
@@ -205,7 +220,7 @@ impl Catalogue {
     /// local Claude plugins (T-211). Only one download runs at a time; failed refreshes back
     /// off for 10 minutes and fall back to an older copy or plugins when available.
     pub fn all(&self) -> Result<Vec<Entry>, String> {
-        let plugins = read_plugins(&self.plugins_file);
+        let plugins = self.plugins.read();
         self.ensure_disk_loaded();
         let now = now_secs();
 
@@ -219,6 +234,24 @@ impl Catalogue {
             return Ok(combine_entries(mcp, plugins));
         }
 
+        match self.download() {
+            Ok(entries) => Ok(combine_entries(entries, plugins)),
+            Err(e) => {
+                let old = {
+                    let guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.fetched_at.map(|_| guard.entries.clone())
+                };
+                match old {
+                    Some(old) => Ok(combine_entries(old, plugins)),
+                    None if !plugins.is_empty() => Ok(plugins),
+                    None => Err(e),
+                }
+            }
+        }
+    }
+
+    /// Downloads the list, saves it and keeps it in memory. The caller holds `refresh_lock`.
+    fn download(&self) -> Result<Vec<Entry>, String> {
         match download_github(&self.fetch) {
             Ok(entries) => {
                 let fetched_at = now_secs();
@@ -228,31 +261,29 @@ impl Catalogue {
                 guard.entries = entries.clone();
                 guard.loaded_from_disk = true;
                 guard.last_failed_at = None;
-                drop(guard);
-                Ok(combine_entries(entries, plugins))
+                Ok(entries)
             }
             Err(_) => {
-                let fallback = {
-                    let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.last_failed_at = Some(now_secs());
-                    guard.fetched_at.map(|_| guard.entries.clone())
-                };
-                if let Some(old_mcp) = fallback {
-                    Ok(combine_entries(old_mcp, plugins))
-                } else if !plugins.is_empty() {
-                    Ok(plugins)
-                } else {
-                    Err(
-                        "Couldn't download the list of extensions. Check the internet connection and try again."
-                            .into(),
-                    )
-                }
+                let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+                guard.last_failed_at = Some(now_secs());
+                Err("Couldn't download the list of extensions. Check the internet connection and try again.".into())
             }
         }
     }
 
     /// Looks up a single catalogue entry by its `id` (`mcp:...` or `plugin:...`) (T-211).
     pub fn get(&self, id: &str) -> Result<Entry, String> {
+        if let Some(e) = self.seen_entry(id) {
+            return Ok(e);
+        }
+        if let Some(name) = id.strip_prefix(COMMUNITY) {
+            // A card from before Central was restarted.
+            let found = self.community(name, None)?;
+            return found
+                .into_iter()
+                .find(|e| e.id == id)
+                .ok_or_else(|| format!("{name} isn't in the MCP Registry any more."));
+        }
         self.all()?
             .into_iter()
             .find(|e| e.id == id)
@@ -262,11 +293,12 @@ impl Catalogue {
     /// An entry from the copy on this PC, never downloading (T-211). Called when a chat's cards are
     /// listed, which must not wait for the network.
     pub fn saved(&self, id: &str) -> Option<Entry> {
+        if let Some(e) = self.seen_entry(id) {
+            return Some(e);
+        }
         self.ensure_disk_loaded();
         if id.starts_with("plugin:") {
-            return read_plugins(&self.plugins_file)
-                .into_iter()
-                .find(|e| e.id == id);
+            return self.plugins.read().into_iter().find(|e| e.id == id);
         }
         let guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         guard.entries.iter().find(|e| e.id == id).cloned()
@@ -284,38 +316,77 @@ impl Catalogue {
         if words.is_empty() {
             return Err("Say what the extension should do or connect to.".into());
         }
-        let normalized_query = words.join(" ");
         let entries: Vec<Entry> = self
             .all()?
             .into_iter()
             .filter(|e| tool.is_none_or(|t| e.options.iter().any(|o| o.tools.contains(&t))))
             .collect();
-        let matches: Vec<Vec<f64>> = entries.iter().map(|e| match_words(e, &words)).collect();
-        // A word few entries have ("supabase") says far more than one many have ("microsoft").
-        let rarity: Vec<f64> = (0..words.len())
-            .map(|w| {
-                let having = matches.iter().filter(|m| m[w] > 0.0).count();
-                (1.0 + entries.len() as f64 / (having as f64 + 1.0)).ln()
-            })
-            .collect();
-        let mut ranked: Vec<(f64, Entry)> = entries
-            .into_iter()
-            .zip(matches)
-            .filter_map(|(e, m)| {
-                let words_score: f64 = m.iter().zip(&rarity).map(|(m, r)| m * r).sum();
-                (words_score > 0.0).then(|| (words_score * boost(&e, &normalized_query), e))
-            })
-            .collect();
-        ranked.sort_by(|a, b| {
-            b.0.total_cmp(&a.0)
-                .then_with(|| b.1.stars.cmp(&a.1.stars))
-                .then_with(|| a.1.id.cmp(&b.1.id))
-        });
-        // Entries that only share a common word with the query are noise next to a good match.
-        let least = ranked.first().map_or(0.0, |r| r.0 * MIN_OF_BEST);
-        ranked.retain(|r| r.0 >= least);
-        ranked.truncate(limit);
-        Ok(ranked.into_iter().map(|(_, e)| e).collect())
+        Ok(rank(entries, &words, limit))
+    }
+
+    fn seen_entry(&self, id: &str) -> Option<Entry> {
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.get(id).cloned()
+    }
+
+    /// Keeps entries that aren't in the catalogue, so `get` finds them (T-212).
+    pub fn remember(&self, entries: &[Entry]) {
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.len() + entries.len() > MAX_SEEN {
+            seen.clear();
+        }
+        seen.extend(entries.iter().map(|e| (e.id.clone(), e.clone())));
+    }
+
+    /// Downloads the list again now, for Discover's refresh button. An older copy stays on failure.
+    pub fn refresh(&self) -> Result<(), String> {
+        let _one = self.refresh_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.download().map(|_| ())
+    }
+
+    /// Searches the open MCP Registry, where anyone can publish (T-212). This sends the words to it,
+    /// so only the owner's click or the "community results in chats" switch leads here.
+    pub fn community(&self, query: &str, tool: Option<Tool>) -> Result<Vec<Entry>, String> {
+        let mut words = query_words(query);
+        if words.is_empty() {
+            return Err("Type what you're looking for first.".into());
+        }
+        // The registry matches part of a name only, so several words rarely match as one text.
+        let mut asks = vec![query.trim().to_string()];
+        let longest = words.iter().max_by_key(|w| w.len()).cloned();
+        asks.extend(longest.filter(|w| *w != query.trim().to_lowercase()));
+        let mut found = Vec::new();
+        for ask in asks {
+            let url = format!("{REGISTRY_URL}&search={}", percent_encode(&ask));
+            let body = match (self.fetch)(&url) {
+                Ok((status, body)) if (200..300).contains(&status) => body,
+                _ => return Err(NO_REGISTRY.into()),
+            };
+            let page: Value = serde_json::from_slice(&body).map_err(|_| NO_REGISTRY)?;
+            found = page["servers"]
+                .as_array()
+                .ok_or(NO_REGISTRY)?
+                .iter()
+                .filter_map(parse_github_item)
+                .map(|mut e| {
+                    e.id = format!("{COMMUNITY}{}", e.id.trim_start_matches("mcp:"));
+                    if e.trust != Trust::PublisherChecked {
+                        e.trust = Trust::Unreviewed;
+                    }
+                    e
+                })
+                .filter(|e: &Entry| {
+                    tool.is_none_or(|t| e.options.iter().any(|o| o.tools.contains(&t)))
+                })
+                .collect();
+            if !found.is_empty() {
+                break;
+            }
+        }
+        // An id asked for by name holds words like "io" that say nothing.
+        words.retain(|w| w.len() > 2);
+        self.remember(&found);
+        Ok(rank(found, &words, MAX_COMMUNITY))
     }
 
     /// Loads the on-disk cache into memory once without holding `cache` during disk I/O (T-211).
@@ -1062,7 +1133,7 @@ fn is_dash_y_arg(arg: &Value) -> bool {
     val == Some("-y") || (name == Some("-y") && val.is_none())
 }
 
-fn is_secret_name(name: &str) -> bool {
+pub fn is_secret_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     upper == "AUTHORIZATION"
         || upper.contains("TOKEN")
@@ -1096,7 +1167,7 @@ fn shown_fixed(pairs: &[Pair], sep: &str) -> String {
         .collect()
 }
 
-fn valid_env_name(name: &str) -> bool {
+pub fn valid_env_name(name: &str) -> bool {
     !name.starts_with(|c: char| c.is_ascii_digit())
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
@@ -1137,7 +1208,7 @@ fn valid_oci_identifier(id: &str) -> bool {
         })
 }
 
-fn valid_exact_version(ver: &str) -> bool {
+pub fn valid_exact_version(ver: &str) -> bool {
     let Some(first) = ver.bytes().next() else {
         return false;
     };
@@ -1186,91 +1257,6 @@ fn build_oci_image(identifier: &str, version: Option<&str>) -> Option<(String, O
     Some((format!("{identifier}:{ver}"), Some(ver.to_string())))
 }
 
-/// Reads Claude's official plugin marketplace manifest fresh from disk (T-211).
-/// Returns an empty list if the file is missing or malformed.
-fn read_plugins(path: &Path) -> Vec<Entry> {
-    let Ok(bytes) = std::fs::read(path) else {
-        return Vec::new();
-    };
-    let Ok(root) = serde_json::from_slice::<Value>(&bytes) else {
-        return Vec::new();
-    };
-    let Some(list) = root.get("plugins").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-
-    let mut out = Vec::new();
-    for item in list {
-        let Some(name) = item.get("name").and_then(Value::as_str).map(str::trim) else {
-            continue;
-        };
-        if !valid_plugin_name(name) {
-            continue;
-        }
-        let target = format!("{name}@claude-plugins-official");
-        let description = item
-            .get("description")
-            .and_then(Value::as_str)
-            .map(|s| clean_text(s, 300))
-            .unwrap_or_default();
-        let publisher = item
-            .get("author")
-            .and_then(|a| a.get("name"))
-            .and_then(Value::as_str)
-            .map(|s| clean_text(s, 80))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Anthropic's plugin list".to_string());
-        let homepage = item
-            .get("homepage")
-            .and_then(Value::as_str)
-            .and_then(clean_https_url);
-        let topics = item
-            .get("category")
-            .and_then(Value::as_str)
-            .map(|s| clean_text(s, 40))
-            .filter(|s| !s.is_empty())
-            .into_iter()
-            .collect();
-
-        out.push(Entry {
-            id: format!("plugin:{target}"),
-            kind: Kind::Plugin,
-            title: clean_text(name, 80),
-            description,
-            publisher,
-            trust: Trust::Reviewed,
-            source_url: None,
-            homepage,
-            stars: 0,
-            topics,
-            options: vec![InstallOption {
-                id: "plugin".to_string(),
-                runs: Runs::Plugin,
-                sse: false,
-                url: None,
-                command: None,
-                args: Vec::new(),
-                env: Vec::new(),
-                headers: Vec::new(),
-                inputs: Vec::new(),
-                version: None,
-                plugin: Some(target.clone()),
-                tools: vec![Tool::ClaudeCode],
-                shown: format!("claude plugin install {target}"),
-            }],
-        });
-    }
-    out
-}
-
-fn valid_plugin_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('-')
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
 fn is_bidi_or_zw(c: char) -> bool {
     matches!(
         c,
@@ -1284,7 +1270,7 @@ fn is_bidi_or_zw(c: char) -> bool {
     )
 }
 
-fn has_control_or_bidi(s: &str) -> bool {
+pub fn has_control_or_bidi(s: &str) -> bool {
     s.chars().any(|c| c.is_control() || is_bidi_or_zw(c))
 }
 
@@ -1316,7 +1302,7 @@ pub fn clean_text(s: &str, max_chars: usize) -> String {
     }
 }
 
-fn clean_https_url(s: &str) -> Option<String> {
+pub fn clean_https_url(s: &str) -> Option<String> {
     let trimmed = s.trim();
     if !trimmed.starts_with("https://")
         || trimmed.len() <= "https://".len()
@@ -1329,7 +1315,7 @@ fn clean_https_url(s: &str) -> Option<String> {
 }
 
 /// Splits a search query into lowercase alphanumeric words, dropping common stop words (T-211).
-fn query_words(query: &str) -> Vec<String> {
+pub fn query_words(query: &str) -> Vec<String> {
     query
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -1344,6 +1330,37 @@ fn split_words(s: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(ToString::to_string)
         .collect()
+}
+
+/// The entries that match `words`, best first. Called for the catalogue and for community results.
+pub fn rank(entries: Vec<Entry>, words: &[String], limit: usize) -> Vec<Entry> {
+    let query = words.join(" ");
+    let matches: Vec<Vec<f64>> = entries.iter().map(|e| match_words(e, words)).collect();
+    // A word few entries have ("supabase") says far more than one many have ("microsoft").
+    let rarity: Vec<f64> = (0..words.len())
+        .map(|w| {
+            let having = matches.iter().filter(|m| m[w] > 0.0).count();
+            (1.0 + entries.len() as f64 / (having as f64 + 1.0)).ln()
+        })
+        .collect();
+    let mut ranked: Vec<(f64, Entry)> = entries
+        .into_iter()
+        .zip(matches)
+        .filter_map(|(e, m)| {
+            let words_score: f64 = m.iter().zip(&rarity).map(|(m, r)| m * r).sum();
+            (words_score > 0.0).then(|| (words_score * boost(&e, &query), e))
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| b.1.stars.cmp(&a.1.stars))
+            .then_with(|| a.1.id.cmp(&b.1.id))
+    });
+    // Entries that only share a common word with the query are noise next to a good match.
+    let least = ranked.first().map_or(0.0, |r| r.0 * MIN_OF_BEST);
+    ranked.retain(|r| r.0 >= least);
+    ranked.truncate(limit);
+    ranked.into_iter().map(|(_, e)| e).collect()
 }
 
 /// How well each query word matches an entry, 0 to 1, by the best place it is found (T-211).
@@ -1397,7 +1414,7 @@ fn boost(entry: &Entry, query: &str) -> f64 {
 
 /// The id without its kind and marketplace: "com.supabase/mcp", "supabase". The "io.github." that
 /// starts hundreds of ids goes too, or every one of them would match "github".
-fn id_name(entry: &Entry) -> &str {
+pub fn id_name(entry: &Entry) -> &str {
     let id = entry.id.split_once(':').map_or(&*entry.id, |(_, n)| n);
     let id = id
         .strip_prefix("io.github.")
@@ -1582,6 +1599,14 @@ fn fill_template(tmpl: &Template, resolved: &HashMap<&str, Option<String>>) -> O
     Some(out)
 }
 
+/// A plain `http` address on this PC, which only a pasted server can have (T-212).
+pub fn is_local_http(url: &str) -> bool {
+    ["http://localhost", "http://127.0.0.1"].iter().any(|h| {
+        url.strip_prefix(h)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/', '?']))
+    })
+}
+
 /// Fills a URL `Template` while enforcing scheme/host integrity: host inputs allow only
 /// `[A-Za-z0-9.-]+`, path/query inputs are percent-encoded, and the final scheme and host must
 /// match the template's authority (T-211).
@@ -1600,10 +1625,15 @@ fn fill_url_template(
             Piece::Text(t) => {
                 let mut chunk = t.as_str();
                 if !seen_scheme {
-                    let Some(rest) = chunk.strip_prefix("https://") else {
+                    let scheme = if is_local_http(chunk) {
+                        "http://"
+                    } else {
+                        "https://"
+                    };
+                    let Some(rest) = chunk.strip_prefix(scheme) else {
                         return Err("Server URL must start with https://.".into());
                     };
-                    out.push_str("https://");
+                    out.push_str(scheme);
                     seen_scheme = true;
                     chunk = rest;
                 }
@@ -1649,7 +1679,10 @@ fn fill_url_template(
         }
     }
 
-    let Some(rest) = out.strip_prefix("https://") else {
+    let Some(rest) = out
+        .strip_prefix("https://")
+        .or_else(|| out.strip_prefix("http://"))
+    else {
         return Err("Server URL must start with https://.".into());
     };
     let actual_authority = match rest.find(['/', '?', '#']) {

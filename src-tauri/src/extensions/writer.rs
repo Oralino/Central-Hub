@@ -116,6 +116,7 @@ pub fn plan(
         Change::AddMcp { tool, spec } => plan_add(roots, backups_dir, *tool, spec),
         Change::EditMcp { id, spec } => plan_edit(roots, backups_dir, id, spec),
         Change::RemoveMcp { id } => plan_remove(roots, backups_dir, id),
+        Change::UpdateMcp { id, from, to } => plan_update(roots, backups_dir, id, from, to),
         Change::InstallPlugin { tool, target } => plan_install(roots, backups_dir, *tool, target),
         Change::UninstallPlugin { id } => plan_uninstall(roots, backups_dir, id),
         Change::RestoreBackup { backup_id } => {
@@ -535,9 +536,14 @@ fn plan_set_enabled(
     let verb = if enabled { "Turn on" } else { "Turn off" };
     let done = if enabled { "Turned on" } else { "Turned off" };
     match (tool, kind) {
-        (Tool::Codex, "mcp") => {
+        (Tool::Codex, "mcp" | "plugin") => {
             let (display, original, text) = read_codex(roots)?;
-            let new = super::codextoml::set_enabled(&text, name, enabled)?;
+            let table = if kind == "mcp" {
+                "mcp_servers"
+            } else {
+                "plugins"
+            };
+            let new = super::codextoml::set_enabled(&text, table, name, enabled)?;
             Ok(codex_plan(
                 roots,
                 backups_dir,
@@ -971,6 +977,57 @@ fn plan_remove(roots: &Roots, backups_dir: &Path, id: &str) -> Result<(Plan, Act
     Ok(out)
 }
 
+/// Replaces one argument, a package with its version (T-212). The preview shows that change only.
+fn plan_update(
+    roots: &Roots,
+    backups_dir: &Path,
+    id: &str,
+    from: &str,
+    to: &str,
+) -> Result<(Plan, Action), String> {
+    let (tool, _, name) = parse_id(id)?;
+    let words = (format!("Update {name}"), format!("Updated {name} to {to}."));
+    if tool == Tool::Codex {
+        let (display, original, text) = read_codex(roots)?;
+        let new = super::codextoml::set_arg(&text, name, from, to)?;
+        let line = |kind, text: &str| super::model::DiffLine {
+            kind,
+            text: text.to_string(),
+        };
+        let diff = vec![
+            line(super::model::DiffKind::Del, from),
+            line(super::model::DiffKind::Add, to),
+        ];
+        return Ok(codex_plan(
+            roots,
+            backups_dir,
+            display,
+            original,
+            words,
+            diff,
+            new,
+            name,
+        ));
+    }
+    let (loc, doc) = locate_mcp(roots, id)?;
+    let mut v = doc.value.clone();
+    let arg = v[loc.map_key][&loc.name]["args"]
+        .as_array_mut()
+        .and_then(|a| a.iter_mut().find(|x| x.as_str() == Some(from)))
+        .ok_or_else(|| format!("{name} changed since. Rescan and try again."))?;
+    *arg = json!(to);
+    Ok(file_plan(
+        words.0,
+        tool,
+        &doc,
+        roots,
+        backups_dir,
+        &v,
+        vec![path(&[loc.map_key, &loc.name])],
+        words.1,
+    ))
+}
+
 /// Finds a program on PATH (with PATHEXT), for `claude`.
 pub(super) fn find_on_path(name: &str) -> Option<PathBuf> {
     let exts: Vec<String> = std::env::var("PATHEXT")
@@ -1005,6 +1062,7 @@ fn cli_for(roots: &Roots, tool: Tool) -> Result<PathBuf, String> {
 fn plugin_backup_files(roots: &Roots, tool: Tool) -> Vec<PathBuf> {
     let files = match tool {
         Tool::ClaudeCode => vec![roots.claude_settings(), roots.claude_installed_plugins()],
+        Tool::Codex => vec![roots.codex_config()],
         _ => vec![roots.agy_config()],
     };
     files.into_iter().filter(|p| p.is_file()).collect()
@@ -1018,16 +1076,25 @@ fn cli_plan(
     args: Vec<String>,
     message: String,
 ) -> Result<(Plan, Action), String> {
-    let program = cli_for(roots, tool)?;
     let files = plugin_backup_files(roots, tool);
-    let shown = format!(
-        "{} {}",
-        program
+    // Codex may run through node, which isn't what the owner would type.
+    let (program, name, args, typed) = if tool == Tool::Codex {
+        let c = crate::providers::openai::find_codex_program()
+            .ok_or("Couldn't find the codex command.")?;
+        let typed = args.join(" ");
+        let prefix = c.prefix.iter().map(|p| p.to_string_lossy().to_string());
+        let all: Vec<String> = prefix.chain(args).collect();
+        (c.program, "codex".to_string(), all, typed)
+    } else {
+        let program = cli_for(roots, tool)?;
+        let name = program
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default(),
-        args.join(" ")
-    );
+            .unwrap_or_default();
+        let typed = args.join(" ");
+        (program, name, args, typed)
+    };
+    let shown = format!("{name} {typed}");
     let plan = Plan {
         plan_id: String::new(),
         file_label: "File to change".into(),
@@ -1064,6 +1131,7 @@ fn plan_install(
     let args = match tool {
         Tool::ClaudeCode => vec!["plugin".into(), "install".into(), t.to_string()],
         Tool::Antigravity => vec!["plugin".into(), "install".into(), t.to_string()],
+        Tool::Codex => vec!["plugin".into(), "add".into(), t.to_string()],
         _ => return Err(read_only_msg(tool)),
     };
     cli_plan(
@@ -1078,7 +1146,7 @@ fn plan_install(
 
 fn plan_uninstall(roots: &Roots, backups_dir: &Path, id: &str) -> Result<(Plan, Action), String> {
     let (tool, kind, name) = parse_id(id)?;
-    if kind != "plugin" || !matches!(tool, Tool::ClaudeCode | Tool::Antigravity) {
+    if kind != "plugin" || tool == Tool::ClaudeAi {
         return Err(read_only_msg(tool));
     }
     let short = name.split('@').next().unwrap_or(name);
@@ -1087,7 +1155,16 @@ fn plan_uninstall(roots: &Roots, backups_dir: &Path, id: &str) -> Result<(Plan, 
         backups_dir,
         tool,
         format!("Uninstall {short}"),
-        vec!["plugin".into(), "uninstall".into(), name.to_string()],
+        vec![
+            "plugin".into(),
+            if tool == Tool::Codex {
+                "remove"
+            } else {
+                "uninstall"
+            }
+            .into(),
+            name.to_string(),
+        ],
         format!("Uninstalled {short}."),
     )
 }
@@ -1548,6 +1625,18 @@ fn kill_tree(child: &mut std::process::Child) {
 /// The address of an online server as the tool has it stored, and whether it sends headers. Called by `signin`; it never goes to
 /// the UI.
 pub(super) fn online_url(roots: &Roots, tool: Tool, name: &str) -> Result<(String, bool), String> {
+    let entry = stored_entry(roots, tool, name)?;
+    let has_headers = ["headers", "http_headers"]
+        .iter()
+        .any(|k| entry[*k].as_object().is_some_and(|h| !h.is_empty()));
+    entry_url(&entry)
+        .1
+        .map(|url| (url, has_headers))
+        .ok_or_else(|| format!("{name} runs on this PC, so it has no sign-in."))
+}
+
+/// A server as `tool` has it stored, secrets included: for use in the core only.
+pub(super) fn stored_entry(roots: &Roots, tool: Tool, name: &str) -> Result<Value, String> {
     let entry = if tool == Tool::Codex {
         let text = read_opt(&roots.codex_config())?.unwrap_or_default();
         toml::from_str::<toml::Table>(String::from_utf8_lossy(&text).trim_start_matches('\u{feff}'))
@@ -1557,13 +1646,7 @@ pub(super) fn online_url(roots: &Roots, tool: Tool, name: &str) -> Result<(Strin
     } else {
         raw_mcp_entry(roots, &format!("{}:mcp:{name}", tool.key()))?.2
     };
-    let has_headers = ["headers", "http_headers"]
-        .iter()
-        .any(|k| entry[*k].as_object().is_some_and(|h| !h.is_empty()));
-    entry_url(&entry)
-        .1
-        .map(|url| (url, has_headers))
-        .ok_or_else(|| format!("{name} runs on this PC, so it has no sign-in."))
+    Ok(entry)
 }
 
 /// The unmasked entry of an MCP server and whether it is on. Only for building a worker's

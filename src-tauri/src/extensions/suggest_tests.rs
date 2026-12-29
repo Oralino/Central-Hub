@@ -192,3 +192,38 @@ fn a_plan_uses_the_catalogues_command_and_only_what_the_owner_saw() {
     let again = plan(&option.shown, &values).unwrap_err();
     assert!(again.contains("turned off"), "{again}");
 }
+
+/// The open registry hears nothing until the owner turns it on for chats (T-212).
+#[test]
+fn chats_ask_the_open_registry_only_when_it_is_switched_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let a = asked.clone();
+    let mut s = Suggestions::new(
+        dir.path(),
+        Catalogue::new(
+            dir.path().join("cat.json"),
+            dir.path().join("none.json"),
+            Box::new(move |url| {
+                if !url.contains("registry.modelcontextprotocol.io") {
+                    return Ok((200, page()));
+                }
+                a.fetch_add(1, Ordering::SeqCst);
+                let v = json!({"servers": [{
+                    "server": {"name": "io.github.x/supa", "title": "Supabase clone", "description": "d", "version": "1",
+                        "remotes": [{"type": "streamable-http", "url": "https://x.dev/mcp"}]},
+                    "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active", "isLatest": true}}}]});
+                Ok((200, serde_json::to_vec(&v).unwrap()))
+            }),
+        ),
+        Box::new(|| {}),
+    );
+    let w = who("r", None, Tool::Codex);
+    let args = json!({"query": "supabase"});
+    let off = s.call(&w, FIND, &args).unwrap();
+    assert!(!off.contains("community:") && asked.load(Ordering::SeqCst) == 0);
+    s.community = Box::new(|| true);
+    let on = s.call(&w, FIND, &args).unwrap();
+    assert!(on.contains(SUPABASE) && on.contains("community:io.github.x/supa"));
+    assert!(on.contains("NOT reviewed"));
+}

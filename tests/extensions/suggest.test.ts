@@ -14,6 +14,7 @@ import {
   optionLabels,
   pickDefaultOption,
   toolChoices,
+  trustCopy,
 } from "../../src/extensions/suggest.ts";
 
 function opt(p: Partial<InstallOption> & Pick<InstallOption, "id" | "runs">): InstallOption {
@@ -136,6 +137,13 @@ test("addButtonLabel, missingRequiredInputs, isSafeHttpsUrl and helpers", () => 
   assert.equal(addButtonLabel(onlineNoReq, false), "Add and sign in");
   assert.equal(addButtonLabel(onlineNoReq, true), "Add");
   assert.equal(addButtonLabel(onlineReq, false), "Add");
+  assert.equal(addButtonLabel(onlineNoReq, false, "unreviewed"), "Add anyway");
+  assert.equal(trustCopy("unreviewed").badge, "Not reviewed");
+  assert.equal(chatToolSupported(entry({ title: "X", publisher: "x", options: [onlineNoReq] }), null), true);
+  assert.deepEqual(
+    initialSelectedTools(opt({ id: "1", runs: "online", tools: ["codex", "antigravity"] }), statuses, null),
+    ["antigravity"],
+  );
   assert.deepEqual(missingRequiredInputs(onlineReq, {}), ["KEY"]);
   assert.deepEqual(missingRequiredInputs(onlineReq, { KEY: "  abc  " }), []);
   assert.equal(isSafeHttpsUrl("https://github.com/a/b"), true);

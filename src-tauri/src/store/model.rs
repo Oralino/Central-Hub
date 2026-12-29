@@ -484,6 +484,9 @@ pub struct AppSettings {
     /// Chats get the two tools that find and suggest extensions (T-211).
     #[serde(default = "on")]
     pub suggest_extensions: bool,
+    /// Their searches also ask the open MCP Registry, which gets the words (T-212).
+    #[serde(default)]
+    pub community_in_chats: bool,
     /// The rules every agent follows, whatever model runs it (T-133).
     #[serde(default)]
     pub rules: RulesSettings,

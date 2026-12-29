@@ -39,6 +39,14 @@ export function useChatSuggestions(tool: Tool | null, chatId: string | null, run
   return items;
 }
 
+/** Merges newly added servers into a suggestion's existing list without duplicating by tool and changeId (T-212). */
+function mergeAdded(existing: readonly AddedServer[], added: readonly AddedServer[]): AddedServer[] {
+  const byKey = new Map<string, AddedServer>();
+  for (const a of existing) byKey.set(`${a.tool}:${a.changeId}`, a);
+  for (const a of added) byKey.set(`${a.tool}:${a.changeId}`, a);
+  return [...byKey.values()];
+}
+
 /** One extension suggestion in a chat reply. Holds the review dialog itself, outside the card's
  * states: the card already says "added" while the dialog still waits for a sign-in. */
 export function SuggestionCard({
@@ -54,10 +62,19 @@ export function SuggestionCard({
       <CardBody suggestion={suggestion} onReview={setReviewEntry} onAdded={onAdded} />
       {reviewEntry && (
         <ReviewDialog
-          suggestion={suggestion}
           entry={reviewEntry}
+          tool={suggestion.tool}
           onClose={() => setReviewEntry(null)}
-          onAdded={(text, added) => onAdded?.(text, added)}
+          onRecord={(added) => api.setSuggestion(suggestion.id, "added", mergeAdded(suggestion.added, added))}
+          onDone={(added) =>
+            onAdded?.(
+              followUpText(
+                reviewEntry.title,
+                added.map((a) => a.tool),
+              ),
+              added,
+            )
+          }
         />
       )}
     </>

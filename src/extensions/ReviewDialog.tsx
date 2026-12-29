@@ -1,8 +1,8 @@
-// Review-before-add dialog for a suggested extension (T-211). Opened from SuggestionCard;
-// lets the owner pick how it runs, which tools get it, any required inputs, inspect masked
+// Review-before-add dialog for an extension from a chat, Discover or Add your own (T-211, T-212).
+// Lets the owner pick how it runs, which tools get it, any required inputs, inspect masked
 // config diffs, and sign in online after adding.
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AddedServer, CatalogueEntry, Plan, Suggestion, Tool, ToolStatus } from "./api";
+import type { AddedServer, CatalogueEntry, Plan, Tool, ToolStatus } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
 import { DiffBlock } from "./DiffBlock";
@@ -11,8 +11,8 @@ import {
   addButtonLabel,
   chatToolSupported,
   formatToolList,
-  followUpText,
   initialSelectedTools,
+  knownValues,
   isSafeHttpsUrl,
   missingRequiredInputs,
   optionLabels,
@@ -48,26 +48,33 @@ interface PreviewEntry {
 }
 
 export default function ReviewDialog({
-  suggestion,
   entry,
+  tool,
+  initialValues,
   onClose,
-  onAdded,
+  onRecord,
+  onDone,
 }: {
-  suggestion: Suggestion;
   entry: CatalogueEntry;
+  /** The chat's tool when opened from a chat suggestion, or null from Discover / Add your own. */
+  tool: Tool | null;
+  initialValues?: Record<string, string>;
   onClose: () => void;
-  onAdded: (text: string, added: AddedServer[]) => void;
+  /** Called before and after sign-in, and on partial failure, with everything added so far in this dialog. */
+  onRecord?: (added: AddedServer[]) => Promise<void>;
+  onDone: (added: AddedServer[]) => void;
 }) {
   const openExternal = useOpenExternal();
   const phone = isPhoneApp();
-  const defaultOpt = useMemo(() => pickDefaultOption(entry, suggestion.tool), [entry, suggestion.tool]);
+  const defaultOpt = useMemo(() => pickDefaultOption(entry, tool), [entry, tool]);
   const [optionId, setOptionId] = useState<string>(defaultOpt?.id ?? "");
   const [statuses, setStatuses] = useState<ToolStatus[]>([]);
   const [selectedTools, setSelectedTools] = useState<Tool[]>(() =>
-    defaultOpt ? initialSelectedTools(defaultOpt, [], suggestion.tool) : [],
+    defaultOpt ? initialSelectedTools(defaultOpt, [], tool) : [],
   );
   const touchedToolsRef = useRef(false);
-  const [values, setValues] = useState<Record<string, string>>({});
+  const addedSoFarRef = useRef<AddedServer[]>([]);
+  const [values, setValues] = useState<Record<string, string>>(() => ({ ...initialValues }));
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [showChanges, setShowChanges] = useState(false);
   const [loadingChanges, setLoadingChanges] = useState(false);
@@ -87,7 +94,7 @@ export default function ReviewDialog({
   const choices = useMemo(() => (option ? toolChoices(option, statuses) : []), [option, statuses]);
   const optLabels = useMemo(() => optionLabels(entry.options), [entry.options]);
   const trust = trustCopy(entry.trust);
-  const chatSupported = chatToolSupported(entry, suggestion.tool);
+  const chatSupported = chatToolSupported(entry, tool);
 
   function discardPreviewPlans() {
     const current = previewPlansRef.current;
@@ -105,14 +112,14 @@ export default function ReviewDialog({
         if (!alive) return;
         setStatuses(inv.tools);
         if (!touchedToolsRef.current && option) {
-          setSelectedTools(initialSelectedTools(option, inv.tools, suggestion.tool));
+          setSelectedTools(initialSelectedTools(option, inv.tools, tool));
         }
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [option, suggestion.tool]);
+  }, [option, tool]);
 
   // Discard any unapplied preview plans and clear typed secret values on close/unmount.
   useEffect(() => {
@@ -141,7 +148,7 @@ export default function ReviewDialog({
       const nextChoices = toolChoices(nextOpt, statuses);
       const allowed = new Set(nextChoices.filter((c) => !c.disabled).map((c) => c.tool));
       const kept = selectedTools.filter((t) => allowed.has(t));
-      setSelectedTools(kept.length > 0 ? kept : initialSelectedTools(nextOpt, statuses, suggestion.tool));
+      setSelectedTools(kept.length > 0 ? kept : initialSelectedTools(nextOpt, statuses, tool));
     }
   }
 
@@ -183,7 +190,7 @@ export default function ReviewDialog({
     const created: PreviewEntry[] = [];
     try {
       for (const tool of selectedTools) {
-        const res = await api.planExtension(entry.id, option.id, tool, values, option.shown);
+        const res = await api.planExtension(entry.id, option.id, tool, knownValues(option, values), option.shown);
         created.push({ tool, plan: res.plan });
       }
       previewPlansRef.current = created;
@@ -219,7 +226,7 @@ export default function ReviewDialog({
     const planned: { tool: Tool; name: string; plan: Plan }[] = [];
     try {
       for (const tool of selectedTools) {
-        const res = await api.planExtension(entry.id, option.id, tool, values, option.shown);
+        const res = await api.planExtension(entry.id, option.id, tool, knownValues(option, values), option.shown);
         planned.push({ tool, name: res.name, plan: res.plan });
       }
     } catch (e) {
@@ -234,22 +241,24 @@ export default function ReviewDialog({
       const item = planned[i];
       try {
         const res = await api.applyChange(item.plan.planId);
-        applied.push({
+        const server: AddedServer = {
           tool: item.tool,
           title: entry.title,
           name: item.name,
           changeId: res.changeId,
           undoable: res.undoable,
           signIn: option.runs === "online" ? "needed" : "notNeeded",
-        });
+        };
+        applied.push(server);
+        addedSoFarRef.current = [...addedSoFarRef.current, server];
       } catch (e) {
         for (const rest of planned.slice(i + 1)) api.discardPlan(rest.plan.planId).catch(() => {});
-        if (applied.length > 0) {
-          await api.setSuggestion(suggestion.id, "added", [...suggestion.added, ...applied]).catch(() => {});
+        if (addedSoFarRef.current.length > 0) {
+          await onRecord?.(addedSoFarRef.current).catch(() => {});
           // Only what is left stays ticked, so trying again never adds one twice.
           setSelectedTools(planned.slice(i).map((p) => p.tool));
           setError(
-            `Added to ${formatToolList(applied.map((a) => a.tool))}, but ${TOOL_LABEL[item.tool]} failed: ${errorText(e)}`,
+            `Added to ${formatToolList(addedSoFarRef.current.map((a) => a.tool))}, but ${TOOL_LABEL[item.tool]} failed: ${errorText(e)}`,
           );
         } else {
           setError(`${TOOL_LABEL[item.tool]} failed: ${errorText(e)}`);
@@ -260,8 +269,7 @@ export default function ReviewDialog({
     }
 
     // Recorded before the sign-in, which can take minutes: closing Central then loses nothing.
-    const record = () => api.setSuggestion(suggestion.id, "added", [...suggestion.added, ...applied]);
-    await record().catch(() => {});
+    await onRecord?.(addedSoFarRef.current).catch(() => {});
 
     if (option.runs === "online" && !phone) {
       for (const server of applied) {
@@ -277,24 +285,21 @@ export default function ReviewDialog({
       setSigningInTool(null);
     }
 
-    try {
-      await record();
-    } catch (e) {
-      setError(errorText(e));
-      setBusy(false);
-      return;
+    if (onRecord) {
+      try {
+        await onRecord(addedSoFarRef.current);
+      } catch (e) {
+        setError(errorText(e));
+        setBusy(false);
+        return;
+      }
     }
 
+    const doneAdded = [...addedSoFarRef.current];
     setValues({});
     setBusy(false);
     onClose();
-    onAdded(
-      followUpText(
-        entry.title,
-        applied.map((a) => a.tool),
-      ),
-      applied,
-    );
+    onDone(doneAdded);
   }
 
   if (!option) return null;
@@ -309,7 +314,7 @@ export default function ReviewDialog({
       onClose={handleClose}
       closeDisabled={busy}
       title={`Add ${entry.title}`}
-      description={`${trust.publisherPrefix} ${entry.publisher}`}
+      description={entry.id.startsWith("own:") ? "Pasted by you" : `${trust.publisherPrefix} ${entry.publisher}`}
       size="md"
       footer={
         <>
@@ -323,12 +328,23 @@ export default function ReviewDialog({
             busy={busy}
             disabled={selectedTools.length === 0}
           >
-            {signingInTool ? "Waiting for sign-in" : busy ? "Adding" : addButtonLabel(option, phone)}
+            {signingInTool ? "Waiting for sign-in" : busy ? "Adding" : addButtonLabel(option, phone, entry.trust)}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
+        {entry.trust === "unreviewed" && (
+          <Callout tone="warning">
+            <div className="font-medium">Nobody has reviewed this one</div>
+            <div>
+              {option.runs === "online"
+                ? "It gets everything your chats send it."
+                : "It runs on this PC with the same access to files and the internet as you."}
+            </div>
+          </Callout>
+        )}
+
         {entry.options.length > 1 && (
           <div className="flex flex-col gap-1.5">
             <div className="text-[12px] text-text-secondary">How it runs</div>
@@ -346,9 +362,9 @@ export default function ReviewDialog({
 
         <div className="flex flex-col gap-2">
           <div className="text-[12px] text-text-secondary">Use it in</div>
-          {!chatSupported && (
+          {tool && !chatSupported && (
             <Callout tone="info">
-              {TOOL_LABEL[suggestion.tool]} isn't supported by this extension. You can still add it to another tool.
+              {TOOL_LABEL[tool]} isn't supported by this extension. You can still add it to another tool.
             </Callout>
           )}
           <div className="flex flex-wrap gap-x-4 gap-y-2">
@@ -376,7 +392,7 @@ export default function ReviewDialog({
           )}
         </div>
 
-        {option.runs === "local" && (
+        {option.runs === "local" && entry.trust !== "unreviewed" && (
           <Callout tone="warning">It runs on this PC with the same access to files and the internet as you.</Callout>
         )}
 
@@ -392,6 +408,9 @@ export default function ReviewDialog({
               Fixed to version {option.version}. Central doesn't update it by itself.
             </p>
           )}
+          {option.runs === "local" && !option.version && (
+            <p className="text-[11px] text-text-muted">Not fixed to a version, so it can change by itself.</p>
+          )}
           {option.runs === "online" && (
             <p className="text-[11px] text-text-muted">
               It gets what your chats send it, and what you allow when you sign in.
@@ -405,7 +424,11 @@ export default function ReviewDialog({
               const label = `${inp.label}${inp.required ? " (required)" : ""}`;
               const hint = [
                 inp.description?.replace(/[^.!?)]$/, "$&."),
-                inp.secret ? "Saved in the config of each tool you pick. The chat never shows it." : null,
+                inp.secret
+                  ? tool
+                    ? "Saved in the config of each tool you pick. The chat never shows it."
+                    : "Saved in the config of each tool you pick."
+                  : null,
               ]
                 .filter(Boolean)
                 .join(" ");
@@ -451,7 +474,8 @@ export default function ReviewDialog({
 
         {option.runs === "plugin" ? (
           <p className="text-[12px] text-text-muted">
-            Claude Code runs this command itself. Undo isn't available; uninstall it in Extensions.
+            {option.tools.map((t) => TOOL_LABEL[t]).join(", ")} runs this command itself. Undo isn't available;
+            uninstall it in Extensions.
           </p>
         ) : (
           <div className="flex flex-col gap-2">

@@ -6,10 +6,13 @@
 pub mod backups;
 pub mod catalogue;
 pub mod codextoml;
+pub mod discover;
 pub mod jsonfile;
 pub mod mask;
 pub mod model;
 pub mod moves;
+pub mod pasted;
+pub mod plugins;
 pub mod roots;
 pub mod scan;
 pub mod share;

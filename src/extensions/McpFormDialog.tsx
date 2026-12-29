@@ -22,7 +22,7 @@ const NAME_RE = /^[A-Za-z0-9_-]+$/;
 // A hidden argument shows as "••••• #N", N being its position in the stored list, so lines
 // can be moved, added or deleted without a kept value landing in the wrong place.
 const KEPT_RE = /^•••••\s*#(\d+)$/;
-const ADD_TOOLS: Tool[] = ["claudeCode", "antigravity"];
+const ADD_TOOLS: Tool[] = ["claudeCode", "codex", "antigravity"];
 
 export default function McpFormDialog({
   mode,
@@ -38,7 +38,6 @@ export default function McpFormDialog({
   const editing = mode.kind === "edit";
   const [tab, setTab] = useState<"mcp" | "plugin">("mcp");
   const [tool, setTool] = useState<Tool>("claudeCode");
-  const [toolNote, setToolNote] = useState<string | null>(null);
   const [orig, setOrig] = useState<McpForm | null>(null);
   const [loading, setLoading] = useState(editing);
   const [name, setName] = useState("");
@@ -209,30 +208,11 @@ export default function McpFormDialog({
             <span className={label}>Add to</span>
             <div className="flex flex-wrap gap-1">
               {ADD_TOOLS.map((t) => (
-                <Chip
-                  key={t}
-                  pressed={tool === t}
-                  disabled={!installed(t)}
-                  onToggle={() => {
-                    setTool(t);
-                    setToolNote(null);
-                  }}
-                >
+                <Chip key={t} pressed={tool === t} disabled={!installed(t)} onToggle={() => setTool(t)}>
                   {TOOL_LABEL[t]}
                 </Chip>
               ))}
-              {!installed("codex") && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-disabled="true"
-                  onClick={() => setToolNote("Codex is not installed on this PC, so there is nothing to add to.")}
-                >
-                  Codex (not installed)
-                </Button>
-              )}
             </div>
-            {toolNote && <p className="mt-1 text-[12px] text-text-muted">{toolNote}</p>}
           </div>
         )}
 

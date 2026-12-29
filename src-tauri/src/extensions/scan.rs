@@ -480,6 +480,7 @@ fn scan_codex(roots: &Roots, exts: &mut Vec<Extension>, warnings: &mut Vec<Strin
             return;
         }
     };
+    scan_codex_plugins(&table, &roots.display(&path), exts);
     if let Some(servers) = table.get("mcp_servers").and_then(|v| v.as_table()) {
         for (name, entry) in servers {
             let json = serde_json::to_value(entry).unwrap_or(Value::Null);
@@ -499,6 +500,34 @@ fn scan_codex(roots: &Roots, exts: &mut Vec<Extension>, warnings: &mut Vec<Strin
             e.can_reveal = true;
             exts.push(e);
         }
+    }
+}
+
+/// Codex's plugins, as its config lists them (T-212). Those that came with the app can be turned
+/// off, not removed: Codex would put them back.
+fn scan_codex_plugins(table: &toml::Table, shown: &str, exts: &mut Vec<Extension>) {
+    for (key, v) in table
+        .get("plugins")
+        .and_then(|v| v.as_table())
+        .into_iter()
+        .flatten()
+    {
+        let (name, market) = key.split_once('@').unwrap_or((key, ""));
+        let mut e = Extension::new(
+            format!("codex:plugin:{key}"),
+            name.to_string(),
+            Kind::Plugin,
+            Tool::Codex,
+            shown.to_string(),
+        );
+        e.enabled = v.get("enabled").and_then(|b| b.as_bool()).unwrap_or(true);
+        e.read_only = false;
+        e.can_toggle = true;
+        e.can_remove = !matches!(market, "openai-bundled" | "openai-primary-runtime");
+        if !e.can_remove {
+            e.description = Some("Comes with the Codex app.".into());
+        }
+        exts.push(e);
     }
 }
 

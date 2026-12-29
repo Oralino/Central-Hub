@@ -207,6 +207,12 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "plan_change"
         // The preview of a suggested extension, and what its card says. Adding is `apply_change`.
         | "plan_extension"
+        | "plan_extension_update"
+        | "browse_extensions"
+        | "refresh_extension_catalogue"
+        | "search_community_extensions"
+        | "read_pasted_extension"
+        | "list_extension_updates"
         | "list_extension_suggestions"
         | "set_extension_suggestion"
         | "discard_plan"
