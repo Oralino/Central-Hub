@@ -24,7 +24,7 @@ Without Full access, models ask for permission far too often, Gemini most of all
 - Rejected: a second model as Central's own checker (cost and delay on every command), and a list of dangerous commands (easy to get around).
 
 ## Changes
-Branch `feat/T-209-auto-permission-mode`. Commits: `e26c0b0` feat: add Auto permission mode, `134da7c` fix: ask before cd home, named drives and wildcards.
+Branch `feat/T-209-auto-permission-mode`, [PR #180](https://github.com/Oralino/Central-Hub/pull/180). Commits: `e26c0b0` feat: add Auto permission mode, `134da7c` fix: ask before cd home, named drives and wildcards.
 - `providers/`: `PermissionMode::Auto` and its flag or setting for each tool.
 - `approvals/safe.rs` (new): Central's list. `approvals/mod.rs`, `session.rs`: "Allow and switch to Auto", cards for Claude Code writers.
 - `chats/runs.rs`, `subagents/mod.rs`: Auto in chats, members follow the chat. `store/model.rs`: the Roster setting. `phone/policy.rs`.
