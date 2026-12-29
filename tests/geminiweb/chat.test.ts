@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { continuePrompt, noticeFor, READY_WAIT_MS, statusOf, type GeminiPage } from "../../src/geminiweb/chat.ts";
+import {
+  continuePrompt,
+  noticeFor,
+  READY_WAIT_MS,
+  sectionAt,
+  sectionTitle,
+  statusOf,
+  type GeminiPage,
+} from "../../src/geminiweb/chat.ts";
 
 const page = (p: Partial<GeminiPage>): GeminiPage => ({
   onGemini: true,
@@ -14,6 +22,8 @@ const page = (p: Partial<GeminiPage>): GeminiPage => ({
   replying: false,
   mode: null,
   chats: [],
+  notebooks: [],
+  path: "/app",
   ...p,
 });
 
@@ -36,6 +46,20 @@ describe("Gemini chat status", () => {
     assert.equal(statusOf(page({}), 100), "chat");
     assert.equal(statusOf(page({ signedIn: false }), 100), "loading");
     assert.equal(statusOf(page({ signedIn: false }), READY_WAIT_MS + 1), "chat");
+  });
+});
+
+describe("Gemini menu", () => {
+  it("knows which entry the page is at", () => {
+    assert.equal(sectionAt("/image"), "/image");
+    assert.equal(sectionAt("/u/1/library/x"), "/library");
+    assert.equal(sectionAt("/notebook/abc-123/more"), "/notebook/abc-123");
+    for (const p of ["/app", "/app/0123456789abcdef", "/images", null]) assert.equal(sectionAt(p), null);
+  });
+  it("names the open entry", () => {
+    assert.equal(sectionTitle("/labs", []), "Labs");
+    assert.equal(sectionTitle("/notebook/n1", [{ id: "n1", title: "Biology" }]), "Biology");
+    assert.equal(sectionTitle("/notebooks/create", []), "New notebook");
   });
 });
 

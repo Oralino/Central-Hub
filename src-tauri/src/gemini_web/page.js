@@ -154,6 +154,25 @@
     return files ? `${text}\n(sent with a file)`.trim() : text;
   }
 
+  /** Google's chat pages. Images and others have a message box too, which Central must not use. */
+  const onChats = () => /^(\/u\/\d+)?\/app(\/|$)/.test(location.pathname);
+  /** Where a link of the page leads, without the account's /u/1 in front. */
+  const linkPath = (a) => {
+    try {
+      const url = new URL(a.getAttribute("href"), "https://gemini.google.com/");
+      return url.hostname === "gemini.google.com" ? url.pathname.replace(/^\/u\/\d+/, "") : "";
+    } catch {
+      return "";
+    }
+  };
+  function notebooks() {
+    const found = new Map();
+    for (const a of all("a[href*=notebook]")) {
+      const id = (/^\/notebook\/([\w-]{8,64})$/.exec(linkPath(a)) || [])[1];
+      if (id && !(found.get(id) || {}).title) found.set(id, { id, title: words(one(".title-text", a)) || words(a) });
+    }
+    return [...found.values()].map((n) => ({ id: n.id, title: n.title || "Untitled notebook" }));
+  }
   const chatId = () => (/\/app\/([0-9a-f]{8,40})(?:$|[/?#])/.exec(location.pathname) || [])[1] || null;
   const dialog = () => {
     const open = all("mat-dialog-container").pop();
@@ -182,8 +201,10 @@
       onGemini: true,
       signedIn,
       signedOut: !signedIn && !!one('a[href*="accounts.google.com/ServiceLogin"]'),
-      ready: !!one(BOX),
+      ready: !!one(BOX) && onChats(),
       dialog: dialog(),
+      path: location.pathname,
+      notebooks: notebooks(),
       chatId: id,
       title: named ? named.title : id ? pageTitle() : null,
       messages: turns.map((t, i) =>
@@ -211,19 +232,20 @@
     read,
     /** Puts the owner's message in Google's box, in place of whatever is there. */
     type() {
-      const box = one(BOX);
+      const box = onChats() && one(BOX);
       if (!box) return { ok: false };
       box.focus();
       window.getSelection().selectAllChildren(box);
       document.execCommand(arg ? "insertText" : "delete", false, arg || undefined);
       return { ok: squash(box.textContent || "") === squash(arg || "") };
     },
-    press_send: () => ({ ok: click(SEND) }),
+    press_send: () => ({ ok: onChats() && click(SEND) }),
     /** Which chat is open and how far it is: tells whether the page took a message or changed chat. */
     count: () => ({
       onGemini: true,
       chatId: chatId(),
-      ready: !!one(BOX),
+      ready: !!one(BOX) && onChats(),
+      onChats: onChats(),
       questions: all("user-query").length,
       dialog: dialog(),
     }),
@@ -262,6 +284,11 @@
     /** The chat list exists only once Google's side menu has been open. */
     show_chats: () => ({ ok: !!one(CHAT) || click("[data-test-id=side-nav-menu-button] button") }),
     open_chat: () => ({ ok: click(`${CHAT.replace("[data-conversation-id]", "")}[data-conversation-id="c_${arg}"] a`) }),
+    open_section() {
+      const a = all("a[href]").find((l) => linkPath(l) === arg);
+      if (a) a.click();
+      return { ok: !!a };
+    },
     new_chat: () => ({ ok: click('a[href="/app"]') }),
   };
 

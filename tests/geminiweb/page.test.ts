@@ -217,4 +217,29 @@ describe("Gemini page script: the page", () => {
     assert.deepEqual(run("press_send", "", [h("div", { class: "send-button submit" }, on)]), { ok: true });
     assert.deepEqual([off.clicked, on.clicked], [0, 1]);
   });
+
+  it("never types or sends outside Google's chat pages", () => {
+    const on = h("button");
+    const send = h("div", { class: "send-button submit" }, on);
+    assert.deepEqual(run("press_send", "", [send], "/image"), { ok: false });
+    assert.deepEqual(run("type", "hi", [box], "/image"), { ok: false });
+    assert.equal(run("count", "", [box], "/image").ready, false);
+    assert.equal(run("count", "", [box], "/u/1/app").ready, true);
+    assert.equal(on.clicked, 0);
+  });
+
+  it("lists notebooks once and opens a menu entry by its link", () => {
+    const id = "00000000-1111-4222-8333-0123456789ab";
+    const library = h("a", { href: "library" }, "Library");
+    const links = [
+      h("a", { href: `/notebook/${id}` }),
+      h("a", { href: `/notebook/${id}` }, "Biology"),
+      h("a", { href: "/notebooks/create" }, "New notebook"),
+      library,
+    ];
+    assert.deepEqual(run("read", "", links).notebooks, [{ id, title: "Biology" }]);
+    assert.deepEqual(run("open_section", "/library", links), { ok: true });
+    assert.equal(library.clicked, 1);
+    assert.deepEqual(run("open_section", "/labs", links), { ok: false });
+  });
 });

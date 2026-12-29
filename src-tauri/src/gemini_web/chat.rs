@@ -107,12 +107,25 @@ async fn open(app: &AppHandle, id: Option<&str>) -> Result<Value, String> {
     Ok(failed("changed"))
 }
 
+/// Opens a page of Gemini's menu: by Google's own link, which is quicker, or by its address.
+async fn open_section(app: &AppHandle, path: &str) -> Result<Value, String> {
+    let url = super::section_url(path)?;
+    let clicked = step(app, "open_section", path).await.is_ok_and(|v| ok(&v));
+    if !clicked {
+        app.get_webview(LABEL)
+            .ok_or("The Gemini page isn't open.")?
+            .navigate(url)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(done())
+}
+
 /// Types the message, presses Send once and waits until the page shows it. If the page doesn't
 /// take it, Google's box is emptied again, so the owner's next try can't send it twice. `chat` is
 /// the chat the owner sees in Central; the message is refused when the page is at another one.
 async fn send(app: &AppHandle, text: &str, chat: Option<&str>) -> Result<Value, String> {
     let before = step(app, "count", "").await?;
-    if before["onGemini"] != true || before["chatId"].as_str() != chat {
+    if before["onChats"] != true || before["chatId"].as_str() != chat {
         return Ok(failed("moved"));
     }
     if before["dialog"].is_string() {
@@ -233,6 +246,7 @@ pub async fn gemini_web_act(
             "new_chat" => open(&app, None).await,
             "open_chat" if !valid_id(&value) => Err("That isn't a Gemini chat.".into()),
             "open_chat" => open(&app, Some(&value)).await,
+            "open_section" => open_section(&app, &value).await,
             other => Err(format!("Unknown action: {other}.")),
         }
     })
@@ -280,6 +294,7 @@ mod tests {
             "mode_pick",
             "show_chats",
             "open_chat",
+            "open_section",
             "new_chat",
         ] {
             let found = [

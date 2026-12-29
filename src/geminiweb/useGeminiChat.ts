@@ -62,10 +62,13 @@ const asked = (page: GeminiPage | null) => page?.messages?.filter((m) => m.role 
 export function useGeminiChat({
   loadedAt,
   failed,
+  parked,
   onReload,
 }: {
   loadedAt: number;
   failed: string | null;
+  /** The owner doesn't see Google's page, so its side menu may be opened to read the lists. */
+  parked: boolean;
   onReload: () => void;
 }): GeminiChat {
   const [page, setPage] = useState<GeminiPage | null>(null);
@@ -80,12 +83,24 @@ export function useGeminiChat({
   /** The chat whose first message is already here. */
   const [wholeChat, setWholeChat] = useState<string | null>(null);
   const shown = useRef("");
+  const parkedRef = useRef(parked);
+  parkedRef.current = parked;
   const listTries = useRef(0);
   const poke = useRef<() => void>(() => {});
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
   const pageRef = useRef(page);
   pageRef.current = page;
+  /** Google drops its side menu on a narrow page, so the last lists stay until it has new ones. */
+  const keepLists = useCallback((got: GeminiPage): GeminiPage => {
+    const old = pageRef.current;
+    if (!got.signedIn || !old?.signedIn) return got;
+    return {
+      ...got,
+      chats: got.chats.length ? got.chats : old.chats,
+      notebooks: got.notebooks.length ? got.notebooks : old.notebooks,
+    };
+  }, []);
   /** When the chat was last there on the page. */
   const seenAt = useRef(0);
   const openingRef = useRef(opening);
@@ -118,11 +133,11 @@ export function useGeminiChat({
         const text = JSON.stringify(got);
         if (text !== shown.current) {
           shown.current = text;
-          setPage(got);
+          setPage(keepLists(got));
         }
         last.replying = !!got.replying;
         if (got.onGemini && got.ready) last.chat = got.chatId;
-        if (got.ready && got.signedIn && !got.chats.length && listTries.current < LIST_TRIES) {
+        if (parkedRef.current && got.ready && got.signedIn && !got.chats.length && listTries.current < LIST_TRIES) {
           listTries.current++;
           void api.act("show_chats").catch(() => {});
         }
@@ -137,7 +152,7 @@ export function useGeminiChat({
       gone = true;
       clearTimeout(timer);
     };
-  }, []);
+  }, [keepLists]);
 
   const act = useCallback(async (action: GeminiAct, value?: string, chat?: string | null) => {
     setNotice(null);
@@ -164,13 +179,13 @@ export function useGeminiChat({
         const got = await api.read().catch(() => null);
         if (got) {
           shown.current = JSON.stringify(got);
-          setPage(got);
+          setPage(keepLists(got));
         }
       }
       setPending(null);
       return done.ok;
     },
-    [act],
+    [act, keepLists],
   );
 
   const goTo = useCallback(
@@ -200,6 +215,15 @@ export function useGeminiChat({
     });
   }, [act]);
   const newChat = useCallback(() => goTo(null), [goTo]);
+  // `last.chat` keeps its value on Google's other pages, which have no chat.
+  const backToChat = useCallback(() => goTo(last.chat), [goTo]);
+  const openSection = useCallback(
+    (path: string) => {
+      setOpening(null);
+      void act("open_section", path);
+    },
+    [act],
+  );
   const setMode = useCallback((id: string) => void act("set_mode", id), [act]);
 
   // Shown until the page itself is at the clicked chat.
@@ -212,7 +236,13 @@ export function useGeminiChat({
   const dialog = page?.dialog ?? null;
   const asks = dialog && dialog !== dismissed ? `Google's page says: ${dialog.replace(/\n+/g, " ")}` : null;
 
-  const status = failed ? "error" : statusOf(page, now - Math.max(loadedAt, seenAt.current), seenAt.current > loadedAt);
+  // Between two chats there is nothing to show yet; an empty new chat would be the wrong thing.
+  const between = !!opening?.id && chatId !== opening.id && !page?.messages?.length;
+  const status = failed
+    ? "error"
+    : between
+      ? "loading"
+      : statusOf(page, now - Math.max(loadedAt, seenAt.current), seenAt.current > loadedAt);
 
   return useMemo<GeminiChat>(
     () => ({
@@ -229,6 +259,9 @@ export function useGeminiChat({
       chatId: at,
       title: opening?.id ? (page?.chats?.find((c) => c.id === opening.id)?.title ?? null) : (page?.title ?? null),
       chats: page?.chats ?? [],
+      notebooks: page?.notebooks ?? [],
+      signedIn: !!page?.signedIn,
+      path: page?.path ?? null,
       mode: page?.mode ?? null,
       modes,
       loadModes,
@@ -241,6 +274,8 @@ export function useGeminiChat({
       loadOlder,
       newChat,
       openChat: goTo,
+      backToChat,
+      openSection,
       reload: onReload,
     }),
     [
@@ -265,6 +300,8 @@ export function useGeminiChat({
       loadOlder,
       newChat,
       goTo,
+      backToChat,
+      openSection,
       onReload,
     ],
   );

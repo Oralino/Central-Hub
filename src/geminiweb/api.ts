@@ -21,7 +21,7 @@ export interface GeminiWebState {
 export type GeminiWebAction = "back" | "forward" | "reload" | "new_chat" | "sign_in";
 
 export type GeminiAct =
-  "send" | "stop" | "retry" | "older" | "modes" | "set_mode" | "show_chats" | "new_chat" | "open_chat";
+  "send" | "stop" | "retry" | "older" | "modes" | "set_mode" | "show_chats" | "new_chat" | "open_chat" | "open_section";
 
 export interface GeminiActResult {
   ok: boolean;

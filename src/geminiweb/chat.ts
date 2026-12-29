@@ -1,6 +1,50 @@
 // What Central's own Gemini chat shows and can do (T-210). `useGeminiChat` fills it from Google's
 // hidden page; `GeminiChatScreen` draws it. Pure types and helpers, tested in tests/geminiweb/.
 
+import type { IconName } from "../ui/icons";
+
+/** Google's own pages in Gemini's menu. src-tauri/src/gemini_web/mod.rs allows the same paths. */
+export interface GeminiSection {
+  path: string;
+  label: string;
+  icon: IconName;
+}
+export const SEARCH = "/search";
+export const SECTIONS: GeminiSection[] = [
+  { path: SEARCH, label: "Search chats", icon: "search" },
+  { path: "/agent", label: "Agent", icon: "robot" },
+  { path: "/library", label: "Library", icon: "layers" },
+  { path: "/image", label: "Images", icon: "image" },
+  { path: "/scheduled", label: "Scheduled", icon: "clock" },
+  { path: "/students", label: "Students", icon: "document" },
+];
+/** What Google keeps under More. */
+export const MORE_SECTIONS: GeminiSection[] = [
+  { path: "/customize", label: "Customize", icon: "settings" },
+  { path: "/videos", label: "Videos", icon: "play" },
+  { path: "/labs", label: "Labs", icon: "bolt" },
+];
+export const notebookPath = (id: string) => (id === "create" ? "/notebooks/create" : `/notebook/${id}`);
+
+/** The heading over an open section. */
+export function sectionTitle(path: string, notebooks: GeminiChatRow[]): string {
+  if (path === notebookPath("create")) return "New notebook";
+  return (
+    [...SECTIONS, ...MORE_SECTIONS].find((s) => s.path === path)?.label ??
+    notebooks.find((n) => notebookPath(n.id) === path)?.title ??
+    "Notebook"
+  );
+}
+
+/** The menu entry for the page's address, or null when it isn't one (a chat, for example). */
+export function sectionAt(path: string | null): string | null {
+  const clean = (path ?? "").replace(/^\/u\/\d+/, "");
+  const fixed = [...SECTIONS, ...MORE_SECTIONS].find((s) => clean === s.path || clean.startsWith(`${s.path}/`));
+  if (fixed) return fixed.path;
+  if (clean === notebookPath("create")) return clean;
+  return /^\/notebook\/[\w-]+/.exec(clean)?.[0] ?? null;
+}
+
 export interface GeminiMessage {
   role: "user" | "gemini";
   /** Markdown for Gemini's replies, plain text for the owner's messages. */
@@ -39,6 +83,9 @@ export interface GeminiPage {
   /** The picked mode's label, such as "Auto". */
   mode: string | null;
   chats: GeminiChatRow[];
+  notebooks: GeminiChatRow[];
+  /** The page's address without the site, such as "/image". */
+  path: string;
 }
 
 /** loading: Google's page is starting. signed_out: the owner has to sign in. changed: Central can't
@@ -59,6 +106,9 @@ export interface GeminiChat {
   chatId: string | null;
   title: string | null;
   chats: GeminiChatRow[];
+  notebooks: GeminiChatRow[];
+  signedIn: boolean;
+  path: string | null;
   mode: string | null;
   /** Null until `loadModes` answered. */
   modes: GeminiMode[] | null;
@@ -75,6 +125,9 @@ export interface GeminiChat {
   loadOlder: () => void;
   newChat: () => void;
   openChat: (id: string) => void;
+  /** Back to the chat that was open before one of Google's sections. */
+  backToChat: () => void;
+  openSection: (path: string) => void;
   /** Reads the page again after "changed" or "error". */
   reload: () => void;
 }

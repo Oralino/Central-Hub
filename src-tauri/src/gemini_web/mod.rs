@@ -144,6 +144,34 @@ fn chat_url(id: Option<&str>) -> Result<Url, String> {
     Url::parse(&format!("{APP_URL}/{id}")).map_err(|e| e.to_string())
 }
 
+/// Google's own pages that Central's Gemini menu opens (`SECTIONS` in `src/geminiweb/chat.ts`).
+const SECTIONS: &[&str] = &[
+    "/search",
+    "/agent",
+    "/library",
+    "/image",
+    "/scheduled",
+    "/students",
+    "/customize",
+    "/videos",
+    "/labs",
+    "/notebooks/create",
+];
+
+/// The address of one of those pages or of a notebook. Refuses every other path.
+fn section_url(path: &str) -> Result<Url, String> {
+    let notebook = path.strip_prefix("/notebook/").is_some_and(|id| {
+        (8..=64).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    });
+    if !notebook && !SECTIONS.contains(&path) {
+        return Err("That isn't a page of Gemini's menu.".into());
+    }
+    Url::parse(&format!("https://gemini.google.com{path}")).map_err(|e| e.to_string())
+}
+
 /// Google's chat ids: 8 to 40 lowercase hex digits.
 fn valid_id(id: &str) -> bool {
     (8..=40).contains(&id.len())
@@ -358,6 +386,29 @@ mod tests {
             assert!(chat_url(Some(bad)).is_err(), "{bad}");
         }
         assert!(host_allowed(&sign_in_url()));
+    }
+
+    #[test]
+    fn only_the_menus_pages_can_be_opened() {
+        for good in SECTIONS
+            .iter()
+            .chain(&["/notebook/00000000-1111-4222-8333-0123456789ab"])
+        {
+            assert!(host_allowed(&section_url(good).unwrap()), "{good}");
+        }
+        for bad in [
+            "",
+            "/",
+            "/app",
+            "/images",
+            "/image/../app",
+            "//evil.com",
+            "/notebook/",
+            "/notebook/a/../../x",
+            ".evil.com",
+        ] {
+            assert!(section_url(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

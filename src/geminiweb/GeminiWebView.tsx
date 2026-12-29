@@ -3,12 +3,13 @@
 // the window while Central's chat shows, and laid over the body when the owner asks for it or signs
 // in. This component owns that switch, the page's toolbar and its place; useGeminiChat reads it.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Callout, Icon } from "../ui";
+import { Badge, Button, Callout, Icon } from "../ui";
 import type { ChatSeed } from "../claudeweb/seed";
 import { useOpenExternal } from "../lib/useOpenExternal";
 import { geminiWebApi as api, type WebRect } from "./api";
-import { continuePrompt } from "./chat";
+import { continuePrompt, SEARCH, sectionAt, sectionTitle } from "./chat";
 import GeminiChatScreen from "./GeminiChatScreen";
+import { GeminiPanel, GeminiPanelMenu } from "./GeminiPanel";
 import { displayGeminiUrl, isGeminiLogin, isGoogleSignInRejected } from "./urls";
 import { geminiVisit, lastGeminiChat, leaveGemini, stayOnGemini, useGeminiChat } from "./useGeminiChat";
 
@@ -31,6 +32,8 @@ export default function GeminiWebView({ onStart }: { onStart: (seed: Omit<ChatSe
   const [covered, setCovered] = useState(false);
   /** Google's page instead of Central's chat: asked for, or just to sign in. */
   const [showing, setShowing] = useState<"chat" | "page" | "sign_in">("chat");
+  /** The menu entry that is open on Google's page; null for the page as it is. */
+  const [section, setSection] = useState<string | null>(null);
   const [draft, setDraft] = useState(keptDraft);
   useEffect(() => {
     keptDraft = draft;
@@ -53,7 +56,7 @@ export default function GeminiWebView({ onStart }: { onStart: (seed: Omit<ChatSe
       });
     }
   }, []);
-  const gemini = useGeminiChat({ loadedAt, failed, onReload: reload });
+  const gemini = useGeminiChat({ loadedAt, failed, parked: !onPage, onReload: reload });
 
   const rect = useCallback((): WebRect | null => {
     const r = host.current?.getBoundingClientRect();
@@ -139,7 +142,36 @@ export default function GeminiWebView({ onStart }: { onStart: (seed: Omit<ChatSe
     };
   }, [inTauri]);
 
+  const openSection = (path: string) => {
+    gemini.clearNotice();
+    setSection(path);
+    setShowing("page");
+    gemini.openSection(path);
+  };
+  /** Central's own chat again; Google's page needs a moment to get back to it. */
+  const toChat = (go: () => void) => {
+    if (onPage) setLoadedAt(Date.now());
+    setSection(null);
+    setShowing("chat");
+    go();
+  };
+  // The owner also moves around on Google's page itself: the menu follows. A chat picked in Google's
+  // search opens in Central; other sections keep Google's page, whose results Central may not draw.
+  const { path } = gemini;
+  const sectionRef = useRef(section);
+  sectionRef.current = section;
+  useEffect(() => {
+    if (!sectionRef.current || !path) return;
+    const at = sectionAt(path);
+    if (at) setSection(at);
+    else if (sectionRef.current === SEARCH && /\/app\/[0-9a-f]{8,}/.test(path)) {
+      setSection(null);
+      setShowing("chat");
+    }
+  }, [path]);
+
   const signIn = () => {
+    setSection(null);
     signingIn.current = false;
     setShowing("sign_in");
     void api.go("sign_in").catch((e) => setFailed(String(e)));
@@ -158,64 +190,100 @@ export default function GeminiWebView({ onStart }: { onStart: (seed: Omit<ChatSe
     );
   }
 
-  if (!onPage) {
-    return (
-      <GeminiChatScreen
-        gemini={gemini}
-        draft={draft}
-        onDraftChange={setDraft}
-        onShowPage={() => {
-          gemini.clearNotice();
-          setShowing("page");
-        }}
-        onSignIn={signIn}
-        onOpenInBrowser={openInBrowser}
-        onContinue={onContinue}
-      />
-    );
-  }
+  const panel = {
+    gemini,
+    section,
+    onOpenSection: openSection,
+    onOpenChat: (id: string) => toChat(() => gemini.openChat(id)),
+    onNewChat: () => toChat(gemini.newChat),
+  };
+  const withPanel = gemini.signedIn && showing !== "sign_in";
+  const menu = withPanel ? <GeminiPanelMenu {...panel} /> : null;
 
-  return (
-    <section className="flex min-h-0 min-w-0 flex-col" aria-label="Gemini">
-      <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line px-3">
-        <Button size="sm" icon="chat" onClick={() => setShowing("chat")}>
-          Back to Central&apos;s chat
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon="arrow-left"
-          aria-label="Back"
-          onClick={() => void api.go("back")}
-        />
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon="arrow-right"
-          aria-label="Forward"
-          onClick={() => void api.go("forward")}
-        />
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon="refresh"
-          aria-label="Reload"
-          onClick={() => void api.go("reload")}
-        />
-        <div className="mx-1 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-surface-sunk px-3 font-mono text-xs text-text-secondary">
-          <Icon name="sparkle" size={13} className="shrink-0" />
-          <span className="truncate">{displayGeminiUrl(state.url)}</span>
+  const chat = (
+    <GeminiChatScreen
+      gemini={gemini}
+      menu={menu}
+      draft={draft}
+      onDraftChange={setDraft}
+      onShowPage={() => {
+        gemini.clearNotice();
+        setShowing("page");
+      }}
+      onSignIn={signIn}
+      onOpenInBrowser={openInBrowser}
+      onContinue={onContinue}
+    />
+  );
+
+  const sectionHeader = section && (
+    <header className="flex h-13 shrink-0 items-center gap-2.5 border-b border-line px-5">
+      <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
+        icon="arrow-left"
+        aria-label="Back to Central's chat"
+        tooltip="Back to Central's chat"
+        onClick={() => toChat(gemini.backToChat)}
+      />
+      <h1 className="min-w-0 truncate text-[15px] font-semibold text-text">
+        {sectionTitle(section, gemini.notebooks)}
+      </h1>
+      <span className="hidden shrink-0 @4xl:block">
+        <Badge icon="sparkle">Google&apos;s page</Badge>
+      </span>
+      <div className="flex-1" />
+      {menu}
+      <Button size="sm" icon="external" onClick={openInBrowser}>
+        Open in browser
+      </Button>
+    </header>
+  );
+
+  const page = (
+    <>
+      {sectionHeader || (
+        <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line px-3">
+          <Button size="sm" icon="chat" onClick={() => toChat(sectionAt(path) ? gemini.backToChat : () => {})}>
+            Back to Central&apos;s chat
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon="arrow-left"
+            aria-label="Back"
+            onClick={() => void api.go("back")}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon="arrow-right"
+            aria-label="Forward"
+            onClick={() => void api.go("forward")}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon="refresh"
+            aria-label="Reload"
+            onClick={() => void api.go("reload")}
+          />
+          <div className="mx-1 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-surface-sunk px-3 font-mono text-xs text-text-secondary">
+            <Icon name="sparkle" size={13} className="shrink-0" />
+            <span className="truncate">{displayGeminiUrl(state.url)}</span>
+          </div>
+          <Button variant="ghost" size="sm" icon="plus" onClick={() => void api.go("new_chat")}>
+            New chat
+          </Button>
+          <Button size="sm" icon="external" onClick={openInBrowser}>
+            Open in browser
+          </Button>
         </div>
-        <Button variant="ghost" size="sm" icon="plus" onClick={() => void api.go("new_chat")}>
-          New chat
-        </Button>
-        <Button size="sm" icon="external" onClick={openInBrowser}>
-          Open in browser
-        </Button>
-      </div>
+      )}
       <div ref={host} className="relative min-h-0 flex-1">
         {failed && (
           <div className="p-6">
@@ -242,6 +310,14 @@ export default function GeminiWebView({ onStart }: { onStart: (seed: Omit<ChatSe
           </div>
         )}
       </div>
+    </>
+  );
+
+  return (
+    // The menu folds into the header by this view's own width, since the sidebar can be resized.
+    <section aria-label="Gemini" className="@container flex min-h-0 min-w-0 bg-bg">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{onPage ? page : chat}</div>
+      {withPanel && <GeminiPanel {...panel} />}
     </section>
   );
 }
