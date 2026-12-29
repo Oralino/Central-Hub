@@ -16,17 +16,33 @@ use tauri_plugin_opener::OpenerExt;
 const LABEL: &str = "gemini-web";
 const APP_URL: &str = "https://gemini.google.com/app";
 
-/// Sites the page may stay on: Gemini itself plus Google's sign-in, consent and account hosts.
-/// Everything else opens in the owner's default browser.
+/// Sites the page may stay on: Gemini itself plus Google's sign-in, consent, onboarding and
+/// account hosts. Everything else opens in the owner's default browser.
 const HOSTS: &[&str] = &[
     "gemini.google.com",
     "accounts.google.com",
     "accounts.youtube.com",
     "myaccount.google.com",
+    "myactivity.google.com",
     "consent.google.com",
     "gds.google.com",
     "ogs.google.com",
+    "one.google.com",
+    "apis.google.com",
+    "id.google.com",
     "googleusercontent.com",
+];
+
+/// Auth/session redirect prefixes on `google.com` / `www.google.com` that Google's post-login
+/// flow ("Skip" / cookie sync) bounces through before returning to `gemini.google.com`.
+/// Regular Google pages (`/search`, `/url`, etc.) stay outside and open in the default browser.
+const GOOGLE_AUTH_PATHS: &[&str] = &[
+    "/accounts",
+    "/checkcookie",
+    "/setsid",
+    "/servicelogin",
+    "/signin",
+    "/o/oauth2",
 ];
 
 fn app_url() -> Url {
@@ -59,9 +75,19 @@ pub(crate) fn host_allowed(u: &Url) -> bool {
     let Some(host) = u.host_str() else {
         return false;
     };
-    HOSTS
+    if HOSTS
         .iter()
         .any(|d| host == *d || host.strip_suffix(d).is_some_and(|p| p.ends_with('.')))
+    {
+        return true;
+    }
+    if matches!(host, "google.com" | "www.google.com") {
+        let path = u.path().to_ascii_lowercase();
+        return GOOGLE_AUTH_PATHS
+            .iter()
+            .any(|p| path == *p || path.strip_prefix(p).is_some_and(|r| r.starts_with('/')));
+    }
+    false
 }
 
 /// Sends a link the page may not load to the owner's default browser (http and https only).
@@ -259,6 +285,12 @@ mod tests {
         assert!(ok("https://accounts.youtube.com/accounts/SetSID"));
         assert!(ok("https://myaccount.google.com/"));
         assert!(ok("https://consent.google.com/m"));
+        assert!(ok("https://one.google.com/explore-plan/gemini-advanced"));
+        assert!(ok("https://apis.google.com/js/api.js"));
+        assert!(ok("https://www.google.com/accounts/SetSID?ssdc=1"));
+        assert!(ok(
+            "https://www.google.com/CheckCookie?continue=https://gemini.google.com/app"
+        ));
         assert!(ok("https://lh3.googleusercontent.com/a/avatar"));
         assert!(ok("about:blank"));
     }
@@ -268,6 +300,10 @@ mod tests {
         assert!(!ok("https://evilgemini.google.com/"));
         assert!(!ok("https://gemini.google.com.evil.com/"));
         assert!(!ok("https://evilaccounts.google.com/"));
+        assert!(!ok("https://www.google.com/search?q=central"));
+        assert!(!ok("https://www.google.com/url?q=https://example.com"));
+        assert!(!ok("https://www.google.com/checkcookieevil"));
+        assert!(!ok("https://www.google.com/signin-evil"));
         assert!(!ok("http://gemini.google.com/app"));
         assert!(!ok("https://example.com/"));
         assert!(!ok("file:///C:/Windows/win.ini"));
