@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-211 Find and add extensions from any chat](tickets/in-progress/T-211-find-extensions.md): ask a chat for what you need, approve its suggestion, and use it from the next message; phase 1 is being built
 - [T-210 Embedded Gemini web view in the sidebar](tickets/in-progress/T-210-gemini-web.md): isolated `gemini.google.com` web view under "From Google" so consumer Gemini quota can be used inside Central
 - [T-209 Auto permission mode, the default for every chat](tickets/in-progress/T-209-auto-permission-mode.md): safe work runs without asking, and the team follows the chat
 - [T-207 The agent's messages move into the steps while a reply runs](tickets/in-progress/T-207-messages-stay-put.md): messages keep their place, with one line of work between them
