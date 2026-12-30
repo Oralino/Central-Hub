@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.18](https://github.com/Oralino/Central-Hub/compare/v0.1.17...v0.1.18) (2026-12-29)
+
+
+### Features
+
+* discover extensions, community search and updates (T-212) ([b7db142](https://github.com/Oralino/Central-Hub/commit/b7db1421a756af724b1451a70b22ec63c47ae94e))
+* discover extensions, community search and updates (T-212) ([089749e](https://github.com/Oralino/Central-Hub/commit/089749e7ff11a742058edd8803fd8e0643b32af1))
+* find and add extensions from any chat (T-211) ([223bd7b](https://github.com/Oralino/Central-Hub/commit/223bd7bc2becf30c6c15608309193173ff3f2d13))
+* find and add extensions from any chat (T-211) ([90e8eb2](https://github.com/Oralino/Central-Hub/commit/90e8eb262d6e3e2348f225291496088fecc40c34))
+
+
+### Bug Fixes
+
+* ask for a plugin's sign-in before the chat goes on (T-214) ([c763b73](https://github.com/Oralino/Central-Hub/commit/c763b736794fe1c7e1d198522cf69d80f94687f1))
+* keep typed commands exact on a phone, and tidy the extension screens there (T-214) ([6c0a94b](https://github.com/Oralino/Central-Hub/commit/6c0a94bead69c3e9f756d4abe77150a7402349b9))
+* skip a sign-in Claude Code still has, and say when Codex can't load a plugin's server (T-214) ([0113a12](https://github.com/Oralino/Central-Hub/commit/0113a124c1d837f408112ce80ee04474168fe35a))
+* start a new server once so its first download is done (T-212) ([3e5facd](https://github.com/Oralino/Central-Hub/commit/3e5facd5a4bdef651dbc2f667c6b5d16963672b0))
+
 ## [0.1.17](https://github.com/Oralino/Central-Hub/compare/v0.1.16...v0.1.17) (2026-12-29)
 
 
