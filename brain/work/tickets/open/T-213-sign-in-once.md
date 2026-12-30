@@ -6,7 +6,7 @@
 - **GitHub Issue:** -
 
 ## Summary
-Phase 3 of [T-211](../in-progress/T-211-find-extensions.md). Today three tools mean three sign-ins for one online MCP server, and Antigravity's can't be started from Central. The goal: Central signs in itself, keeps the sign-in in Windows Credential Manager, and every chat can use the server.
+Phase 3 of [T-211](../done/T-211-find-extensions.md). Today three tools mean three sign-ins for one online MCP server, and Antigravity's can't be started from Central. The goal: Central signs in itself, keeps the sign-in in Windows Credential Manager, and every chat can use the server.
 
 Mockup: [sign-in-once-proposal.html](../../../design/mockups/sign-in-once-proposal.html) ([picture](../../../design/mockups/sign-in-once-proposal.png)).
 

@@ -1,8 +1,8 @@
 # T-212: Discover extensions in the Extensions tab
 
 - **Type:** feature
-- **Status:** in progress (approved by the owner 2026-12-29 as phase 2 of [T-211](T-211-find-extensions.md); built and tested, waiting for its pull request)
-- **Opened:** 2026-12-29, **Closed:** -
+- **Status:** done (phase 2 of [T-211](T-211-find-extensions.md))
+- **Opened:** 2026-12-29, **Closed:** 2026-12-29
 - **GitHub Issue:** -
 
 ## Summary
@@ -36,6 +36,8 @@ Discover works in the phone's Extensions screen (checked at 360 px in the browse
 - The Backups dialog doesn't list Codex's backups yet.
 
 ## Changes
+Pull request [#183](https://github.com/Oralino/Central-Hub/pull/183). Commits: `961c481` ticket, `089749e` Discover, community search and updates, `3e5facd` start a new server once.
+
 Branch `feat/T-212-discover`, on top of T-211. New: `src-tauri/src/extensions/{discover,pasted,plugins}.rs`, `src/extensions/{DiscoverView,AddOwnDialog,SignInNotes}.tsx`, `src/extensions/discover.ts`. Changed: the catalogue, the Codex and config writers, the scanner, the review dialog, the Extensions tab, Settings, the phone policy. Gemini Neon wrote the screens; the lead wrote the Rust side and revised the screens.
 
 ## Verification (2026-12-29)

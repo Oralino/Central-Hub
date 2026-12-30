@@ -1,8 +1,8 @@
 # T-214: A plugin that needs a sign-in is treated as ready
 
 - **Type:** bug
-- **Status:** in progress (fixed and tested, in [#183](https://github.com/Oralino/Central-Hub/pull/183) with T-212)
-- **Opened:** 2026-12-29, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-29, **Closed:** 2026-12-29
 - **GitHub Issue:** -
 
 ## Summary
@@ -38,6 +38,8 @@ Asking whether a sign-in is needed is allowed; signing in stays on the PC, as fo
 - For Codex, only plugins from its official list are checked.
 
 ## Changes
+Pull request [#183](https://github.com/Oralino/Central-Hub/pull/183), with T-212. Commits: `dff435e` test results and ticket, `c763b73` ask for the sign-in, `0113a12` skip one Claude Code still has, `d6a8651` phone test, `6c0a94b` phone fixes.
+
 Branch `feat/T-212-discover`. New: `src-tauri/src/extensions/plugin_signin.rs`. Changed: `signin.rs`, `plugins.rs`, the phone policy, `ReviewDialog.tsx`, `SuggestionCard.tsx`, `SignInNotes.tsx`, `suggest.ts`, `api.ts`, the browser mock.
 
 ## Verification (2026-12-29)
