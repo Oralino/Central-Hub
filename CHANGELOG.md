@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.19](https://github.com/Oralino/Central-Hub/compare/v0.1.18...v0.1.19) (2026-12-31)
+
+
+### Bug Fixes
+
+* keep a chat's model, level and steered messages (T-215, T-216) ([dc8a885](https://github.com/Oralino/Central-Hub/commit/dc8a885f63b0e5aa15ea827d1401d7904062f9c0))
+* keep a chat's model, level, steered messages and reply times (T-215, T-216, T-217) ([69062f1](https://github.com/Oralino/Central-Hub/commit/69062f1370c72061a70ba746894cd6a7f7e2e4f8))
+* keep the level in Codex chats and each reply's own time (T-215, T-217) ([1fa0dc3](https://github.com/Oralino/Central-Hub/commit/1fa0dc3693888b141d7b6a4997c51356d0ffba4a))
+* save how long each reply took, so it survives a restart (T-217) ([b9bef3a](https://github.com/Oralino/Central-Hub/commit/b9bef3a05a67debab5912f66576e836e5e317a85))
+
 ## [0.1.18](https://github.com/Oralino/Central-Hub/compare/v0.1.17...v0.1.18) (2026-12-29)
 
 
