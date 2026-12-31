@@ -413,8 +413,9 @@ pub fn read_transcript_full(path: &Path) -> std::io::Result<(Vec<Message>, Optio
     read_inner(path, None).map(|(m, _, model)| (m, model))
 }
 
-/// The thinking level the chat's last turn ran at, from its `turn_context` line (T-215). Called by
-/// `ChatsState::effort_of`.
+/// The last thinking level the chat was given, from its `turn_context` lines (T-215). A turn that was
+/// given none has no `effort` there and ran on the model's default, so the one before it is what was
+/// picked. Called by `ChatsState::effort_of` and `runs::plan_run`.
 pub fn last_effort(path: &Path) -> Option<Effort> {
     super::claude::last_in_lines(path, |raw| {
         if !contains(raw, b"turn_context") {

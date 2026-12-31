@@ -1049,9 +1049,9 @@ pub fn plan_run(
                         .into(),
                 );
             };
-            // No model or effort on a reply: Codex keeps the ones the chat was saved with; the
-            // last turn's model labels the reply until the thread reports its own. The
-            // session's running total is taken off what the turn ends with.
+            // The chat's own model and level go with every reply: a turn that names a model but no
+            // level runs on that model's default one (T-215). The session's running total is taken
+            // off what the turn ends with.
             let (model, baseline) = super::codex::resume_state(&session);
             let model = Some(model.as_str()).filter(|m| !m.is_empty());
             codex_run(
@@ -1060,7 +1060,7 @@ pub fn plan_run(
                 cwd,
                 prompt,
                 model,
-                None,
+                super::codex::last_effort(&session),
                 mode,
                 Some((&chat.id, baseline)),
             )

@@ -2231,3 +2231,26 @@ fn a_chat_keeps_the_level_it_runs_at() {
     state.backends.set("ran", local).unwrap();
     assert_eq!(level("ran"), None);
 }
+
+#[test]
+fn a_codex_turn_without_a_level_does_not_hide_the_picked_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let turn = |effort: serde_json::Value| {
+        serde_json::json!({"type":"turn_context","payload":{"model":"gpt-6-luna","effort":effort}})
+            .to_string()
+    };
+    let p = dir.path().join("rollout.jsonl");
+    let lines = [
+        turn("medium".into()),
+        turn("low".into()),
+        turn(serde_json::Value::Null),
+    ];
+    fs::write(&p, lines.join("\n")).unwrap();
+    assert_eq!(super::codex::last_effort(&p), Some(Effort::Low));
+    fs::write(&p, turn("minimal".into())).unwrap();
+    assert_eq!(
+        super::codex::last_effort(&p),
+        None,
+        "not a level Central offers"
+    );
+}

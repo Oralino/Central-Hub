@@ -30,4 +30,4 @@ Branch `fix/T-215-keep-model-and-steers` (with T-215): `src-tauri/src/chats/clau
 - `a_message_steered_into_a_reply_stays_in_the_history` covers text and block prompts, the CLI's own notices, other origins, and the unchanged count.
 - Checks and review: see T-215.
 
-Not tested: steering in Codex and Antigravity chats.
+- Codex, Antigravity and the phone view (see T-215): a message steered in between two commands was followed and stayed in its place after the reply.

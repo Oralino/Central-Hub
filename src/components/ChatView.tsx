@@ -331,10 +331,15 @@ export default function ChatView({
     const lists = newChat.catalog;
     return tool === "claudeCode" ? lists?.claude : tool === "antigravity" ? lists?.antigravity : lists?.codex;
   };
-  // Until the history is read, a chat just started shows what was picked, by its name in the menu (T-215).
-  const pendingName =
-    chat?.pendingModel && (matchModel(listedModels(chat.tool) ?? [], chat.pendingModel)?.label ?? chat.pendingModel);
-  const activeModelLabel = chat ? (transcript?.modelLabel ?? chat.via ?? (pendingName || TOOL_NAME[chat.tool])) : "";
+  /** A model's name in the menu; undefined until the catalog is read, or for a model it doesn't list. */
+  const listedName = (tool: ChatTool, model: string | null | undefined) =>
+    model ? matchModel(listedModels(tool) ?? [], model)?.label : undefined;
+  // Until the history is read, a chat just started shows what was picked, by its name in the menu
+  // (T-215). Codex's history names a model only by its id.
+  const savedName =
+    (transcript?.tool === "codex" ? listedName("codex", transcript.model) : null) ?? transcript?.modelLabel;
+  const pendingName = chat && (listedName(chat.tool, chat.pendingModel) ?? chat.pendingModel);
+  const activeModelLabel = chat ? (savedName ?? chat.via ?? (pendingName || TOOL_NAME[chat.tool])) : "";
   const activeEffort: Effort | null = chat ? (transcript?.effort ?? chat.pendingEffort ?? null) : null;
 
   // T-039 / T-046: report the active/pending Local · API model to App for "This computer".

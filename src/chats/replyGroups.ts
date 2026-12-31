@@ -65,8 +65,9 @@ const emptyTurn = (): Turn => ({ pieces: [], worked: null, notes: [] });
 
 /**
  * `messages` is the saved history, `items` the live items of this session, `running` whether a
- * reply is in progress. Live items that start with no user message of their own (the "worked"
- * item kept after a history reload) join the last reply of the history. `firstKey` numbers the
+ * reply is in progress. Live items that start with no user message of their own join the last reply
+ * of the history, except the "worked" items kept after a history reload: `placeWorked` puts those
+ * under the reply they timed (T-217). `firstKey` numbers the
  * first block: it goes down when older messages are loaded above (T-185), so the blocks already
  * shown keep their keys and their opened lines.
  */
@@ -78,18 +79,34 @@ export function groupReplies(
 ): Block[] {
   const blocks: Block[] = [];
   let turn: Turn | null = null;
+  // The history's replies and when the message before each was sent, for the times kept from before.
+  const saved: SavedReply[] = [];
+  let sentAt: number | undefined;
+  let inHistory = true;
   const flush = (isLast: boolean) => {
     if (!turn) return;
     const t = turn;
     turn = null;
     if (!t.pieces.length && !t.worked && !t.notes.length && !(isLast && running)) return;
-    blocks.push(replyBlock(`r${firstKey + blocks.length}`, t, isLast && running));
+    const block = replyBlock(`r${firstKey + blocks.length}`, t, isLast && running);
+    blocks.push(block);
+    const from = saved.find((s) => s.turn === t);
+    if (from) from.block = block;
   };
-  const cur = () => (turn ??= emptyTurn());
+  const cur = () => {
+    if (!turn) {
+      turn = emptyTurn();
+      if (inHistory) saved.push({ atMs: sentAt, turn, block: null });
+    }
+    return turn;
+  };
+  const firstUser = items.findIndex((it) => it.kind === "user");
+  const kept = (firstUser < 0 ? items : items.slice(0, firstUser)).filter((it) => it.kind === "worked");
 
   for (const m of messages) {
     if (m.role === "user") {
       flush(false);
+      sentAt = m.atMs;
       blocks.push({ kind: "user", key: `u${firstKey + blocks.length}`, text: m.text, atMs: m.atMs });
     } else if (m.role === "switch") {
       flush(false);
@@ -102,8 +119,10 @@ export function groupReplies(
       cur().pieces.push(step(m.text, m.detail ?? "", m));
     }
   }
+  inHistory = false;
 
   for (const it of items) {
+    if (it.kind === "worked" && kept.includes(it)) continue;
     switch (it.kind) {
       case "user":
         flush(false);
@@ -132,7 +151,7 @@ export function groupReplies(
         cur().pieces.push(step(it.tool, it.detail, it));
         break;
       case "worked":
-        cur().worked = { seconds: it.seconds, peakMb: it.peakMb };
+        cur().worked = workedOf(it);
         break;
       case "refused":
       case "stopped":
@@ -145,7 +164,36 @@ export function groupReplies(
   // A reply that was just sent has no pieces yet: still show the block, for its subagents and notes.
   if (running && !turn && blocks[blocks.length - 1]?.kind === "user") turn = emptyTurn();
   flush(true);
+  placeWorked(saved, kept);
   return blocks;
+}
+
+type WorkedItem = Extract<LiveItem, { kind: "worked" }>;
+type ReplyBlock = Extract<Block, { kind: "reply" }>;
+
+/** A reply read from the history: its turn, the block made of it, and when its message was sent. */
+interface SavedReply {
+  atMs: number | undefined;
+  turn: Turn;
+  block: ReplyBlock | null;
+}
+
+/** What a reply shows of its time; nothing for a quick one. */
+const workedOf = (it: WorkedItem): Worked | null => (it.quick ? null : { seconds: it.seconds, peakMb: it.peakMb });
+
+/** Puts the times kept after history reloads under the replies they belong to (T-217): the last reply
+ * whose message was sent before that time ended. In a history without send times (Antigravity) only
+ * the newest can be told, which is the last reply's. Called by `groupReplies`. */
+function placeWorked(saved: readonly SavedReply[], kept: readonly WorkedItem[]) {
+  const timed = saved.some((s) => s.atMs !== undefined);
+  for (const it of timed ? kept : kept.slice(-1)) {
+    const at = it.at;
+    const home =
+      timed && at !== undefined
+        ? saved.filter((s) => s.atMs !== undefined && s.atMs <= at).pop()
+        : saved[saved.length - 1];
+    if (home?.block) home.block.worked = workedOf(it);
+  }
 }
 
 const step = (tool: string, detail: string, from: { summary?: string; denied?: boolean; failed?: string }): Piece => ({
@@ -160,7 +208,7 @@ const step = (tool: string, detail: string, from: { summary?: string; denied?: b
 
 /** Joins a turn's pieces into its parts. Left out: a text that is only a hidden title or suggestion line
  * (T-186), and an ended thought with no text, which the saved history doesn't have either. */
-function replyBlock(key: string, t: Turn, running: boolean): Block {
+function replyBlock(key: string, t: Turn, running: boolean): ReplyBlock {
   const parts: ReplyPart[] = [];
   t.pieces.forEach((p, i) => {
     const newest = running && i === t.pieces.length - 1;

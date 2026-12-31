@@ -152,6 +152,26 @@ test("the worked item kept after a history reload joins the last saved reply", (
   assert.equal(answerIndex(r), 1);
 });
 
+test("each kept time goes under the reply it timed, and a quick reply shows none", () => {
+  const at = (text: string, atMs: number) => ({ ...user(text), atMs });
+  const seconds = (blocks: Block[]) => replies(blocks).map((r) => r.worked?.seconds ?? null);
+  const kept: LiveItem[] = [
+    { kind: "worked", seconds: 28, at: 1_900 },
+    { kind: "worked", seconds: 2, at: 2_900, quick: true },
+  ];
+  const saved = [at("long", 1_000), asst("a"), at("short", 2_000), asst("b")];
+  assert.deepEqual(seconds(groupReplies(saved, kept, false)), [28, null]);
+  // The next message is on its way: the times stay where they are.
+  const next: LiveItem[] = [...kept, { kind: "user", text: "go", atMs: 3_000 }, { kind: "text", text: "c" }];
+  assert.deepEqual(seconds(groupReplies(saved, next, true)), [28, null, null]);
+  // A time whose reply is above what is loaded goes nowhere.
+  assert.deepEqual(seconds(groupReplies(saved.slice(2), kept.slice(0, 1), false)), [null]);
+  // Without send times only the newest can be placed.
+  const untimed = [user("long"), asst("a"), user("short"), asst("b")];
+  assert.deepEqual(seconds(groupReplies(untimed, kept, false)), [null, null]);
+  assert.deepEqual(seconds(groupReplies(untimed, kept.slice(0, 1), false)), [null, 28]);
+});
+
 test("notes stay visible on the reply", () => {
   const stopped = replies(groupReplies([], [{ kind: "user", text: "go" }, { kind: "stopped" }], false))[0];
   assert.deepEqual(stopped.notes, [{ kind: "stopped" }]);

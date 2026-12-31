@@ -23,7 +23,8 @@ One more case: a chat stopped or failed before its first reply began has no mode
 - **Every Claude Code reply gets `--effort`**; `--model` only when the file names none.
 - **Picking what the chat already runs on is not a switch.** A real change of level still is one, with the "Carry this chat over as" choice (T-046).
 - **A sent switch stays on the button** (`sentSwitch`) until the chat's own data names it. Before, the button went back to the old level while the new session started, or for the whole reply on an in-place "Full history" switch.
-- Codex keeps a thread's level itself (T-108), so only the button changed there. Antigravity already read both from its own file (T-110, T-112).
+- **Codex had the same bug.** Central named the model on every reply but no level, and Codex then ran on the model's default. Its replies now get the last level found in the chat's file. The button also shows Codex's model by name after the reply, not by id (`GPT-6-Luna`, not `gpt-6-luna`).
+- Antigravity already read both from its own file (T-110, T-112).
 
 Limit: a chat that already lost its level shows the level it really ran at last. Pick the level once to put it back.
 
@@ -43,6 +44,12 @@ Dev app over the debug port, Claude Code 2.1.358, Haiku on Low (the default is M
 - Chat reopened after a reload: level still there.
 - New chat stopped before its first reply, then continued: Haiku on `low`, from `chat-picks.json`.
 
-Checks: `cargo test` 1291 passed, clippy, `cargo fmt --check`, typecheck, lint, format check and build pass. Review and QA searches by Gemini Hydrogen, with a follow-up on `sentSwitch`: no findings.
+Other providers and the phone (same dev app, Low everywhere):
+- **Codex** (GPT-6-Luna): the second turn had no level in Codex's own file before the fix; after it, the next reply recorded `low`. The button keeps the name and level.
+- **Antigravity** (Gemini Neon): the button keeps "Gemini Neon (Low)" over two replies.
+- **Local model**: Antigravity to `llama3.1-8b-64k` on Ollama (Claude Code engine), a second reply there, then to Haiku on Low: the button was right during and after each switch, and Haiku ran on `low`.
+- **Phone view** at 390 x 844 in headless Chrome, through a test bridge to the dev app (the installed Central holds the phone port): new chat, steer, second message and reload, all replies on `low`.
 
-Not tested: Codex and Antigravity chats in the app (Codex reading only checked against a real file's fields), a switch to a local model, a phone, light theme, a narrow window.
+Checks: `cargo test` 1292 passed, `npm test` 280 passed; clippy, `cargo fmt --check`, typecheck, lint, format check and build pass. Review and QA searches by Gemini Hydrogen, with two follow-ups on the later changes: no findings.
+
+Not tested: a real phone and the phone server itself (not changed), Strata, a Hub (plain) chat, light theme. Codex has no "max", so Max is sent as Extra high (as before) and shows as that after the reply.

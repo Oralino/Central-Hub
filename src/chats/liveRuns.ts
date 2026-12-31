@@ -35,7 +35,8 @@ export type LiveItem =
   | { kind: "thinking"; text: string; startedAt: number; endedAt: number | null }
   | { kind: "tool"; tool: string; detail: string; summary?: string; at?: number; denied?: boolean; failed?: string }
   | { kind: "refused"; tool: string; detail: string }
-  | { kind: "worked"; seconds: number; peakMb?: number; at?: number }
+  /** A finished reply's time, `at` its end. `quick`: too short to show under the reply (T-217). */
+  | { kind: "worked"; seconds: number; peakMb?: number; at?: number; quick?: boolean }
   /** `spared`: the background tasks kept running (only the answer was interrupted, T-127). */
   | { kind: "stopped"; spared?: boolean }
   | { kind: "notice"; text: string }
@@ -86,6 +87,8 @@ export interface LiveChat {
 
 /** Most steps kept per chat. */
 const MAX_STEPS = 500;
+/** Most reply times kept per chat. */
+const MAX_WORKED = 100;
 
 const EMPTY: LiveChat = { items: [], run: null, doneCount: 0 };
 const chats = new Map<string, LiveChat>();
@@ -334,7 +337,9 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
         const worked = items.slice(lastUser + 1).some((i) => i.kind === "tool");
         // T-063: with the highest RAM its processes used, when it had any.
         const peakMb = run?.id ? (chatPeakMb(run.id) ?? undefined) : undefined;
-        if (run && (worked || seconds >= 5)) items.push({ kind: "worked", seconds, peakMb, at: Date.now() });
+        // A quick one is kept too, unshown, or an earlier reply's time would pass for its own (T-217).
+        const quick = !worked && seconds < 5;
+        if (run) items.push({ kind: "worked", seconds, peakMb, at: Date.now(), ...(quick && { quick }) });
         return { ...c, items, run: null, doneCount: c.doneCount + 1 };
       }
       // A failed reply's foreground subagents ended with it; a stopped one ended every subagent,
@@ -1256,10 +1261,11 @@ export function stopReply(chat: ChatRef | string) {
  * hasn't read yet stays (T-110): the history doesn't hold it, Claude answers it as its next
  * turn, and the queue waits for it. */
 export function clearItems(chat: ChatRef) {
-  // T-056: the newest "Worked for" line survives, since history doesn't hold it.
+  // T-056: the replies' times survive, since history doesn't hold them; `groupReplies` puts each under
+  // its own reply (T-217).
   update(chatKey(chat), (c) => {
     if (c.run) return c;
-    const worked = c.items.filter((i) => i.kind === "worked").slice(-1);
+    const worked = c.items.filter((i) => i.kind === "worked").slice(-MAX_WORKED);
     const unread = c.items.filter((i) => i.kind === "user" && i.steer);
     return { ...c, items: [...worked, ...unread] };
   });
