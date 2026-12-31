@@ -44,6 +44,10 @@ pub struct StoredMessage {
         skip_serializing_if = "Option::is_none"
     )]
     pub thought_seconds: Option<u64>,
+    /// When the owner sent it, ms since the Unix epoch, so its reply's time finds it (T-217).
+    /// Missing on replies and in chats saved before.
+    #[serde(default, rename = "atMs", skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
 }
 
 impl StoredMessage {
@@ -53,7 +57,14 @@ impl StoredMessage {
             text: text.into(),
             thinking: None,
             thought_seconds: None,
+            at_ms: None,
         }
+    }
+
+    /// The same message, sent now when it is the owner's.
+    fn sent(mut self) -> Self {
+        self.at_ms = (self.role == StoredRole::User).then(now_ms);
+        self
     }
 
     /// The thinking (if any) and then the message itself, as the chat view shows them.
@@ -71,9 +82,9 @@ impl StoredMessage {
             StoredRole::User => Role::User,
             StoredRole::Assistant => Role::Assistant,
         };
-        thought
-            .into_iter()
-            .chain(std::iter::once(Message::new(role, self.text.clone())))
+        let mut said = Message::new(role, self.text.clone());
+        said.at_ms = self.at_ms;
+        thought.into_iter().chain(std::iter::once(said))
     }
 }
 
@@ -164,7 +175,7 @@ impl HubStore {
             model: model.to_string(),
             created_ms: now,
             updated_ms: now,
-            messages: vec![StoredMessage::new(StoredRole::User, first_message)],
+            messages: vec![StoredMessage::new(StoredRole::User, first_message).sent()],
         };
         let _one = self.write.lock().unwrap_or_else(|e| e.into_inner());
         self.save(&chat)?;
@@ -215,7 +226,7 @@ impl HubStore {
     /// Adds a message to a saved chat and returns the chat as it is now. An empty message is
     /// skipped (a stopped reply with no text), so no blank turn is stored.
     pub fn append(&self, id: &str, role: StoredRole, text: &str) -> Result<HubChat, String> {
-        self.append_message(id, StoredMessage::new(role, text))
+        self.append_message(id, StoredMessage::new(role, text).sent())
     }
 
     /// Adds a message as built (a reply with its thinking, T-062). Skipped when it has no

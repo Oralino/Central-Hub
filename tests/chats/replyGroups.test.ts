@@ -140,36 +140,21 @@ test("just sent: an empty running reply follows the user message", () => {
   assert.equal(replies(groupReplies([], [{ kind: "user", text: "go" }], false)).length, 0);
 });
 
-test("the worked item kept after a history reload joins the last saved reply", () => {
-  const blocks = groupReplies(
-    [user("go"), think("a", 2), asst("done")],
-    [{ kind: "worked", seconds: 40, peakMb: 351 }],
-    false,
-  );
-  assert.equal(replies(blocks).length, 1);
-  const r = replies(blocks)[0];
-  assert.deepEqual(r.worked, { seconds: 40, peakMb: 351 });
-  assert.equal(answerIndex(r), 1);
-});
-
-test("each kept time goes under the reply it timed, and a quick reply shows none", () => {
-  const at = (text: string, atMs: number) => ({ ...user(text), atMs });
+test("a saved reply shows the time kept on the message it answered", () => {
+  const sent = (text: string, seconds?: number): Message => ({
+    ...user(text),
+    ...(seconds && { worked: { seconds, peakMb: 351 } }),
+  });
   const seconds = (blocks: Block[]) => replies(blocks).map((r) => r.worked?.seconds ?? null);
-  const kept: LiveItem[] = [
-    { kind: "worked", seconds: 28, at: 1_900 },
-    { kind: "worked", seconds: 2, at: 2_900, quick: true },
-  ];
-  const saved = [at("long", 1_000), asst("a"), at("short", 2_000), asst("b")];
+  const saved = [sent("long", 28), think("a", 2), asst("a"), sent("short"), asst("b")];
+  assert.deepEqual(replies(groupReplies(saved, [], false))[0].worked, { seconds: 28, peakMb: 351 });
+  // The item kept after a history reload is the older reply's: it never lands under the newest one.
+  const kept: LiveItem[] = [{ kind: "worked", seconds: 28 }];
   assert.deepEqual(seconds(groupReplies(saved, kept, false)), [28, null]);
-  // The next message is on its way: the times stay where they are.
-  const next: LiveItem[] = [...kept, { kind: "user", text: "go", atMs: 3_000 }, { kind: "text", text: "c" }];
+  // The next message is on its way, then done.
+  const next: LiveItem[] = [...kept, { kind: "user", text: "go" }, { kind: "text", text: "c" }];
   assert.deepEqual(seconds(groupReplies(saved, next, true)), [28, null, null]);
-  // A time whose reply is above what is loaded goes nowhere.
-  assert.deepEqual(seconds(groupReplies(saved.slice(2), kept.slice(0, 1), false)), [null]);
-  // Without send times only the newest can be placed.
-  const untimed = [user("long"), asst("a"), user("short"), asst("b")];
-  assert.deepEqual(seconds(groupReplies(untimed, kept, false)), [null, null]);
-  assert.deepEqual(seconds(groupReplies(untimed, kept.slice(0, 1), false)), [null, 28]);
+  assert.deepEqual(seconds(groupReplies(saved, [...next, { kind: "worked", seconds: 9 }], false)), [28, null, 9]);
 });
 
 test("notes stay visible on the reply", () => {

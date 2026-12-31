@@ -137,6 +137,8 @@ export interface Message {
   failed?: string;
   /** When a user message was sent (ms), when the history keeps it (T-149). */
   atMs?: number;
+  /** On a user message, how long the reply to it took (T-217). */
+  worked?: { seconds: number; peakMb?: number };
 }
 
 export interface Transcript {

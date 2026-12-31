@@ -135,6 +135,16 @@ fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The most RAM a chat reply's processes used, when any was measured. Called as the reply ends.
+pub fn chat_peak_mb(run: &str) -> Option<u64> {
+    state()
+        .entries
+        .iter()
+        .find(|e| matches!(&e.owner, Owner::Chat { run_id, .. } if run_id == run))
+        .map(|e| e.peak_mb)
+        .filter(|mb| *mb > 0)
+}
+
 /// Starts tracking the processes in `job` (a chat run, a job worker or a Strata model). Only a
 /// weak reference is kept, so tracking never keeps a process alive. Called by `chats::runs`,
 /// the orchestrator engine and `strata_runtime`.

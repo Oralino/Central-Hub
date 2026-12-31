@@ -25,6 +25,7 @@ pub mod search;
 pub mod stats;
 pub mod task_output;
 pub mod threads;
+pub mod times;
 pub mod workspace_info;
 pub mod worktrees;
 
@@ -53,6 +54,8 @@ pub struct ChatsState {
     pub backends: backends::Backends,
     /// What each new Claude Code chat was started with (T-215), kept in the app data folder.
     pub picks: picks::Picks,
+    /// How long each reply took (T-217), kept in the app data folder.
+    pub times: times::ReplyTimes,
     /// The hub's own Plain chats (T-035), saved in the app data folder.
     pub hub: hub::HubStore,
     /// Multi-model chat threads and cached handoffs (T-046), kept in `<app data>/chat-threads.json`.
@@ -107,6 +110,7 @@ impl ChatsState {
             last: Mutex::new(Vec::new()),
             backends: backends::Backends::load(data_dir),
             picks: picks::Picks::load(data_dir),
+            times: times::ReplyTimes::load(data_dir),
             hub: hub::HubStore::new(data_dir),
             threads: threads::ThreadStore::load(data_dir),
             worktrees: worktrees::WorktreeStore::load(data_dir),
@@ -685,6 +689,9 @@ impl ChatsState {
         if let Err(e) = self.names.forget(&archive_cleanup) {
             eprintln!("central-hub: {e}");
         }
+        if let Err(e) = self.times.forget(&archive_cleanup) {
+            eprintln!("central-hub: {e}");
+        }
         self.threads.remove_thread_for(tool, id)?;
         Ok(())
     }
@@ -920,6 +927,9 @@ impl ChatsState {
             }
         }
         transcript.effort = self.effort_of(tool, id);
+        let all: Vec<usize> = (0..transcript.messages.len()).collect();
+        let times = self.times.get(&archives::archive_key(tool, id));
+        times::place(&mut transcript.messages, &all, &times);
         transcript.truncated = transcript.hidden > 0;
         Ok(transcript)
     }
@@ -935,6 +945,8 @@ impl ChatsState {
         let mut cache: HashMap<(Tool, String), Loaded> = HashMap::new();
         let mut messages = Vec::new();
         let mut history_available = false;
+        // Which messages came from which chat, for the replies' times (T-217).
+        let mut of: HashMap<String, Vec<usize>> = HashMap::new();
 
         for (seg_idx, seg) in thread.segments.iter().enumerate() {
             if seg_idx > 0 {
@@ -969,6 +981,7 @@ impl ChatsState {
                     failed: None,
                     uncounted: false,
                     call_id: None,
+                    worked: None,
                 });
             }
 
@@ -985,6 +998,9 @@ impl ChatsState {
             if start >= end {
                 continue;
             }
+            of.entry(archives::archive_key(seg.tool, &seg.chat_id))
+                .or_default()
+                .extend(messages.len()..messages.len() + end - start);
             let mut stripped_first_user = seg_idx == 0;
             for raw_msg in &raw[start..end] {
                 let mut msg = raw_msg.clone();
@@ -997,6 +1013,10 @@ impl ChatsState {
                 }
                 messages.push(msg);
             }
+        }
+
+        for (key, of) in &of {
+            times::place(&mut messages, of, &self.times.get(key));
         }
 
         let newest = messages.len().saturating_sub(STITCHED_TRANSCRIPT_KEEP);

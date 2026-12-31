@@ -1495,6 +1495,7 @@ fn launch_with_reservation(
     meta: RunMeta,
     start: impl FnOnce(&str) -> Result<RunningTask, String>,
 ) -> Result<String, String> {
+    let began = Instant::now();
     let mut pick = None;
     let (new_chat, backend, hub, pending_switch, resume_switch) = match kind {
         Launch::Reply => (false, None, None, None, None),
@@ -1695,6 +1696,8 @@ fn launch_with_reservation(
         limit_tripped: false,
         held: None,
         open: true,
+        turn_from: began,
+        used_tools: false,
         reply: String::new(),
         thinking: String::new(),
         thought_from: None,
@@ -1816,6 +1819,9 @@ struct RunForwarder {
     held: Option<(ProviderEvent, Instant)>,
     /// A turn runs whose end hasn't come yet.
     open: bool,
+    /// When this turn began, and whether it used a tool, for its time (T-217).
+    turn_from: Instant,
+    used_tools: bool,
     reply: String,
     /// A Hub run's thinking, saved beside its reply (T-062), and when it began and ended.
     thinking: String,
@@ -1927,6 +1933,10 @@ impl RunForwarder {
                 | ProviderEvent::ToolUse { .. }
         );
         // After the reply, output starts the CLI's own next turn (T-100).
+        if output && !self.open {
+            self.turn_from = Instant::now();
+        }
+        self.used_tools |= matches!(event, ProviderEvent::ToolUse { .. });
         self.open = !terminal && (output || self.open);
         // A second final event never overwrites or doubles a held one: that one goes out first.
         if terminal {
@@ -1938,6 +1948,7 @@ impl RunForwarder {
         if terminal {
             // The reply (or what the owner saw of it) is saved before the chat is listed.
             self.save_hub_reply(&event);
+            self.save_time(is_done);
             // Free the chat as soon as its reply ends, so a quick follow-up isn't refused
             // while the CLI spends its grace period exiting (that tree is still closed).
             free_run(&self.app, &self.run_id);
@@ -2160,6 +2171,28 @@ impl RunForwarder {
     }
 
     /// The stream closed: the process tree is gone (process::start ends the job).
+    /// Keeps how long a finished reply took, for the line under it (T-217). Called by `handle`
+    /// before the event goes out, so the history the view then loads has it. A quick reply without
+    /// steps shows no time (`liveRuns.ts` has the same rule).
+    fn save_time(&mut self, is_done: bool) {
+        let seconds = self.turn_from.elapsed().as_secs_f64();
+        let used_tools = std::mem::take(&mut self.used_tools);
+        if !is_done || self.active().is_empty() || !(used_tools || seconds >= 5.0) {
+            return;
+        }
+        let time = super::times::ReplyTime {
+            at_ms: crate::providers::now_ms(),
+            worked: super::model::Worked {
+                seconds: seconds.round() as u64,
+                peak_mb: crate::ram::chat_peak_mb(&self.run_id),
+            },
+        };
+        let key = super::archives::archive_key(self.tool, self.active());
+        if let Err(e) = self.app.state::<ChatsState>().times.add(&key, time) {
+            eprintln!("central-hub: couldn't save a reply's time ({e})");
+        }
+    }
+
     fn finish(mut self) {
         // A cost the tool never reported (stopped, crashed) is recorded as estimated.
         if let Some(delta) = self.meter.finish() {
