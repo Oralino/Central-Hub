@@ -2,7 +2,7 @@
 //! field names are camelCase on the wire. Only names, titles, times and folders cross to
 //! the UI for the index; message text crosses only in a `Transcript` the owner opened.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use crate::extensions::model::Tool;
 
@@ -169,6 +169,18 @@ pub struct Message {
     /// A `Tool` step's call id, so its result can be matched while the history is read (T-207).
     #[serde(skip)]
     pub call_id: Option<String>,
+    /// On a `User` message, how long the reply to it took (T-217). Set by `times::place`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worked: Option<Worked>,
+}
+
+/// What the line under a finished reply says: its time and the most RAM its processes used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Worked {
+    pub seconds: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_mb: Option<u64>,
 }
 
 impl Message {
@@ -188,6 +200,7 @@ impl Message {
             failed: None,
             uncounted: false,
             call_id: None,
+            worked: None,
         }
     }
 

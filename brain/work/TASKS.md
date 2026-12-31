@@ -3,6 +3,9 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-217 A reply's time moves to the next short reply](tickets/in-progress/T-217-reply-time-moves.md): every reply keeps its own time
+- [T-216 A steered message leaves the chat when the reply ends](tickets/in-progress/T-216-steered-messages-stay.md): it stays in the history, the search and the handoff
+- [T-215 A chat forgets its model and thinking level](tickets/in-progress/T-215-chat-keeps-model-and-level.md): every reply runs at the level that was picked, and the button says so
 - [T-210 Embedded Gemini web view in the sidebar](tickets/in-progress/T-210-gemini-web.md): isolated `gemini.google.com` web view under "From Google" so consumer Gemini quota can be used inside Central
 - [T-209 Auto permission mode, the default for every chat](tickets/in-progress/T-209-auto-permission-mode.md): safe work runs without asking, and the team follows the chat
 - [T-207 The agent's messages move into the steps while a reply runs](tickets/in-progress/T-207-messages-stay-put.md): messages keep their place, with one line of work between them

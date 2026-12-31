@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use super::claude::{TRANSCRIPT_KEEP, Window, shorten};
 use super::model::{ChatSummary, Message, Role, Tool};
+use crate::providers::Effort;
 
 /// Longest line read; Codex writes its whole instruction set into a few lines, never this much.
 const MAX_LINE: usize = 4 * 1024 * 1024;
@@ -410,6 +411,22 @@ pub fn read_transcript_from(
 /// Called by `ChatsState::read_raw_messages`.
 pub fn read_transcript_full(path: &Path) -> std::io::Result<(Vec<Message>, Option<String>)> {
     read_inner(path, None).map(|(m, _, model)| (m, model))
+}
+
+/// The last thinking level the chat was given, from its `turn_context` lines (T-215). A turn that was
+/// given none has no `effort` there and ran on the model's default, so the one before it is what was
+/// picked. Called by `ChatsState::effort_of` and `runs::plan_run`.
+pub fn last_effort(path: &Path) -> Option<Effort> {
+    super::claude::last_in_lines(path, |raw| {
+        if !contains(raw, b"turn_context") {
+            return None;
+        }
+        let v = serde_json::from_slice::<Value>(raw.trim_ascii()).ok()?;
+        if v["type"] != "turn_context" {
+            return None;
+        }
+        Effort::from_word(v["payload"]["effort"].as_str()?)
+    })
 }
 
 fn read_inner(

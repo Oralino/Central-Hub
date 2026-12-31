@@ -3,7 +3,7 @@
 // order it came: what the agent said, and one group of work (steps and thoughts) between two of its
 // messages (T-207). A message is never reclassified later, so nothing the owner read moves.
 // Pure, so tests can run it without the UI. Two sources feed it: the saved history and the live
-// items of this session (which also carry the "worked" data the history doesn't hold, T-056).
+// items of this session. Both carry how long a reply took (T-056, T-217).
 import type { Message } from "./api";
 import type { LiveItem } from "./liveRuns";
 import { stripNextPrompt } from "./nextPrompt.ts";
@@ -65,8 +65,9 @@ const emptyTurn = (): Turn => ({ pieces: [], worked: null, notes: [] });
 
 /**
  * `messages` is the saved history, `items` the live items of this session, `running` whether a
- * reply is in progress. Live items that start with no user message of their own (the "worked"
- * item kept after a history reload) join the last reply of the history. `firstKey` numbers the
+ * reply is in progress. Live items that start with no user message of their own join the last reply
+ * of the history, except a "worked" item kept after a history reload: the history has that time, on
+ * the message the reply answered (T-217), and may have a newer reply. `firstKey` numbers the
  * first block: it goes down when older messages are loaded above (T-185), so the blocks already
  * shown keep their keys and their opened lines.
  */
@@ -78,6 +79,8 @@ export function groupReplies(
 ): Block[] {
   const blocks: Block[] = [];
   let turn: Turn | null = null;
+  // How long the reply to the history's latest message took.
+  let took: Worked | null = null;
   const flush = (isLast: boolean) => {
     if (!turn) return;
     const t = turn;
@@ -85,14 +88,16 @@ export function groupReplies(
     if (!t.pieces.length && !t.worked && !t.notes.length && !(isLast && running)) return;
     blocks.push(replyBlock(`r${firstKey + blocks.length}`, t, isLast && running));
   };
-  const cur = () => (turn ??= emptyTurn());
+  const cur = () => (turn ??= { ...emptyTurn(), worked: took });
 
   for (const m of messages) {
     if (m.role === "user") {
       flush(false);
+      took = m.worked ?? null;
       blocks.push({ kind: "user", key: `u${firstKey + blocks.length}`, text: m.text, atMs: m.atMs });
     } else if (m.role === "switch") {
       flush(false);
+      took = null;
       blocks.push({ kind: "switch", key: `s${firstKey + blocks.length}`, message: m });
     } else if (m.role === "thinking") {
       cur().pieces.push({ kind: "thought", text: m.text, seconds: m.thoughtSeconds ?? null, live: false });
@@ -103,10 +108,13 @@ export function groupReplies(
     }
   }
 
+  let sent = false;
   for (const it of items) {
     switch (it.kind) {
       case "user":
         flush(false);
+        took = null;
+        sent = true;
         blocks.push({
           kind: "user",
           key: `u${firstKey + blocks.length}`,
@@ -132,7 +140,7 @@ export function groupReplies(
         cur().pieces.push(step(it.tool, it.detail, it));
         break;
       case "worked":
-        cur().worked = { seconds: it.seconds, peakMb: it.peakMb };
+        if (sent) cur().worked = { seconds: it.seconds, peakMb: it.peakMb };
         break;
       case "refused":
       case "stopped":
@@ -191,7 +199,7 @@ export function answerIndex(b: Extract<Block, { kind: "reply" }>): number {
 
 /**
  * Which reply each thing started at `startedMs` belongs to (T-149): the reply to the last message
- * sent before it. Histories that keep no send times (Antigravity) can't say, so those go to the
+ * sent before it. Histories that keep no send times (older plain chats) can't say, so those go to the
  * last reply before the first timed message, or to the newest reply when none is timed.
  * Called by ChatView for subagent cards and finished task lists.
  */

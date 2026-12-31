@@ -207,6 +207,10 @@ export default function ChatView({
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [quotas, setQuotas] = useState<ProviderQuota[]>([]);
   const [pendingSwitch, setPendingSwitch] = useState<SwitchTarget | null>(null);
+  // T-215: a switch that was sent, shown on the model button until the chat's own data names it. Else
+  // the button goes back to the old model while the new session starts, or for the whole first reply
+  // when the switch stays in the same session.
+  const [sentSwitch, setSentSwitch] = useState<SwitchTarget | null>(null);
   const [switchCarry, setSwitchCarry] = useState<SwitchCarry>("handoff");
   const [handoffInfo, setHandoffInfo] = useState<HandoffInfo | null>(null);
   // The changed-files bar is up over the bottom of the chat, so the transcript leaves room under it (T-097).
@@ -322,9 +326,21 @@ export default function ChatView({
     ? (transcript?.source ?? chatViaLocal?.source ?? chat.pendingSource ?? null)
     : null;
   const activeModel = chat ? (transcript?.model ?? chatViaLocal?.model ?? chat.pendingModel ?? "") : "";
-  const activeModelLabel = chat
-    ? (transcript?.modelLabel ?? chat.via ?? chat.pendingModel ?? TOOL_NAME[chat.tool])
-    : "";
+  /** The models a tool offers, once the catalog is read. */
+  const listedModels = (tool: ChatTool): ModelFamily[] | undefined => {
+    const lists = newChat.catalog;
+    return tool === "claudeCode" ? lists?.claude : tool === "antigravity" ? lists?.antigravity : lists?.codex;
+  };
+  /** A model's name in the menu; undefined until the catalog is read, or for a model it doesn't list. */
+  const listedName = (tool: ChatTool, model: string | null | undefined) =>
+    model ? matchModel(listedModels(tool) ?? [], model)?.label : undefined;
+  // Until the history is read, a chat just started shows what was picked, by its name in the menu
+  // (T-215). Codex's history names a model only by its id.
+  const savedName =
+    (transcript?.tool === "codex" ? listedName("codex", transcript.model) : null) ?? transcript?.modelLabel;
+  const pendingName = chat && (listedName(chat.tool, chat.pendingModel) ?? chat.pendingModel);
+  const activeModelLabel = chat ? (savedName ?? chat.via ?? (pendingName || TOOL_NAME[chat.tool])) : "";
+  const activeEffort: Effort | null = chat ? (transcript?.effort ?? chat.pendingEffort ?? null) : null;
 
   // T-039 / T-046: report the active/pending Local · API model to App for "This computer".
   const pickedSource = !chat ? newChat.picks.source : null;
@@ -494,10 +510,10 @@ export default function ChatView({
               folder: chat.folder,
               canContinue: true,
               model: chat.pendingModel ?? null,
-              modelLabel: chat.via ?? chat.pendingModel ?? TOOL_NAME[chat.tool],
+              modelLabel: chat.via ?? null,
               source: chat.pendingSource ?? null,
               engine: chat.pendingSource ? (chat.tool === "hub" ? "plain" : "claudeCode") : null,
-              effort: null,
+              effort: chat.pendingEffort ?? null,
               thread: chat.thread ?? prev.thread,
               tasks: [],
             }
@@ -517,6 +533,7 @@ export default function ChatView({
     setCopyOpen(false);
     setCopyError(null);
     setPendingSwitch(null);
+    setSentSwitch(null);
     setHandoffInfo(null);
     setViewHandoff(null);
     setDismissedWarnKey(null);
@@ -642,6 +659,7 @@ export default function ChatView({
         }
         setShown({ key, from: start, n: asked.n, firstKey });
         setTranscript(next_);
+        if (!stillRunning) setSentSwitch(null);
         if (clear) clearItems({ tool: chatTool, id: chatId });
       })
       .catch((e) => alive && setError(typeof e === "string" ? e : "Couldn't load this chat."));
@@ -836,6 +854,7 @@ export default function ChatView({
   const restoreSwitch = (target: SwitchTarget | null, text: string | null) => () => {
     if (!aliveRef.current || activeChatKeyRef.current !== currentChatKey) return;
     // A failed reset restores only the draft: re-picking the active model would turn the next send into a switch.
+    setSentSwitch(null);
     if (target) setPendingSwitch(target);
     if (text) setDraft((d) => d || text);
     // The files that went with the message come back too, so a failed switch loses nothing.
@@ -1012,6 +1031,7 @@ ${d}`
         local,
         (text) => {
           setPendingSwitch(null);
+          setSentSwitch(target);
           void switchChat(
             chat,
             target,
@@ -1257,9 +1277,7 @@ ${d}`
     const model = activeModel || fallbackModel;
     if (!model) return false;
     const agyFam = activeTool === "antigravity" && !src ? matchModel(newChat.catalog?.antigravity ?? [], model) : null;
-    const effort: Effort | null = agyFam
-      ? fitEffort(agyFam, transcript?.effort ?? "medium")
-      : (transcript?.effort ?? null);
+    const effort: Effort | null = agyFam ? fitEffort(agyFam, activeEffort ?? "medium") : activeEffort;
     const target: SwitchTarget = {
       tool: src ? (engine === "plain" ? "hub" : "claudeCode") : activeTool,
       model,
@@ -1504,7 +1522,7 @@ ${d}`
 
   const stopKey = chat ?? pendingKey;
 
-  const currentTarget = chat ? { tool: chat.tool, model: activeModel, source: activeSource } : null;
+  const currentTarget = sentSwitch ?? (chat ? { tool: chat.tool, model: activeModel, source: activeSource } : null);
   const pendingSource =
     (pendingSwitch?.source && newChat.catalog?.local.find((s) => s.id === pendingSwitch.source)) || null;
   const pendingEngine =
@@ -1515,14 +1533,13 @@ ${d}`
       : null;
 
   const pickOpenModel = (tool: ChatTool, f: ModelFamily) => {
-    const lists = newChat.catalog;
-    const listed = tool === "claudeCode" ? lists?.claude : tool === "antigravity" ? lists?.antigravity : lists?.codex;
+    // The model the chat already runs on: nothing to switch, so no new session (T-215). Another level
+    // is picked under the list.
     if (
       currentTarget &&
       !currentTarget.source &&
       currentTarget.tool === tool &&
-      matchModel(listed ?? [f], currentTarget.model)?.id === f.id &&
-      f.efforts.length <= 1
+      matchModel(listedModels(tool) ?? [f], currentTarget.model)?.id === f.id
     ) {
       setPendingSwitch(null);
       return;
@@ -1530,7 +1547,7 @@ ${d}`
     setPendingSwitch({
       tool,
       model: f.id,
-      effort: fitEffort(f, pendingSwitch?.effort ?? "medium"),
+      effort: fitEffort(f, pendingSwitch?.effort ?? activeEffort ?? "medium"),
       source: null,
       engine: null,
     });
@@ -1662,7 +1679,8 @@ ${d}`
   const modelControlProps = buildModelControlProps({
     chat,
     newChat,
-    transcript,
+    activeEffort,
+    sentSwitch,
     pendingSwitch,
     setPendingSwitch,
     activeModel,
@@ -1918,6 +1936,7 @@ ${d}`
                           (text) => {
                             dismiss();
                             setPendingSwitch(null);
+                            setSentSwitch(fallback.target);
                             void switchChat(
                               chat,
                               fallback.target,
@@ -1938,6 +1957,7 @@ ${d}`
                           (text) => {
                             dismiss();
                             setPendingSwitch(null);
+                            setSentSwitch(fallback.target);
                             void switchChat(
                               chat,
                               fallback.target,

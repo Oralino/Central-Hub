@@ -402,6 +402,11 @@ impl Effort {
             Effort::Max => "max",
         }
     }
+
+    /// The level a CLI's word names; `None` for one Central doesn't offer.
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.word() == word)
+    }
 }
 
 /// `tool_detail` as one short line (80 characters, spaces collapsed): for permission requests and

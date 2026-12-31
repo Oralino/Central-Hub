@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::model::{ChatSummary, Message, Role, Tool};
+use crate::providers::Effort;
 
 /// How far into a file the head read may go.
 pub const HEAD_CAP: u64 = 1024 * 1024;
@@ -71,6 +72,10 @@ struct Line {
     custom_title: Option<String>,
     #[serde(rename = "aiTitle")]
     ai_title: Option<String>,
+    /// The thinking level a reply line ran at (T-215).
+    effort: Option<Value>,
+    /// What Claude Code adds to a turn beside the messages; only `queued_command` is read (T-216).
+    attachment: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -606,7 +611,11 @@ fn prompt_text(line: &Line) -> Option<String> {
     {
         return None;
     }
-    let text = user_text(line.message.as_ref()?)?;
+    typed(&user_text(line.message.as_ref()?)?)
+}
+
+/// `text` when a person typed it, trimmed; `None` for the CLI's own wrappers and markers.
+fn typed(text: &str) -> Option<String> {
     let trimmed = text.trim();
     // Fallback for transcripts (local-model runs) that lack the isCompactSummary flag.
     let wrapper = WRAPPERS.iter().any(|w| trimmed.starts_with(w))
@@ -615,9 +624,30 @@ fn prompt_text(line: &Line) -> Option<String> {
     (!trimmed.is_empty() && !wrapper).then(|| trimmed.to_string())
 }
 
+/// A message sent into a running reply (T-110). Claude Code saves one it read mid-turn only as a
+/// `queued_command` attachment, never as a user line (seen in 2.1.358), so without this it left
+/// the chat once the history was loaded (T-216). Called by `read_transcript_inner`.
+fn steered_text(line: &Line) -> Option<String> {
+    if line.kind.as_deref() != Some("attachment") || line.is_meta || line.is_sidechain {
+        return None;
+    }
+    let a = line.attachment.as_ref()?;
+    // The CLI queues its own notices too (`task-notification`), and `origin` marks what no person
+    // typed.
+    let by_person = a["origin"].is_null() || a["origin"]["kind"] == "human";
+    if a["type"] != "queued_command" || a["commandMode"] != "prompt" || !by_person {
+        return None;
+    }
+    typed(&content_text(a.get("prompt")?)?)
+}
+
 /// A user message's typed text; `None` when it carries a tool result.
 fn user_text(message: &Value) -> Option<String> {
-    match message.get("content")? {
+    content_text(message.get("content")?)
+}
+
+fn content_text(content: &Value) -> Option<String> {
+    match content {
         Value::String(s) => Some(s.clone()),
         Value::Array(parts) => {
             if parts
@@ -744,6 +774,18 @@ fn read_transcript_inner(
         if reader.read_until(b'\n', &mut buf)? == 0 {
             break;
         }
+        // Its position is where Claude read it. It isn't counted, as threads saved before didn't
+        // see it, and its time (when it was sent) isn't used to time a thought.
+        if contains(&buf, b"\"queued_command\"") {
+            let line = serde_json::from_slice::<Line>(&buf).ok();
+            if let Some(text) = line.as_ref().and_then(steered_text) {
+                let mut m = Message::new(Role::User, text);
+                m.at_ms = line_time(&buf);
+                m.uncounted = true;
+                push(&mut out, m);
+                continue;
+            }
+        }
         let is_user = contains(&buf, b"\"type\":\"user\"");
         if !is_user && !contains(&buf, b"\"type\":\"assistant\"") {
             continue;
@@ -845,6 +887,73 @@ fn read_transcript_inner(
         }
     }
     Ok((out.into(), hidden, last_model))
+}
+
+/// How much of a file's end `last_in_lines` reads before it reads the whole file.
+const LAST_TAIL: u64 = 512 * 1024;
+
+/// The thinking level the chat's last reply ran at (T-215). A resumed session doesn't keep it, so
+/// each new reply has to be given it again. Called by `ChatsState::effort_of`.
+pub fn last_effort(path: &Path) -> Option<Effort> {
+    last_in_lines(path, |raw| {
+        if !contains(raw, b"\"type\":\"assistant\"") || !contains(raw, b"\"effort\"") {
+            return None;
+        }
+        let line = serde_json::from_slice::<Line>(raw).ok()?;
+        if line.kind.as_deref() != Some("assistant") || line.is_sidechain {
+            return None;
+        }
+        Effort::from_word(line.effort.as_ref()?.as_str()?)
+    })
+}
+
+/// Whether any model has replied in this session, Claude Code's own `<synthetic>` lines aside.
+/// Called by `ChatsState::picked_model`.
+pub fn has_reply(path: &Path) -> bool {
+    last_in_lines(path, |raw| {
+        if !contains(raw, b"\"type\":\"assistant\"") {
+            return None;
+        }
+        let line = serde_json::from_slice::<Line>(raw).ok()?;
+        let model = line.message.as_ref()?["model"].as_str()?.trim();
+        let real = line.kind.as_deref() == Some("assistant")
+            && !line.is_sidechain
+            && !matches!(model, "" | "<synthetic>");
+        real.then_some(())
+    })
+    .is_some()
+}
+
+/// The last line `pick` takes something from: looked for in the file's end first, as sessions grow
+/// to many megabytes. Also used by `codex::last_effort`.
+pub fn last_in_lines<T>(path: &Path, pick: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let tail = len.saturating_sub(LAST_TAIL);
+    let mut starts = vec![tail];
+    if tail > 0 {
+        starts.push(0);
+    }
+    for start in starts {
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let mut reader = BufReader::new(&mut file);
+        let mut buf = Vec::new();
+        if start > 0 {
+            reader.read_until(b'\n', &mut buf).ok()?; // partial line
+        }
+        let mut last = None;
+        loop {
+            buf.clear();
+            if reader.read_until(b'\n', &mut buf).ok()? == 0 {
+                break;
+            }
+            last = pick(&buf).or(last);
+        }
+        if last.is_some() {
+            return last;
+        }
+    }
+    None
 }
 
 /// The line's `timestamp` in Unix milliseconds, found without parsing the whole line.

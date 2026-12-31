@@ -161,6 +161,7 @@ const pending = new Map<
     tool: ChatTool;
     model: string;
     source: LocalSourceId | null;
+    effort: Effort | null;
     folder: string | null;
     title: string;
     mode: PermissionMode;
@@ -174,6 +175,7 @@ const pendingSwitches = new Map<
     activeTool: ChatTool;
     activeModel: string;
     activeSource: LocalSourceId | null;
+    activeEffort: Effort | null;
     activeVia: string | null;
     threadId: string;
     title: string;
@@ -332,6 +334,7 @@ function apply(key: string, ev: ProviderEvent, runId?: string) {
         const worked = items.slice(lastUser + 1).some((i) => i.kind === "tool");
         // T-063: with the highest RAM its processes used, when it had any.
         const peakMb = run?.id ? (chatPeakMb(run.id) ?? undefined) : undefined;
+        // The core keeps the same times for the history (`RunForwarder::save_time`, T-217).
         if (run && (worked || seconds >= 5)) items.push({ kind: "worked", seconds, peakMb, at: Date.now() });
         return { ...c, items, run: null, doneCount: c.doneCount + 1 };
       }
@@ -377,6 +380,7 @@ function adopt(runId: string, oldKey: string, sessionId: string): string {
     isNew: true,
     pendingModel: meta.model,
     pendingSource: meta.source,
+    pendingEffort: meta.effort,
   };
   const key = chatKey(chat);
   chats.set(key, { ...(chats.get(oldKey) ?? EMPTY), runMode: meta.mode });
@@ -816,6 +820,7 @@ function onEvent(msg: ChatEvent) {
         isNew: newKey !== ps.oldKey,
         pendingModel: ps.activeModel,
         pendingSource: ps.activeSource,
+        pendingEffort: ps.activeEffort,
         via: ps.activeVia ?? undefined,
       });
     }
@@ -929,7 +934,7 @@ export function startNewChat(
   const key = `new:${++nextNew}`;
   const title = promptTitle(prompt);
   if (local) tool = local.engine === "plain" ? "hub" : "claudeCode";
-  pending.set(key, { tool, model, source: local?.source ?? null, folder, title, mode });
+  pending.set(key, { tool, model, source: local?.source ?? null, effort, folder, title, mode });
   update(key, () => ({
     items: [{ kind: "user", text: prompt, atMs: Date.now() }],
     run: { id: "", startedAt: Date.now(), outputTokens: 0 },
@@ -983,6 +988,7 @@ export function startNewChat(
             isNew: true,
             pendingModel: meta.model,
             pendingSource: meta.source,
+            pendingEffort: meta.effort,
           };
           saveMode(chat, meta.mode);
           update(existingKey, (c) => ({ ...c, runMode: meta.mode }));
@@ -1159,6 +1165,7 @@ export function switchChat(
           isNew: switchedSession,
           pendingModel: target.model,
           pendingSource: target.source,
+          pendingEffort: target.effort,
           via: result.activeVia ?? undefined,
         });
       } else if (existingKey && !existingKey.startsWith("remote:") && existingKey !== oldKey) {
@@ -1179,6 +1186,7 @@ export function switchChat(
           isNew: true,
           pendingModel: target.model,
           pendingSource: target.source,
+          pendingEffort: target.effort,
           via: result.activeVia ?? undefined,
         });
       } else {
@@ -1201,6 +1209,7 @@ export function switchChat(
           activeTool: result.activeTool,
           activeModel: target.model,
           activeSource: target.source,
+          activeEffort: target.effort,
           activeVia: result.activeVia,
           threadId: result.threadId,
           title,
@@ -1248,7 +1257,7 @@ export function stopReply(chat: ChatRef | string) {
  * hasn't read yet stays (T-110): the history doesn't hold it, Claude answers it as its next
  * turn, and the queue waits for it. */
 export function clearItems(chat: ChatRef) {
-  // T-056: the newest "Worked for" line survives, since history doesn't hold it.
+  // The newest time stays for the side panel; the transcript takes them from the history (T-217).
   update(chatKey(chat), (c) => {
     if (c.run) return c;
     const worked = c.items.filter((i) => i.kind === "worked").slice(-1);

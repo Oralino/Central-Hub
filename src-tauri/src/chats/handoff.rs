@@ -1244,7 +1244,7 @@ pub(crate) fn build_initial_segment(
         model_label,
         source,
         engine,
-        effort: None,
+        effort: chats.effort_of(summary.tool, &summary.id),
         carry: None,
         handoff_text: None,
         handoff_tokens: None,

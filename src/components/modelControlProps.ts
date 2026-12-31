@@ -1,14 +1,5 @@
 import type { Dispatch, RefObject, ReactNode, SetStateAction } from "react";
-import type {
-  ChatSummary,
-  ChatTool,
-  Effort,
-  Engine,
-  LocalSourceId,
-  ModelFamily,
-  SwitchTarget,
-  Transcript,
-} from "../chats/api";
+import type { ChatSummary, ChatTool, Effort, Engine, LocalSourceId, ModelFamily, SwitchTarget } from "../chats/api";
 import { fitEffort, type useNewChatPicks } from "./NewChatControls";
 import { matchModel } from "../chats/modelMatch";
 import type { ModelControlProps } from "./ModelControl";
@@ -18,13 +9,17 @@ type NewChat = ReturnType<typeof useNewChatPicks>;
 /**
  * What the model button needs from ChatView (T-089): for a new chat the picks, for an open chat the
  * pending model switch or, when nothing is pending, the chat's own model. A change to an open chat's
- * effort or engine becomes a pending switch to the same model, as a model pick does.
+ * effort or engine becomes a pending switch to the same model, as a model pick does; going back to
+ * what the chat runs on takes the pending switch away.
  */
 export function buildModelControlProps(a: {
   chat: ChatSummary | null;
   newChat: NewChat;
-  transcript: Transcript | null;
+  /** The level the open chat runs at, when known (T-215). */
+  activeEffort: Effort | null;
   pendingSwitch: SwitchTarget | null;
+  /** A switch on its way: what the chat runs on from now, though its history can't say so yet (T-215). */
+  sentSwitch: SwitchTarget | null;
   setPendingSwitch: Dispatch<SetStateAction<SwitchTarget | null>>;
   activeModel: string;
   activeSource: LocalSourceId | null;
@@ -35,7 +30,7 @@ export function buildModelControlProps(a: {
   footer: ReactNode;
   triggerRef: RefObject<HTMLButtonElement | null>;
 }): ModelControlProps {
-  const { chat, newChat, pendingSwitch, setPendingSwitch } = a;
+  const { chat, newChat, pendingSwitch, sentSwitch, setPendingSwitch } = a;
   const onOpen = () => {
     // Cheap while the list is fresh: `loadCatalog` keeps it and decides when to read again.
     newChat.reloadCatalog();
@@ -69,7 +64,7 @@ export function buildModelControlProps(a: {
     };
   }
 
-  const currentTarget = { tool: chat.tool, model: a.activeModel, source: a.activeSource };
+  const currentTarget = sentSwitch ?? { tool: chat.tool, model: a.activeModel, source: a.activeSource };
   const family =
     newChat.catalog && !a.activeSource
       ? matchModel(
@@ -82,21 +77,31 @@ export function buildModelControlProps(a: {
         )
       : null;
   const activeEngine: Engine | null = a.activeSource ? (chat.tool === "hub" ? "plain" : "claudeCode") : null;
+  const canPickEffort = chat.tool === "claudeCode" || chat.tool === "antigravity" || chat.tool === "codex";
+  const current: SwitchTarget | null =
+    sentSwitch ??
+    (family && canPickEffort
+      ? { tool: chat.tool, model: family.id, effort: a.activeEffort, source: null, engine: null }
+      : null);
+  const shown = pendingSwitch ?? sentSwitch;
   return {
     ...common,
-    value: pendingSwitch
-      ? { tool: pendingSwitch.tool, model: pendingSwitch.model, source: pendingSwitch.source }
-      : currentTarget,
+    value: shown ? { tool: shown.tool, model: shown.model, source: shown.source } : currentTarget,
     currentTarget,
-    triggerLabel: pendingSwitch ? undefined : a.activeModelLabel,
-    effort: pendingSwitch ? pendingSwitch.effort : (a.transcript?.effort ?? null),
+    triggerLabel: shown ? undefined : a.activeModelLabel,
+    effort: shown ? shown.effort : a.activeEffort,
     onEffort: (e) => {
-      if (pendingSwitch) setPendingSwitch({ ...pendingSwitch, effort: e });
-      else if (family && (chat.tool === "claudeCode" || chat.tool === "antigravity" || chat.tool === "codex")) {
-        setPendingSwitch({ tool: chat.tool, model: family.id, effort: e, source: null, engine: null });
-      }
+      const base = pendingSwitch ?? current;
+      if (!base) return;
+      const isCurrent =
+        !!current &&
+        e === current.effort &&
+        base.tool === current.tool &&
+        base.model === current.model &&
+        base.source === current.source;
+      setPendingSwitch(isCurrent ? null : { ...base, effort: e });
     },
-    engine: pendingSwitch ? a.pendingEngine : activeEngine,
+    engine: pendingSwitch ? a.pendingEngine : sentSwitch ? sentSwitch.engine : activeEngine,
     onEngine: (e) => {
       const tool: ChatTool = e === "plain" ? "hub" : "claudeCode";
       if (pendingSwitch) setPendingSwitch({ ...pendingSwitch, engine: e, tool });

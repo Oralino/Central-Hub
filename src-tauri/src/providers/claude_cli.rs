@@ -412,6 +412,18 @@ pub fn new_command(
     build(program, cwd, prompt, mode, &extra, false)
 }
 
+/// Gives a resumed chat its own level back, and its model when the session doesn't name one yet
+/// (T-215): `--resume` keeps only the model, and takes the owner's default level. Called by
+/// `chats::runs::send_chat_message`.
+pub fn keep_choice(cmd: &mut CliCommand, model: Option<String>, effort: Option<Effort>) {
+    if let Some(m) = model {
+        cmd.args.extend(["--model".into(), m.into()]);
+    }
+    if let Some(e) = effort {
+        cmd.args.extend(["--effort".into(), e.word().into()]);
+    }
+}
+
 /// `new_command` for `process::start_interactive` (T-055); see `command_interactive`.
 pub fn new_command_interactive(
     program: PathBuf,
