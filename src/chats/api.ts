@@ -17,9 +17,11 @@ export interface ChatSummary {
   updatedMs: number;
   /** UI only (T-011): a chat the hub just started, not yet in the index */
   isNew?: boolean;
-  /** UI only (T-046): model id & source known before `loadTranscript` finishes on a newly adopted chat */
+  /** UI only (T-046): model id, source and level (T-215) known before `loadTranscript` finishes on a newly
+   * adopted chat */
   pendingModel?: string;
   pendingSource?: LocalSourceId | null;
+  pendingEffort?: Effort | null;
   /** A Claude Code chat on a Local · API model (T-034): "qwen38-27b-64k via Ollama" */
   via?: string;
   /** Hub thread id when this chat is part of a multi-model thread (T-046). */

@@ -2105,3 +2105,129 @@ fn search_leaves_out_the_title_line() {
     let hits = state.search("boil", &|| false).hits;
     assert_eq!(hits[0].snippet.as_deref(), Some("Boil it."));
 }
+
+/// A message sent into a running reply, as Claude Code 2.1.358 saves one it read mid-turn.
+fn steered(prompt: serde_json::Value, mode: &str, origin: serde_json::Value) -> String {
+    serde_json::json!({"type":"attachment","isSidechain":false,"timestamp":"2026-12-28T09:10:37.914Z",
+        "attachment":{"type":"queued_command","prompt":prompt,"commandMode":mode,"origin":origin,
+            "hostsOwnTurn":true},"renderedRole":"system"})
+    .to_string()
+}
+
+#[test]
+fn a_message_steered_into_a_reply_stays_in_the_history() {
+    let h = home();
+    let text = |t: &str| assistant(CWD, serde_json::json!([{"type":"text","text":t}]));
+    let p = session(
+        h.path(),
+        "p",
+        "a1",
+        &[
+            user(CWD, "go"),
+            assistant(
+                CWD,
+                serde_json::json!([{"type":"tool_use","id":"t1","name":"Bash","input":{}}]),
+            ),
+            steered("use tabs".into(), "prompt", serde_json::Value::Null),
+            steered(
+                serde_json::json!([{"type":"text","text":"and look at this"}]),
+                "prompt",
+                serde_json::json!({"kind":"human"}),
+            ),
+            // The CLI's own notices are not the owner's messages.
+            steered(
+                "<task-notification>x".into(),
+                "prompt",
+                serde_json::Value::Null,
+            ),
+            steered(
+                "a task ended".into(),
+                "task-notification",
+                serde_json::Value::Null,
+            ),
+            steered(
+                "from a peer".into(),
+                "prompt",
+                serde_json::json!({"kind":"peer"}),
+            ),
+            text("done"),
+        ],
+    );
+    let (msgs, _) = read_transcript(&p).unwrap();
+    let got: Vec<(Role, &str)> = msgs.iter().map(|m| (m.role, m.text.as_str())).collect();
+    assert_eq!(
+        got,
+        vec![
+            (Role::User, "go"),
+            (Role::Tool, "Bash"),
+            (Role::User, "use tabs"),
+            (Role::User, "and look at this"),
+            (Role::Assistant, "done"),
+        ]
+    );
+    assert!(msgs[2].at_ms.is_some());
+    // Threads saved before keep their positions.
+    assert_eq!(super::counted_len(&msgs), 3);
+}
+
+#[test]
+fn a_chat_keeps_the_level_it_runs_at() {
+    let h = home();
+    let data = tempfile::tempdir().unwrap();
+    let reply = |effort: &str| {
+        serde_json::json!({"type":"assistant","cwd":CWD,"effort":effort,"message":{"role":"assistant",
+            "model":"claude-opus-5-6","content":[{"type":"tool_use","id":"t","name":"Agent",
+            "input":{"effort":"low"}}]}})
+        .to_string()
+    };
+    session(
+        h.path(),
+        "p",
+        "ran",
+        &[user(CWD, "hi"), reply("medium"), reply("high")],
+    );
+    // Its only reply is older than the part of the file read first.
+    let long = "x".repeat(600 * 1024);
+    session(
+        h.path(),
+        "p",
+        "long",
+        &[user(CWD, "hi"), reply("max"), user(CWD, &long)],
+    );
+    // Stopped before a reply began: only what was picked can tell.
+    session(h.path(), "p", "stopped", &[user(CWD, "hi")]);
+    let state = ChatsState::new(Roots::new(h.path().to_path_buf()), data.path());
+    state.list();
+    let pick = |model: &str, effort| super::picks::Pick {
+        model: model.into(),
+        effort: Some(effort),
+    };
+    state
+        .picks
+        .set("stopped", pick("haiku", Effort::Low))
+        .unwrap();
+    state.picks.set("ran", pick("opus", Effort::Low)).unwrap();
+
+    let level = |id: &str| state.effort_of(Tool::ClaudeCode, id);
+    assert_eq!(level("ran"), Some(Effort::High));
+    assert_eq!(level("long"), Some(Effort::Max));
+    assert_eq!(level("stopped"), Some(Effort::Low));
+    assert_eq!(state.picked_model("ran"), None, "its file names the model");
+    assert_eq!(state.picked_model("stopped").as_deref(), Some("haiku"));
+
+    let t = state.transcript(Tool::ClaudeCode, "ran").unwrap();
+    assert_eq!(t.effort, Some(Effort::High));
+    let t = state.transcript(Tool::ClaudeCode, "stopped").unwrap();
+    assert_eq!(
+        (t.model.as_deref(), t.effort),
+        (Some("haiku"), Some(Effort::Low))
+    );
+
+    // A chat on a Local · API model has no level of Central's.
+    let local = super::backends::ChatBackend {
+        source: "ollama".into(),
+        model: "m".into(),
+    };
+    state.backends.set("ran", local).unwrap();
+    assert_eq!(level("ran"), None);
+}

@@ -90,11 +90,7 @@ fn parse(output: &str) -> Vec<ClaudeModel> {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|l| {
-                        Effort::ALL
-                            .into_iter()
-                            .find(|e| Some(e.word()) == l.as_str())
-                    })
+                    .filter_map(|l| Effort::from_word(l.as_str()?))
                     .collect(),
             })
         })

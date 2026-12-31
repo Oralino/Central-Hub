@@ -19,6 +19,7 @@ pub mod model_options;
 pub mod names;
 mod naming;
 pub mod next_prompt;
+pub mod picks;
 pub mod runs;
 pub mod search;
 pub mod stats;
@@ -31,6 +32,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use crate::extensions::roots::Roots;
+use crate::providers::Effort;
 use model::{
     ArchiveResult, ArchivedChats, ChatIndex, ChatSummary, ChatToolStatus, DeletePreview, Folder,
     Message, Role, Tool, ToolGroup, Transcript,
@@ -49,6 +51,8 @@ pub struct ChatsState {
     last: Mutex<Vec<ChatSummary>>,
     /// Chats running on a Local · API model (T-034), kept in the app data folder.
     pub backends: backends::Backends,
+    /// What each new Claude Code chat was started with (T-215), kept in the app data folder.
+    pub picks: picks::Picks,
     /// The hub's own Plain chats (T-035), saved in the app data folder.
     pub hub: hub::HubStore,
     /// Multi-model chat threads and cached handoffs (T-046), kept in `<app data>/chat-threads.json`.
@@ -102,6 +106,7 @@ impl ChatsState {
             claude: Mutex::new(claude::ClaudeScanner::default()),
             last: Mutex::new(Vec::new()),
             backends: backends::Backends::load(data_dir),
+            picks: picks::Picks::load(data_dir),
             hub: hub::HubStore::new(data_dir),
             threads: threads::ThreadStore::load(data_dir),
             worktrees: worktrees::WorktreeStore::load(data_dir),
@@ -642,6 +647,7 @@ impl ChatsState {
                             .forget(seg_id, &path);
                     }
                     let _ = self.backends.remove(seg_id);
+                    let _ = self.picks.remove(seg_id);
                     archive_cleanup.push(archives::archive_key(Tool::ClaudeCode, seg_id));
                 }
                 Tool::Antigravity => {
@@ -716,6 +722,40 @@ impl ChatsState {
             }
             _ => Err("History is not available for this tool.".into()),
         }
+    }
+
+    /// The thinking level a chat runs at (T-215): the one picked when it switched to its current
+    /// session, else the one its last reply ran at, else the one it was started with. `None` for a
+    /// Local · API model, which has no levels. Shown on the model button and given to every reply
+    /// (`runs::send_chat_message`), so the two always agree.
+    pub fn effort_of(&self, tool: Tool, id: &str) -> Option<Effort> {
+        if tool == Tool::ClaudeCode && self.backends.get(id).is_some() {
+            return None;
+        }
+        self.threads
+            .find_by_chat(tool, id)
+            .and_then(|t| t.segments.into_iter().next_back())
+            .filter(|s| s.tool == tool && s.chat_id == id)
+            .and_then(|s| s.effort)
+            .or_else(|| match tool {
+                Tool::ClaudeCode => self
+                    .claude_path(id)
+                    .and_then(|p| claude::last_effort(&p))
+                    .or_else(|| self.picks.get(id)?.effort),
+                Tool::Codex => codex::find_file(&codex_sessions(&self.roots), id)
+                    .and_then(|p| codex::last_effort(&p)),
+                _ => None,
+            })
+    }
+
+    /// The model a Claude Code chat was started with, when its file can't tell because no reply
+    /// began (T-215): resuming it would take Claude Code's default model.
+    pub fn picked_model(&self, id: &str) -> Option<String> {
+        if self.backends.get(id).is_some() {
+            return None;
+        }
+        let pick = self.picks.get(id)?;
+        (!claude::has_reply(&self.claude_path(id)?)).then_some(pick.model)
     }
 
     /// Raw message count of one underlying session (`start_index` / `left_at_count` coordinate).
@@ -839,6 +879,9 @@ impl ChatsState {
                 let (alias, label) = claude_models::normalize(&m);
                 transcript.model = Some(alias);
                 transcript.model_label = Some(label);
+            } else if let Some(pick) = self.picks.get(id) {
+                transcript.model_label = Some(claude_models::label(&pick.model));
+                transcript.model = Some(pick.model);
             }
         } else if tool == Tool::Codex {
             // Unreadable or missing history keeps the "stays in Codex" note rather than failing.
@@ -875,10 +918,8 @@ impl ChatsState {
             if transcript.engine.is_none() {
                 transcript.engine = seg.engine;
             }
-            if transcript.effort.is_none() {
-                transcript.effort = seg.effort;
-            }
         }
+        transcript.effort = self.effort_of(tool, id);
         transcript.truncated = transcript.hidden > 0;
         Ok(transcript)
     }
@@ -989,7 +1030,7 @@ impl ChatsState {
             model_label: Some(ran.unwrap_or_else(|| active.model_label.clone())),
             source: active.source.clone(),
             engine: active.engine,
-            effort: active.effort,
+            effort: self.effort_of(active.tool, &active.chat_id),
             thread: Some(thread.id.clone()),
             tasks: if active.tool == Tool::Antigravity {
                 agy_tasks(&self.roots, &active.chat_id)

@@ -20,6 +20,7 @@ use super::hub::{StoredMessage, StoredRole};
 use super::model::{ChatSummary, Tool};
 use super::names;
 use super::next_prompt;
+use super::picks::Pick;
 use crate::approvals::{ApprovalSource, Approvals};
 use crate::extensions::roots::Roots;
 use crate::providers::antigravity::ModelFamily;
@@ -1141,6 +1142,13 @@ pub fn send_chat_message(
     if backend.as_ref().is_some_and(|b| b.source == "anthropic") {
         add_budget(&app, &mut cmd, tool, &id);
     }
+    if tool == Tool::ClaudeCode && backend.is_none() {
+        claude_cli::keep_choice(
+            &mut cmd,
+            chats.picked_model(&id),
+            chats.effort_of(tool, &id),
+        );
+    }
     let start = cli_start(
         &app,
         tool,
@@ -1169,7 +1177,8 @@ pub fn send_chat_message(
 /// What `launch` starts: a reply in a known chat, a new chat, or a switched segment (T-046).
 enum Launch {
     Reply,
-    New(Option<ChatBackend>),
+    /// A new chat, with its Local · API model or else what was picked for it (T-215).
+    New(Option<ChatBackend>, Option<Pick>),
     HubNew(HubRun),
     HubReply(HubRun),
     SwitchNew {
@@ -1486,9 +1495,13 @@ fn launch_with_reservation(
     meta: RunMeta,
     start: impl FnOnce(&str) -> Result<RunningTask, String>,
 ) -> Result<String, String> {
+    let mut pick = None;
     let (new_chat, backend, hub, pending_switch, resume_switch) = match kind {
         Launch::Reply => (false, None, None, None, None),
-        Launch::New(b) => (true, b, None, None, None),
+        Launch::New(b, p) => {
+            pick = p;
+            (true, b, None, None, None)
+        }
         Launch::HubNew(h) => (true, None, Some(h), None, None),
         Launch::HubReply(h) => (false, None, Some(h), None, None),
         Launch::SwitchNew { backend, switch } => (true, backend, None, Some(switch), None),
@@ -1673,6 +1686,7 @@ fn launch_with_reservation(
         unlisted: new_chat && hub.is_none(),
         hub,
         backend,
+        pick,
         pending_switch,
         naming,
         meter,
@@ -1788,6 +1802,8 @@ struct RunForwarder {
     unlisted: bool,
     hub: Option<HubRun>,
     backend: Option<ChatBackend>,
+    /// What a new Claude Code chat was started with, saved once it has an id (T-215).
+    pick: Option<Pick>,
     pending_switch: Option<PendingSwitch>,
     /// The start of a new chat's first reply, until its title line is found or given up on.
     naming: Option<String>,
@@ -1997,6 +2013,11 @@ impl RunForwarder {
             && let Err(e) = chats.backends.set(session_id, b.clone())
         {
             eprintln!("central-hub: couldn't save a chat's model ({e})");
+        }
+        if let Some(pick) = self.pick.take()
+            && let Err(e) = chats.picks.set(session_id, pick)
+        {
+            eprintln!("central-hub: couldn't save a chat's model and level ({e})");
         }
         if let Some(mut sw) = self.pending_switch.take() {
             sw.next_segment.chat_id = session_id.to_string();
@@ -3244,7 +3265,7 @@ pub fn start_chat(
             &runs,
             Tool::ClaudeCode,
             String::new(),
-            Launch::New(Some(backend.clone())),
+            Launch::New(Some(backend.clone()), None),
             RunMeta {
                 prompt,
                 mode,
@@ -3278,7 +3299,7 @@ pub fn start_chat(
             &runs,
             tool,
             String::new(),
-            Launch::New(None),
+            Launch::New(None, None),
             RunMeta {
                 prompt,
                 mode,
@@ -3295,6 +3316,10 @@ pub fn start_chat(
     let claude = (tool == Tool::ClaudeCode)
         .then(|| find_claude(&chats.roots.home))
         .flatten();
+    let pick = (tool == Tool::ClaudeCode).then(|| Pick {
+        model: model.clone(),
+        effort,
+    });
     let (cmd, parser) = plan_new(
         &chats.roots,
         claude,
@@ -3311,7 +3336,7 @@ pub fn start_chat(
         &runs,
         tool,
         String::new(),
-        Launch::New(None),
+        Launch::New(None, pick),
         RunMeta {
             prompt,
             mode,
