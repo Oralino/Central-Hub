@@ -88,7 +88,16 @@ function usePicture(id: string | null) {
   return { view, error, refused, retry: () => setRefused(false), refresh: () => kick.current() };
 }
 
-export default function BrowserScreen({ owner, root }: { owner: string; root: string | null }) {
+type Props = {
+  owner: string;
+  root: string | null;
+  /** A page to open at once, asked for by "Open in browser" in a viewer (T-226). */
+  ask?: string;
+  /** The page in `ask` is being opened, so it isn't asked for again. */
+  onAsked: () => void;
+};
+
+export default function BrowserScreen({ owner, root, ask, onAsked }: Props) {
   const [id, setId] = useState<string | null>(null);
   const [listing, setListing] = useState(true);
   const [failed, setFailed] = useState<string | null>(null);
@@ -98,7 +107,27 @@ export default function BrowserScreen({ owner, root }: { owner: string; root: st
   const picture = usePicture(id);
   const { view } = picture;
 
+  // Opens the asked page instead of listing the open ones: showing the old page first would ask the owner
+  // to confirm that one too. Not opened (cancelled, a file the PC refuses): its address stays, to try again.
+  const opening = useRef(false);
   useEffect(() => {
+    if (!ask || opening.current) return;
+    opening.current = true;
+    onAsked();
+    browserApi
+      .open(owner, ask)
+      .then(setId, (e) => {
+        setDraft(ask);
+        setFailed(String(e));
+      })
+      .finally(() => {
+        opening.current = false;
+        setListing(false);
+      });
+  }, [ask, owner, onAsked]);
+
+  useEffect(() => {
+    if (opening.current) return;
     let alive = true;
     browserApi
       .list(owner)

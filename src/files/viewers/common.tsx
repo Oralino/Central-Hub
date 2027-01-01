@@ -75,7 +75,7 @@ export const textBytes = (s: string) => new TextEncoder().encode(s).length;
 /** The bar above a viewer: the file's facts on the left, the viewer's own switches on the right. */
 export function ViewerBar({ probe, children }: { probe: FileProbe; children?: ReactNode }) {
   return (
-    <div className="flex h-10 shrink-0 items-center gap-3 border-b border-line bg-surface-sunk px-3 text-[12px] text-text-muted">
+    <div className="flex min-h-10 shrink-0 items-center gap-3 border-b border-line bg-surface-sunk px-3 py-1 text-[12px] text-text-muted">
       <span className="min-w-0 flex-1 truncate font-mono" title={probe.rel ?? ""}>
         {probe.rel} ({formatSize(probe.size)})
       </span>

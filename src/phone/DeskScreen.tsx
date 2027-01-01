@@ -20,6 +20,7 @@ import { MemorySection } from "../usage/MemorySection";
 import UsageView from "../usage/UsageView";
 import { allChats } from "./ChatsScreen";
 import { chatHref, jobHref, type Route } from "./routes";
+import { OpenInTools } from "./toolsChoice";
 
 // Its own chunk, so the chat stays light.
 const ToolsScreen = lazy(() => import("./ToolsScreen"));
@@ -40,12 +41,15 @@ type Props = {
 
 export default function DeskScreen(props: Props) {
   const { route } = props;
+  // The chat a new one turned into: it isn't in the index until its first reply ends. Kept here, so its
+  // tools screen finds it too.
+  const [started, setStarted] = useState<ChatSummary | null>(null);
   switch (route.screen) {
     case "chat":
     case "new-chat":
-      return <Chat {...props} />;
+      return <Chat {...props} started={started} onStarted={setStarted} />;
     case "tools":
-      return <Tools {...props} />;
+      return <Tools {...props} started={started} />;
     case "jobs":
     case "job":
       return <Jobs {...props} />;
@@ -69,9 +73,16 @@ export default function DeskScreen(props: Props) {
 }
 
 /** One chat, or the new-chat box. A new chat gets its address as soon as its tool names it. */
-function Chat({ route, index, jobs, needsItems, waitingIds, teams }: Props) {
-  // The chat a new one turned into: it isn't in the index until its first reply ends.
-  const [started, setStarted] = useState<ChatSummary | null>(null);
+function Chat({
+  route,
+  index,
+  jobs,
+  needsItems,
+  waitingIds,
+  teams,
+  started,
+  onStarted,
+}: Props & { started: ChatSummary | null; onStarted: (chat: ChatSummary | null) => void }) {
   const listed =
     route.screen === "chat" ? allChats(index).find((c) => c.tool === route.tool && c.id === route.id) : null;
   const known = route.screen === "chat" && started?.tool === route.tool && started.id === route.id ? started : null;
@@ -83,13 +94,16 @@ function Chat({ route, index, jobs, needsItems, waitingIds, teams }: Props) {
   const rosters = useMemo(() => teams.map(rosterToOption), [teams]);
   const folders = useMemo(() => index?.folders.map((f) => f.path) ?? [], [index]);
 
-  const open = useCallback((next: ChatSummary | null) => {
-    setStarted(next);
-    const hash = next ? chatHref(next) : "#/new-chat";
-    if (window.location.hash === hash) return;
-    // The new-chat screen is replaced, so Back goes to the list and not to an empty box.
-    window.location.replace(hash);
-  }, []);
+  const open = useCallback(
+    (next: ChatSummary | null) => {
+      onStarted(next);
+      const hash = next ? chatHref(next) : "#/new-chat";
+      if (window.location.hash === hash) return;
+      // The new-chat screen is replaced, so Back goes to the list and not to an empty box.
+      window.location.replace(hash);
+    },
+    [onStarted],
+  );
 
   if (route.screen === "chat" && !chat)
     return (
@@ -101,6 +115,7 @@ function Chat({ route, index, jobs, needsItems, waitingIds, teams }: Props) {
   return (
     <>
       <StrataLoadHost />
+      <OpenInTools chat={chat} />
       <ChatView
         chat={chat}
         defaultFolder={null}
@@ -125,9 +140,11 @@ function Chat({ route, index, jobs, needsItems, waitingIds, teams }: Props) {
 }
 
 /** A chat's tools screen, once the chat is found in the list. */
-function Tools({ route, index, jobs, teams, settings }: Props) {
+function Tools({ route, index, jobs, teams, settings, started }: Props & { started: ChatSummary | null }) {
   const chat =
-    route.screen === "tools" ? allChats(index).find((c) => c.tool === route.tool && c.id === route.id) : null;
+    route.screen === "tools"
+      ? [...allChats(index), ...(started ? [started] : [])].find((c) => c.tool === route.tool && c.id === route.id)
+      : null;
   if (!chat)
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-text-muted">
