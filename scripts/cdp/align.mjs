@@ -10,6 +10,9 @@ const OFF = 4;
 const CHECK = 12;
 /** Furthest two centres in a row may be apart and still look like a failed attempt to line up. */
 const ROW_MAX = 6;
+/** Empty space (px) beside truncated text before it counts as needlessly cut off. */
+const TRUNC_CHECK = 24;
+const TRUNC_OFF = 40;
 
 /**
  * Reads the visible boxes under `selector`, or under the front dialog, or the whole page. Sent to the page
@@ -45,27 +48,43 @@ export async function collect(selector) {
   });
   const clear = (c) => c === "transparent" || /[,/]\s*0\)$/.test(c);
   const MEDIA = new Set(["svg", "img", "input", "textarea", "select", "canvas", "video", "iframe", "hr"]);
+  const RAW = new Set(["pre", "textarea", "select"]);
+  const OVERLAY_ROLE = new Set(["menu", "listbox", "tooltip", "dialog", "alertdialog"]);
+  const NON_CIRCLE_ROLE = new Set(["switch", "progressbar", "slider", "separator", "scrollbar"]);
+  let nextLayer = 0;
 
-  /** A run of text: its box, and its first line with the baseline. */
-  function textNode(node, style) {
+  /** A run of text: its box, its first line with the baseline, and visible line rects for overlap/squeeze checks. */
+  function textNode(node, style, layer, view, raw) {
     const range = document.createRange();
     range.selectNodeContents(node);
-    const lines = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5).map(box);
-    if (lines.length === 0) return null;
+    const allLines = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5).map(box);
+    if (allLines.length === 0) return null;
     pen.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-    const first = lines[0];
+    const first = allLines[0];
+    const clean = node.textContent.trim().replace(/\s+/g, " ");
+    // Visible lines clipped to scroll/overflow ancestors; skipped in code/terminal blocks and invisible text layers.
+    const lines =
+      raw || clear(style.color)
+        ? []
+        : allLines
+            .map((r) => (view ? within(r, view) : r))
+            .filter((r) => r.r - r.l > 1 && r.b - r.t > 1);
     return {
-      name: `"${node.textContent.trim().replace(/\s+/g, " ").slice(0, 40)}"`,
+      name: `"${clean.slice(0, 40)}"`,
       kind: "text",
-      box: join(lines),
+      box: join(allLines),
       line: { t: first.t, b: first.b, base: first.t + pen.measureText("x").fontBoundingBoxAscent },
+      lines,
+      chars: clean.length,
+      layer,
       children: [],
     };
   }
 
   /** `clips` are the boxes that cut this element off, `frame` the nearest visible box around it, `inSlider`
-   * whether something around it scrolls sideways. */
-  function read(el, clips, frame, inSlider) {
+   * whether something around it scrolls sideways, `layer` isolates floating overlays from page text, `view`
+   * clips text lines to enclosing overflow/scroll boxes, and `raw` skips code/terminal/input regions. */
+  function read(el, clips, frame, inSlider, layer, view, raw) {
     if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return null;
     const style = getComputedStyle(el);
     const rect = box(el.getBoundingClientRect());
@@ -77,8 +96,21 @@ export async function collect(selector) {
     const bordered = sides.every((s) => parseFloat(style[`border${s}Width`]) > 0 && !clear(style[`border${s}Color`]));
     const painted = MEDIA.has(tag) || bordered || !clear(style.backgroundColor) || style.backgroundImage !== "none";
     const media = MEDIA.has(tag);
+    const role = el.getAttribute("role") ?? "";
     const hides = (v) => v === "hidden" || v === "clip";
     const scrolls = (v) => v === "auto" || v === "scroll";
+    // Floating overlays (fixed/sticky, z-indexed absolutes, menus/dialogs) sit in their own layer so
+    // they don't false-alarm as overlapping the page text behind them.
+    const startsLayer =
+      style.position === "fixed" ||
+      style.position === "sticky" ||
+      OVERLAY_ROLE.has(role) ||
+      (style.position === "absolute" && style.zIndex !== "auto");
+    const nextL = startsLayer ? ++nextLayer : layer;
+    const baseView = style.position === "fixed" ? null : view;
+    const clipsView = hides(style.overflowX) || hides(style.overflowY) || scrolls(style.overflowX) || scrolls(style.overflowY);
+    const nextView = clipsView ? (baseView ? within(baseView, rect) : rect) : baseView;
+    const nextRaw = raw || RAW.has(tag) || el.classList.contains("xterm") || el.classList.contains("cm-editor");
     // What scrolls can be brought into view, so an outer edge no longer cuts it off in that direction.
     const inner = (floating ? [] : clips).map((c) => ({
       ...c,
@@ -103,9 +135,9 @@ export async function collect(selector) {
       for (const c of el.childNodes) {
         const n =
           c.nodeType === 3 && c.textContent.trim()
-            ? textNode(c, style)
+            ? textNode(c, style, nextL, nextView, nextRaw)
             : c.nodeType === 1
-              ? read(c, inner, around, slides)
+              ? read(c, inner, around, slides, nextL, nextView, nextRaw)
               : null;
         if (!n) continue;
         if (n.kind === "text") {
@@ -132,6 +164,28 @@ export async function collect(selector) {
       el.querySelector("img[alt]")?.alt;
     const flow = children.filter((c) => !c.floating);
     const row = /flex$/.test(style.display) && !style.flexDirection.startsWith("column");
+    // Truncated with "…": note how many px were cut off and whether an explicit max-width cap was set.
+    const trunc =
+      !media && style.textOverflow === "ellipsis" && hides(style.overflowX) && el.scrollWidth > el.clientWidth + 1
+        ? {
+            cut: Math.round(el.scrollWidth - el.clientWidth),
+            capped: style.maxWidth !== "none" && style.maxWidth !== "100%",
+          }
+        : null;
+    // Fully rounded leaf/icon box that may have been squashed into an oval (skips switches, bars, text pills).
+    const w = rect.r - rect.l;
+    const h = rect.b - rect.t;
+    const corners = ["TopLeft", "TopRight", "BottomRight", "BottomLeft"];
+    const rounded =
+      painted &&
+      !media &&
+      w >= 3 &&
+      h >= 3 &&
+      !NON_CIRCLE_ROLE.has(role) &&
+      tag !== "progress" &&
+      children.every((c) => c.kind === "media") &&
+      children.length <= 1 &&
+      corners.every((c) => parseFloat(style[`border${c}Radius`]) >= Math.min(w, h) / 2 - 0.5);
     return {
       name: label ? `${tag} "${label.slice(0, 40)}"` : tag,
       cls: (el.getAttribute("class") ?? "").slice(0, 90),
@@ -144,13 +198,17 @@ export async function collect(selector) {
       // A thick line along one side, such as under a tab, doesn't move the middle of what is inside.
       trim: painted && !media ? [parseFloat(style.borderTopWidth), parseFloat(style.borderBottomWidth)] : [0, 0],
       end: /right|end/.test(style.textAlign) || /end/.test(style.alignItems),
+      padR: parseFloat(style.paddingRight) || 0,
+      centered: /center/.test(style.justifyContent),
+      trunc,
+      circle: rounded ? { w, h, shrink: style.flexShrink !== "0", pill: tag === "button" || tag === "a" } : null,
       rect,
       box: painted || flow.length === 0 ? rect : join(flow.map((c) => c.box)),
       children,
     };
   }
 
-  const tree = read(root, [], null, false);
+  const tree = read(root, [], null, false, 0, null, false);
   return tree ? { tree, width: innerWidth, height: innerHeight } : { error: "Nothing is visible there." };
 }
 
@@ -322,7 +380,88 @@ export function findMisaligned({ tree, width }) {
     });
   }
 
-  function text(n, parent) {
+  const layers = new Map();
+
+  /** Groups text client rects into distinct visual lines and measures the widest one. */
+  function visualLines(rects) {
+    const rows = [];
+    for (const r of rects) {
+      const hit = rows.find((g) => Math.abs(g.t - r.t) <= 4);
+      if (hit) hit.w += r.r - r.l;
+      else rows.push({ t: r.t, w: r.r - r.l });
+    }
+    return { count: rows.length, maxW: rows.reduce((m, g) => Math.max(m, g.w), 0) };
+  }
+
+  /** Text squeezed to 1-2 words per line because a sibling in its flex row took most of the space. */
+  function squeezed(n, ancestors) {
+    if (!n.lines?.length || !n.chars) return;
+    const { count, maxW } = visualLines(n.lines);
+    if (count < 3 || n.chars / count >= 14 || maxW >= 140) return;
+    // Walk up to the nearest flex row without crossing out of a standalone painted box (such as a sidebar or card).
+    let branch = n;
+    for (let i = ancestors.length - 1; i >= 0; i--) {
+      const anc = ancestors[i];
+      if (anc.layout === "row") {
+        const flow = anc.children.filter((c) => !c.floating);
+        const line = inLines(flow).find((l) => l.includes(branch));
+        const rowW = anc.rect.r - anc.rect.l;
+        if (line && line.length >= 2 && rowW >= Math.max(220, maxW * 2.1)) {
+          const level = n.chars / count < 11 || count >= 4 ? "off" : "check";
+          add(level, "squeeze", `${n.name} is squeezed into ${count} lines (${Math.round(maxW)} px wide)`, n, anc);
+        }
+        return;
+      }
+      if (anc.kind === "box") return;
+      branch = anc;
+    }
+  }
+
+  /** Truncated text with empty room beside it on the same flex row (skips explicit max-width caps). */
+  function truncated(n, ancestors) {
+    if (!n.trunc || n.trunc.capped || n.trunc.cut <= 2) return;
+    let branch = n;
+    for (let i = ancestors.length - 1; i >= 0; i--) {
+      const anc = ancestors[i];
+      if (anc.layout === "row") {
+        if (anc.centered) return;
+        const flow = anc.children.filter((c) => !c.floating);
+        const line = inLines(flow).find((l) => l.includes(branch));
+        if (!line) return;
+        const rightOf = (m) => (m.rect ?? m.box).r;
+        const innerRight = anc.rect.r - (anc.padR ?? 0);
+        const freeEnd = innerRight - Math.max(...line.map(rightOf));
+        const idx = line.indexOf(branch);
+        const gapNext = idx >= 0 && idx < line.length - 1 ? (line[idx + 1].rect ?? line[idx + 1].box).l - rightOf(branch) - 16 : 0;
+        const insideBranch = branch !== n ? rightOf(branch) - rightOf(n) - 16 : 0;
+        const room = Math.max(freeEnd, gapNext, insideBranch);
+        if (room > TRUNC_CHECK) {
+          const level = room >= TRUNC_OFF && n.trunc.cut >= 6 ? "off" : "check";
+          add(level, "trunc", `${n.name} is cut off with ${Math.round(room)} px free beside it`, n, anc);
+        }
+        return;
+      }
+      if (anc.kind === "box" || anc.layout === "grid") return;
+      branch = anc;
+    }
+  }
+
+  /** A fully rounded dot/swatch/icon circle squashed into an oval. */
+  function oval(n, parent) {
+    const c = n.circle;
+    if (!c) return;
+    const { w, h, shrink, pill } = c;
+    // Horizontal squash (taller than wide) is never an intentional pill; vertical squash checks flex columns
+    // and excludes thin bars (h < 7), wide pills (w/h >= 1.75) and interactive pill buttons/links.
+    const taller = w >= 3 && h <= 64 && w < h - 1;
+    const widerSquashed =
+      !pill && parent?.layout === "column" && shrink && h >= 7 && w <= 48 && h < w - 1 && w / h < 1.75;
+    if (taller || widerSquashed) {
+      add("off", "oval", `${n.name} is squashed to ${Math.round(w)}x${Math.round(h)} px`, n, parent);
+    }
+  }
+
+  function text(n, parent, ancestors) {
     const b = n.full ?? n.box;
     for (const c of n.cut ?? []) {
       const shown = overlap(b, c.box, "l", "r") > 1 && overlap(b, c.box, "t", "b") > 1;
@@ -341,10 +480,42 @@ export function findMisaligned({ tree, width }) {
     } else if (!n.slides && !n.cut?.some((c) => c.x) && b.l < width && b.r > width + 1) {
       add("off", "cut", `${n.name} runs ${px(b.r - width)} past the window`, n, parent);
     }
+    squeezed(n, ancestors);
+    if (n.lines?.length && !parent?.pulled) {
+      const l = n.layer ?? 0;
+      if (!layers.has(l)) layers.set(l, []);
+      layers.get(l).push({ n, parent });
+    }
   }
 
-  (function walk(n, parent) {
-    if (n.kind === "text") return text(n, parent);
+  /** Text printed on top of other text in the same layer (overlays sit in separate layers). */
+  function textOverlaps() {
+    for (const entries of layers.values()) {
+      const sorted = entries
+        .map((e) => ({
+          ...e,
+          top: Math.min(...e.n.lines.map((l) => l.t)),
+          bot: Math.max(...e.n.lines.map((l) => l.b)),
+        }))
+        .sort((a, b) => a.top - b.top);
+      for (let i = 0; i < sorted.length; i++) {
+        const a = sorted[i];
+        for (let j = i + 1; j < sorted.length; j++) {
+          const b = sorted[j];
+          if (b.top >= a.bot - 5) break;
+          const hit = a.n.lines.some((p) =>
+            b.n.lines.some((q) => overlap(p, q, "l", "r") > 2 && overlap(p, q, "t", "b") > 5),
+          );
+          if (hit) add("off", "overlap", `${b.n.name} overlaps ${a.n.name}`, b.n, b.parent);
+        }
+      }
+    }
+  }
+
+  (function walk(n, parent, ancestors) {
+    if (n.kind === "text") return text(n, parent, ancestors);
+    oval(n, parent);
+    truncated(n, ancestors);
     const flow = n.children.filter((c) => !c.floating);
     if (n.layout === "row") {
       const lines = inLines(flow);
@@ -359,8 +530,11 @@ export function findMisaligned({ tree, width }) {
       ends(flow, n);
       gaps(flow, n, "t", "b");
     }
-    n.children.forEach((c) => walk(c, n));
-  })(tree, null);
+    const nextAnc = [...ancestors, n];
+    n.children.forEach((c) => walk(c, n, nextAnc));
+  })(tree, null, []);
+
+  textOverlaps();
 
   return [...found.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === "off" ? -1 : 1));
 }

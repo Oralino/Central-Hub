@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-225 Add overlap, squeeze, truncation and oval checks to the alignment checker](tickets/in-progress/T-225-align-extra-checks.md): catch text over text, squeezed descriptions, cut-off names with free room and squashed circles in `cdp.mjs align`
 - [T-224 Line up every screen](tickets/in-progress/T-224-align-every-screen.md): every screen, window and menu measured, with a before and after
 - [T-223 Small alignment faults in Extensions and the sidebar](tickets/in-progress/T-223-alignment-faults.md): buttons without a border line up with what is above them
 - [T-222 A checker that finds misaligned UI](tickets/in-progress/T-222-alignment-checker.md): agents measure a screen instead of trusting their eyes

@@ -18,8 +18,11 @@ Safety: only the WebView2 browser profile is separate. The dev app uses the owne
 | `edge` | things under each other whose left edges are 1 to 12 px apart |
 | `end` | things pushed to the right in rows under each other that end 1 to 12 px apart |
 | `gap` | one of three or more equal things at another distance than the rest |
-| `overlap` | two things in a row that cover each other |
+| `overlap` | two things in a row that cover each other, or text printed over other text in the same layer |
 | `cut`, `spill` | text cut off without "…", or sticking out of its box or the window |
+| `squeeze` | text crushed into 3+ narrow lines because a sibling in its flex row took most of the space |
+| `trunc` | text cut off with "…" while unused space sits beside it on the same flex row |
+| `oval` | a round dot, swatch or circle squashed out of shape |
 
 `OFF` is a likely mistake: fix or explain it. `CHECK` may be meant, such as a row with its own padding. Less than 1 px is ignored as rounding, and large distances count as meant.
 

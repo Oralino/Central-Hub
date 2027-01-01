@@ -176,3 +176,132 @@ test("the same fault in many rows is one finding, and the report says what was l
   assert.match(report({ tree }, found), /^Looked at div column: 10 things[^]*\(3 times\)[^]*1 off, 0 to check/);
   assert.match(report({ tree }, []), /^Looked at [^]*Nothing out of line/);
 });
+
+test("text printed over other text is caught in the same layer, not across overlays", () => {
+  const sameLayer = column(
+    [0, 0, 300, 40],
+    [
+      text("15m", [100, 0, 122, 16], { lines: [box([100, 0, 122, 16])], chars: 3, layer: 0 }),
+      text("now", [102, 0, 128, 16], { lines: [box([102, 0, 128, 16])], chars: 3, layer: 0 }),
+    ],
+  );
+  assert.deepEqual(rules(sameLayer), ["off overlap"]);
+
+  // A dropdown menu or floating button in its own layer does not false-alarm against page text behind it.
+  const acrossLayers = column(
+    [0, 0, 300, 40],
+    [
+      text("Page heading", [100, 0, 180, 16], { lines: [box([100, 0, 180, 16])], chars: 12, layer: 0 }),
+      text("Menu item", [102, 0, 160, 16], { lines: [box([102, 0, 160, 16])], chars: 9, layer: 1 }),
+    ],
+  );
+  assert.deepEqual(rules(acrossLayers), []);
+
+  // Text overlapping other text inside the same overlay is still caught.
+  const insideOverlay = column(
+    [0, 0, 300, 40],
+    [
+      text("Item A", [100, 0, 140, 16], { lines: [box([100, 0, 140, 16])], chars: 6, layer: 1 }),
+      text("Item B", [110, 0, 150, 16], { lines: [box([110, 0, 150, 16])], chars: 6, layer: 1 }),
+    ],
+  );
+  assert.deepEqual(rules(insideOverlay), ["off overlap"]);
+});
+
+test("squeezed text in a flex row is caught, but narrow standalone cards are not", () => {
+  const narrowLines = [box([0, 0, 75, 16]), box([0, 18, 72, 34]), box([0, 36, 70, 52]), box([0, 54, 65, 70])];
+  const squeezedInRow = row(
+    [0, 0, 330, 70],
+    [
+      column([0, 0, 80, 70], [text("Chat messages and labels", [0, 0, 75, 70], { lines: narrowLines, chars: 36 })]),
+      el("box", "select", [110, 15, 330, 55]),
+    ],
+  );
+  assert.deepEqual(rules(squeezedInRow), ["off squeeze"]);
+
+  // A standalone narrow card/sidebar has no flex-row sibling crushing it.
+  const standaloneCard = el(
+    "box",
+    "aside",
+    [0, 0, 90, 80],
+    [text("Chat messages and labels", [0, 0, 75, 70], { lines: narrowLines, chars: 36 })],
+  );
+  assert.deepEqual(rules(standaloneCard), []);
+
+  // Three mild lines (12 chars/line) beside a sibling are flagged as "check".
+  const threeLines = [box([0, 0, 90, 16]), box([0, 18, 88, 34]), box([0, 36, 85, 52])];
+  const mildSqueeze = row(
+    [0, 0, 330, 52],
+    [
+      column(
+        [0, 0, 95, 52],
+        [text("Follows the active theme setting now", [0, 0, 90, 52], { lines: threeLines, chars: 36 })],
+      ),
+      el("box", "select", [120, 8, 330, 44]),
+    ],
+  );
+  assert.deepEqual(rules(mildSqueeze), ["check squeeze"]);
+});
+
+test("truncated text with empty room beside it is caught unless capped or centred", () => {
+  const mk = (trunc: object, rowMore = {}, secondX = 280, rowW = 360) =>
+    row(
+      [0, 0, rowW, 24],
+      [
+        el("group", 'span "Typecheck and build"', [0, 2, 160, 22], [text("Typecheck and build", [0, 2, 160, 22])], {
+          trunc,
+        }),
+        el("box", "span", [secondX, 2, rowW, 22]),
+      ],
+      rowMore,
+    );
+
+  // 104 px empty gap before right-aligned sibling (after 16 px allowance) -> off.
+  assert.deepEqual(rules(mk({ cut: 24, capped: false })), ["off trunc"]);
+  // Explicitly capped with max-width -> allowed.
+  assert.deepEqual(rules(mk({ cut: 24, capped: true })), []);
+  // Centred row -> allowed.
+  assert.deepEqual(rules(mk({ cut: 24, capped: false }, { centered: true })), []);
+  // Tight row with no free space -> allowed.
+  assert.deepEqual(rules(mk({ cut: 24, capped: false }, {}, 172)), []);
+  // 30 px free room before sibling -> check.
+  assert.deepEqual(rules(mk({ cut: 10, capped: false }, {}, 206)), ["check trunc"]);
+  // Empty space after all siblings at the end of the row -> check.
+  const endFree = row(
+    [0, 0, 260, 24],
+    [
+      el("group", 'span "Typecheck"', [0, 2, 160, 22], [text("Typecheck", [0, 2, 160, 22])], {
+        trunc: { cut: 10, capped: false },
+      }),
+      el("box", "span", [170, 2, 230, 22]),
+    ],
+  );
+  assert.deepEqual(rules(endFree), ["check trunc"]);
+});
+
+test("squashed circles are caught without flagging progress bars or switches", () => {
+  const dot = (w: number, h: number, shrink = true, parentLayout = "row") =>
+    el("group", "div", [0, 0, 200, 40], [el("box", "span", [0, 0, w, h], [], { circle: { w, h, shrink } })], {
+      layout: parentLayout,
+    });
+
+  // Status dot (5x8) and swatch (20x36) squashed horizontally.
+  assert.deepEqual(rules(dot(5, 8)), ["off oval"]);
+  assert.deepEqual(rules(dot(20, 36)), ["off oval"]);
+  // Circle squashed vertically in a flex column.
+  assert.deepEqual(rules(dot(16, 12, true, "column")), ["off oval"]);
+  // True circle (within 1 px rounding).
+  assert.deepEqual(rules(dot(12, 12)), []);
+  assert.deepEqual(rules(dot(12, 12.6)), []);
+  // Thin progress bar fill (h < 7), wide pill/switch (w/h >= 1.75) and pill icon buttons are not ovals.
+  assert.deepEqual(rules(dot(10, 5, true, "column")), []);
+  assert.deepEqual(rules(dot(36, 20, true, "column")), []);
+  const pillBtn = el(
+    "group",
+    "div",
+    [0, 0, 200, 40],
+    [el("box", "button", [0, 0, 36, 24], [], { circle: { w: 36, h: 24, shrink: true, pill: true } })],
+    { layout: "column" },
+  );
+  assert.deepEqual(rules(pillBtn), []);
+});
