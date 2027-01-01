@@ -785,10 +785,11 @@ _Code blocks (T-089):_ a header with the language, Copy, and Run for shell block
 `src/ui/Markdown.tsx` (T-026, mockup approved 2026-12-11). Renders an agent's reply like Claude does, with `react-markdown` and `remark-gfm`.
 
 - Inherits the font from its parent (the serif voice in a reply). Paragraphs 12px apart; **bold** in `font-semibold`; headings in sans 18/16/15/14px semibold.
-- Inline code: mono 0.82em on `--surface-raised`, `rounded-sm`. Code blocks: mono 12.5px on `--surface-sunk` with a `--line` border, `rounded-lg`, scroll sideways rather than wrap.
+- Inline code: mono 0.82em in `--syntax-number` on `--surface-raised`, `rounded-sm`. A file name in a chat folder is `--link` with a file icon, no fill, its line number in `--text-tertiary`, and opens a menu (`src/files/PathChip.tsx`). Code blocks: mono 12.5px on `--surface-sunk` with a `--line` border, `rounded-lg`, scroll sideways rather than wrap.
 - Lists with muted markers, quotes with a `--line-strong` left rule, tables in sans 13px with hairline rows.
 - Tables use TableFrame (T-089); a ```chart fence draws a Chart; both are in `src/files/MarkdownBlocks.tsx`.
-- Links in `--accent`, underlined; they open in the system browser (opener plugin) and never navigate the app. Raw HTML in the text is never rendered.
+- Code blocks are coloured by language, and diffs line by line, in `src/files/CodeText.tsx` (T-220, mockup `mockups/chat-color-github-compare.html`, right side). The colours load after the text, never change it, and stay off for an unknown language or over 50,000 characters. An element whose text is split by colours carries `data-find-unit`, so Find in chat reads it as one text.
+- Links in `--link`, underlined; they open in the system browser (opener plugin) and never navigate the app. Raw HTML in the text is never rendered.
 
 #### Props
 ```ts

@@ -31,7 +31,32 @@ function mark(ranges: Range[], current: number) {
   if (ranges[current]) reg.set(CURRENT, new Highlight(ranges[current]));
 }
 
-/** Every case-insensitive occurrence of `query` in the text nodes under `root`, in reading order. */
+/** Where `needle` (lower case) occurs in a run of texts read as one: the index of the text and the offset in
+ * it where each match starts and ends. Used by findRanges; pure, so `npm test` covers it. */
+export function findAcross(
+  texts: string[],
+  needle: string,
+  max = Infinity,
+): { start: [text: number, offset: number]; end: [text: number, offset: number] }[] {
+  const out: ReturnType<typeof findAcross> = [];
+  if (!needle) return out;
+  const lower = texts.map((t) => t.toLowerCase());
+  const all = lower.join("");
+  let i = 0;
+  let before = 0; // length of the texts before text i
+  for (let at = all.indexOf(needle); at !== -1 && out.length < max; at = all.indexOf(needle, at + needle.length)) {
+    while (at >= before + lower[i].length) before += lower[i++].length;
+    const start: [number, number] = [i, at - before];
+    const end = at + needle.length;
+    while (end > before + lower[i].length) before += lower[i++].length;
+    out.push({ start, end: [i, end - before] });
+  }
+  return out;
+}
+
+/** Every case-insensitive occurrence of `query` in the text under `root`, in reading order. A match stays
+ * inside one text node, except in a `data-find-unit` (a code block or file name that colours split into
+ * several nodes, T-220), which is searched as one text. */
 export function findRanges(root: HTMLElement, query: string): Range[] {
   const needle = query.toLowerCase();
   if (!needle) return [];
@@ -40,16 +65,18 @@ export function findRanges(root: HTMLElement, query: string): Range[] {
     acceptNode: (n) =>
       n.parentElement?.closest("script, style, [data-find-skip]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
-  for (let n = walker.nextNode(); n && out.length < MAX_MATCHES; n = walker.nextNode()) {
-    const text = (n.nodeValue ?? "").toLowerCase();
-    for (
-      let at = text.indexOf(needle);
-      at !== -1 && out.length < MAX_MATCHES;
-      at = text.indexOf(needle, at + needle.length)
-    ) {
+  const unitOf = (n: Node) => n.parentElement?.closest("[data-find-unit]") ?? n;
+  let n = walker.nextNode();
+  while (n && out.length < MAX_MATCHES) {
+    const unit = unitOf(n);
+    const nodes: Node[] = [];
+    for (; n && unitOf(n) === unit; n = walker.nextNode()) nodes.push(n);
+    const texts = nodes.map((t) => t.nodeValue ?? "");
+    for (const m of findAcross(texts, needle, MAX_MATCHES - out.length)) {
       const r = document.createRange();
-      r.setStart(n, at);
-      r.setEnd(n, at + needle.length);
+      // A few letters grow in lower case ("İ"), which would put an offset past the end of its text.
+      r.setStart(nodes[m.start[0]], Math.min(m.start[1], texts[m.start[0]].length));
+      r.setEnd(nodes[m.end[0]], Math.min(m.end[1], texts[m.end[0]].length));
       out.push(r);
     }
   }

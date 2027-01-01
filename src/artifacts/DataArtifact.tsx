@@ -131,8 +131,8 @@ function hint(v: Json[] | { [k: string]: Json }) {
 }
 
 function Value({ v }: { v: Json }) {
-  if (v === null) return <span className="text-syntax-keyword">null</span>;
-  if (typeof v === "boolean") return <span className="text-syntax-keyword">{String(v)}</span>;
+  if (v === null) return <span className="text-syntax-number">null</span>;
+  if (typeof v === "boolean") return <span className="text-syntax-number">{String(v)}</span>;
   if (typeof v === "number") return <span className="text-syntax-number">{v}</span>;
   if (typeof v === "string") return <span className="text-syntax-string">{JSON.stringify(v)}</span>;
   return null;

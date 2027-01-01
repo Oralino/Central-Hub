@@ -23,7 +23,7 @@ export function formatBytes(n: number) {
 
 export function CellText({ v }: { v: Cell }) {
   if (v === null) return <span className="text-text-muted italic">null</span>;
-  if (typeof v === "boolean") return <span className="text-syntax-keyword">{String(v)}</span>;
+  if (typeof v === "boolean") return <span className="text-syntax-number">{String(v)}</span>;
   return <>{typeof v === "number" ? v.toLocaleString(undefined, { maximumFractionDigits: 10 }) : v}</>;
 }
 

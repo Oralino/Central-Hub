@@ -15,7 +15,7 @@ Read this before writing or changing any UI in Central. It is the short, enforce
 - NEVER add a token in a component file. New tokens go in `brand/tokens.json`, then regenerate `brand/tokens.css`, then update DESIGN.md.
 
 ### Colour meaning
-- Greys carry the layout. Colour only means **state** or **provider**.
+- Greys carry the layout. Colour only means **state** or **provider**. The one exception is the text of a reply (T-220): `link` marks what can be clicked (web links, file names), and the `syntax-*` colours mark code.
 - `accent` (blue) means running, live, focus or output tokens. NEVER use it for a button fill, a link-coloured decoration or a brand flourish.
 - `success`, `warning`, `danger` are state only, and MUST come with an icon, dot or word, never colour alone.
 - Provider colours (`provider-*`) are for charts, share bars and timeline dots. Providers are otherwise shown with their official logo in a `ProviderMark`. NEVER recolour or tint a logo, and NEVER draw your own provider icon.

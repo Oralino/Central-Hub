@@ -308,8 +308,7 @@ function matches(name: string | null, value: unknown, q: string, budget = { n: 5
 
 function Leaf({ value }: { value: unknown }) {
   if (typeof value === "string") return <span className="wrap-anywhere text-syntax-string">"{value}"</span>;
-  if (typeof value === "number") return <span className="text-syntax-number">{String(value)}</span>;
-  return <span className="text-syntax-keyword">{String(value)}</span>;
+  return <span className="text-syntax-number">{String(value)}</span>;
 }
 
 function Node({ name, value, depth, filter }: { name: string | null; value: unknown; depth: number; filter: string }) {
