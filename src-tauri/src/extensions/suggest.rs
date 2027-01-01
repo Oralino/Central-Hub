@@ -235,8 +235,11 @@ impl Suggestions {
         }
     }
 
-    /// The cards of a chat (any of its sessions) or of a run that has no chat yet.
+    /// The cards of a chat (any of its sessions) or of a run that has no chat yet. Called by
+    /// `list_extension_suggestions`. An empty run id is no run: a reply being sent has none yet, and
+    /// cards from before the last launch lost theirs, so the two would match (T-221).
     fn of(&self, chat_ids: &[String], run_id: Option<&str>) -> Vec<Suggestion> {
+        let run_id = run_id.filter(|r| !r.is_empty());
         self.items
             .lock()
             .unwrap_or_else(|e| e.into_inner())

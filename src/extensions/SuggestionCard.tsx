@@ -1,7 +1,7 @@
 // In-chat extension suggestion card and suggestion list hook (T-211).
 // Shows open, dismissed, added (with sign-in and undo) and undone states inside a reply,
 // and opens ReviewDialog on "Review and add".
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { AddedServer, CatalogueEntry, Plan, Suggestion, Tool } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
@@ -16,25 +16,35 @@ function isPhoneApp(): boolean {
   return getPhoneTransport() !== null || Boolean(document.querySelector(".phone-shell"));
 }
 
-/** Subscribes to extension suggestions for a chat or new-chat run and re-lists on change. */
+/** Subscribes to extension suggestions for a chat or new-chat run and re-lists on change. Called by
+ * ChatView. `runId` is "" while a reply is being sent, which counts as no run, and an answer that
+ * comes after the chat or run changed is dropped, so cards never land in another chat (T-221). */
 export function useChatSuggestions(tool: Tool | null, chatId: string | null, runId: string | null): Suggestion[] {
   const [items, setItems] = useState<Suggestion[]>([]);
 
-  const reload = useCallback(() => {
-    if (!tool || (!chatId && !runId)) {
+  const run = runId || null;
+
+  useEffect(() => {
+    if (!tool || (!chatId && !run)) {
       setItems([]);
       return;
     }
-    api
-      .listSuggestions(tool, chatId, runId)
-      .then((list) => setItems(list))
-      .catch(() => {});
-  }, [tool, chatId, runId]);
-
-  useEffect(() => {
+    let current = true;
+    const reload = () => {
+      api
+        .listSuggestions(tool, chatId, run)
+        .then((list) => {
+          if (current) setItems(list);
+        })
+        .catch(() => {});
+    };
     reload();
-    return api.onSuggestionsChanged(reload);
-  }, [reload]);
+    const stop = api.onSuggestionsChanged(reload);
+    return () => {
+      current = false;
+      stop();
+    };
+  }, [tool, chatId, run]);
 
   return items;
 }
