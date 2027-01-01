@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central: Grok as a provider (mockup, T-230)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+:root{--font-sans:"Geist Variable",Geist,"Segoe UI",system-ui,sans-serif;--font-mono:"Geist Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:400 13px/20px var(--font-sans);padding:24px;width:1400px}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+h1{font:600 18px/26px var(--font-sans)}
+.lede{color:var(--text-secondary);margin-bottom:20px}
+.cols{display:grid;grid-template-columns:424px 1fr;gap:24px;align-items:start}
+.right{display:grid;gap:24px}
+.cap{color:var(--text-secondary);margin-bottom:8px}.cap b{color:var(--text);font-weight:600}
+.stage{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--bg)}
+.mk{width:24px;height:24px;border:1px solid var(--line);background:var(--surface-raised);border-radius:6px;display:grid;place-items:center;flex-shrink:0}
+.mk img{width:14px;height:14px}
+.menu{background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:16px;padding:6px}
+.seg{display:flex;background:var(--surface-sunk);border:1px solid var(--line);border-radius:999px;padding:2px;margin-bottom:6px}
+.seg span{flex:1;text-align:center;line-height:28px;border-radius:999px;font-weight:500;color:var(--text-secondary)}
+.seg .on{background:var(--surface-raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.gh{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px}.gh.open{background:var(--surface-raised)}
+.t{flex:1;min-width:0}.t b{display:block;font-weight:500}.t i{display:block;font-style:normal;font-size:12px;color:var(--text-muted)}
+.ch{width:12px;height:12px;color:var(--text-muted)}.open .ch{transform:rotate(90deg)}
+.body{margin:2px 0 4px 21px;padding-left:10px;border-left:1px solid var(--line)}
+.mi{display:flex;align-items:center;gap:8px;padding:6px 8px}.ck{width:14px;height:14px;color:var(--text-secondary)}
+.opts{border-top:1px solid var(--line);margin-top:4px;padding:8px}
+.small{font-size:12px;color:var(--text-muted)}
+.chips{display:flex;gap:4px;margin-top:6px}
+.chip{height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--line-strong);font-size:12px;line-height:22px;color:var(--text-secondary)}
+.chip.on{background:var(--surface-raised);color:var(--text);border-color:var(--text-muted)}
+.card{display:flex;align-items:center;gap:12px;border:1px solid var(--line);background:var(--surface-card);border-radius:12px;padding:12px 14px}
+.card+.card{margin-top:8px}
+.card .t b{display:inline;font-weight:600}
+.badge{display:inline-block;margin-left:8px;padding:0 8px;border-radius:999px;font-size:12px;border:1px solid var(--line-strong);color:var(--text-secondary)}
+.ok{color:var(--success)}.warn{color:var(--warning)}
+.btn{height:28px;line-height:26px;padding:0 11px;border-radius:8px;border:1px solid var(--line-strong);font-weight:500;white-space:nowrap}
+.btn.p{background:var(--text);color:var(--bg);border-color:var(--text)}
+.chat{display:grid;grid-template-columns:210px 1fr;padding:0;overflow:hidden}
+.side{border-right:1px solid var(--line);padding:12px 8px}
+.row{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;color:var(--text-secondary);white-space:nowrap}
+.row img{width:14px;height:14px}.row.on{background:var(--surface-raised);color:var(--text)}
+.main{padding:16px 20px}
+.me{margin-left:auto;width:max-content;background:var(--surface-raised);border-radius:12px;padding:8px 12px;margin-bottom:12px}
+.step{color:var(--text-muted);font-size:12px;margin-bottom:8px}
+.ask{border:1px solid var(--line-strong);border-radius:12px;padding:12px;margin:12px 0;background:var(--surface-card)}
+.ask code{display:block;font:12px/20px var(--font-mono);background:var(--surface-sunk);border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:8px 0}
+.acts{display:flex;gap:8px}
+.box{border:1px solid var(--line-strong);border-radius:14px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;color:var(--text-muted)}
+.pick{display:flex;align-items:center;gap:7px;color:var(--text);background:var(--surface-raised);border-radius:8px;padding:4px 10px;font-weight:500}.pick img{width:13px}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></symbol><symbol id="ck" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></symbol></defs></svg>
+<h1>Grok in Central (proposal, T-230)</h1>
+<p class="lede">Grok joins as a fourth coding agent next to Claude Code, Antigravity and Codex. No new screens: it uses the places the others already have.</p>
+<div class="cols">
+<section><p class="cap"><b>1. Model menu.</b> Grok is one more group under Plans. The list comes from your own Grok CLI, so these models are examples.</p>
+<div class="stage"><div class="menu"><div class="seg"><span class="on">Plans</span><span>Local</span><span>API</span></div>
+<div class="gh"><span class="mk"><img src="../brand/providers/claude-code.svg" alt=""></span><span class="t"><b>Claude Code</b><i>5 models</i></span><svg class="ch"><use href="#chev"/></svg></div>
+<div class="gh"><span class="mk"><img src="../brand/providers/antigravity.svg" alt=""></span><span class="t"><b>Antigravity</b><i>5 models</i></span><svg class="ch"><use href="#chev"/></svg></div>
+<div class="gh"><span class="mk"><img src="../brand/providers/codex-on-dark.svg" alt=""></span><span class="t"><b>Codex</b><i>4 models</i></span><svg class="ch"><use href="#chev"/></svg></div>
+<div class="gh open"><span class="mk"><img src="../brand/providers/grok-on-dark.svg" alt=""></span><span class="t"><b>Grok</b><i>3 models</i></span><svg class="ch"><use href="#chev"/></svg></div>
+<div class="body"><div class="mi"><span class="t"><b>Grok 4.7</b></span><svg class="ck"><use href="#ck"/></svg></div><div class="mi"><span class="t"><b>Grok 4.7 Fast</b></span></div><div class="mi"><span class="t"><b>Grok 4.6</b></span></div></div>
+<div class="opts"><p class="small">Options for Grok 4.7</p><p class="small" style="margin-top:6px">Effort</p><div class="chips"><span class="chip">Low</span><span class="chip">Medium</span><span class="chip on">High</span><span class="chip">Extra high</span></div></div>
+</div></div></section>
+<div class="right">
+<section><p class="cap"><b>2. A Grok chat.</b> Same steps, approval cards, stop button and sidebar logo as the other agents.</p>
+<div class="stage chat"><div class="side"><div class="row"><img src="../brand/providers/claude-code.svg" alt="">Fix billing webhook</div><div class="row on"><img src="../brand/providers/grok-on-dark.svg" alt="">Add CSV export</div><div class="row"><img src="../brand/providers/antigravity.svg" alt="">Marketplace plan</div></div>
+<div class="main"><div class="me">Add a CSV export to the usage page</div><p class="step">Read 3 files, edited 1 file</p><p>The export button is in place. I'd like to run the tests before I finish.</p>
+<div class="ask"><b style="font-weight:600">Grok wants to run a command</b><code>npm test</code><div class="acts"><span class="btn p">Allow</span><span class="btn">Allow for this chat</span><span class="btn">Deny</span></div></div>
+<div class="box"><span>Message Grok</span><span class="pick"><img src="../brand/providers/grok-on-dark.svg" alt="">Grok 4.7, High</span></div></div></div></section>
+<section><p class="cap"><b>3. Settings.</b> The Grok row in each state you can meet.</p>
+<div class="stage">
+<div class="card"><span class="mk"><img src="../brand/providers/grok-on-dark.svg" alt=""></span><span class="t"><b>Grok</b><span class="badge">Not installed</span><i>Installs xAI's command line tool for your Windows account.</i></span><span class="btn">Locate…</span><span class="btn p">Install</span></div>
+<div class="card"><span class="mk"><img src="../brand/providers/grok-on-dark.svg" alt=""></span><span class="t"><b>Grok</b><span class="badge warn">! Sign in needed</span><i>Opens your browser. Uses your Grok plan, or save an xAI API key and pay per use.</i></span><span class="btn">Use API key</span><span class="btn p">Sign in</span></div>
+<div class="card"><span class="mk"><img src="../brand/providers/grok-on-dark.svg" alt=""></span><span class="t"><b>Grok</b><span class="badge ok">✓ Ready</span><i>Signed in with your Grok plan. 3 models.</i></span><span class="btn">Locate…</span></div>
+</div></section>
+</div></div></body></html>
