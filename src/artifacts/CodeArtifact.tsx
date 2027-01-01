@@ -197,6 +197,17 @@ export default function CodeArtifact({ artifact, active }: BodyProps) {
           highlightActiveLine(),
           highlightSelectionMatches(),
           search({ top: true }),
+          // The find bar's own words are all lower case; the app uses sentence case.
+          EditorState.phrases.of({
+            next: "Next",
+            previous: "Previous",
+            all: "All",
+            "match case": "Match case",
+            regexp: "Regular expression",
+            "by word": "Whole word",
+            replace: "Replace",
+            "replace all": "Replace all",
+          }),
           keymap.of([
             {
               key: "Mod-s",

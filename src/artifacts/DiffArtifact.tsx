@@ -296,7 +296,6 @@ export default function DiffArtifact({ artifact }: BodyProps) {
   return (
     <div ref={rootRef} className="flex min-h-0 flex-1 flex-col">
       <SubHeader
-        wrap
         right={
           <>
             <Button

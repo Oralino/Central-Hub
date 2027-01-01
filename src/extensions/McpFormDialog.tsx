@@ -349,7 +349,7 @@ function SecretRows({
             <input
               aria-label={`${title} name`}
               {...exactText}
-              className={`${inputClass()} w-2/5 font-mono`}
+              className={`${inputClass()} w-2/5! font-mono`}
               value={r.key}
               readOnly={r.existing}
               onChange={(e) => set(i, { key: e.target.value })}

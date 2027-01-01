@@ -691,7 +691,7 @@ function LocalOptions({
             placeholder="custom"
             aria-label="Custom context window in tokens"
             aria-invalid={customBad || undefined}
-            className={`${inputClass({ mono: true, size: "sm" })} w-18`}
+            className={`${inputClass({ mono: true, size: "sm" })} w-18!`}
           />
         </OptionRow>
       )}

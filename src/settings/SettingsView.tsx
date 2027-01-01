@@ -1804,7 +1804,7 @@ export default function SettingsView({
                               </label>
                               <select
                                 id="strata-idle"
-                                className={`${inputClass({ size: "sm" })} w-32`}
+                                className={`${inputClass({ size: "sm" })} w-32!`}
                                 value={
                                   settings.strataIdleMinutes === null ? "never" : String(settings.strataIdleMinutes)
                                 }

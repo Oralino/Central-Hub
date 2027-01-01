@@ -323,7 +323,7 @@ export default function SheetArtifact({ artifact }: BodyProps) {
         right={
           <>
             <input
-              className={`${inputClass({ size: "sm" })} w-36`}
+              className={`${inputClass({ size: "sm" })} w-36!`}
               placeholder="Filter rows"
               aria-label="Filter rows"
               value={filter}
