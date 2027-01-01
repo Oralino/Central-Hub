@@ -110,7 +110,7 @@ export const hubHighlight = syntaxHighlighting(
     { tag: [t.propertyName, t.attributeName], color: "var(--text)" },
     { tag: [t.variableName, t.definition(t.variableName)], color: "var(--text)" },
     { tag: [t.heading], color: "var(--text)", fontWeight: "600" },
-    { tag: [t.link, t.url], color: "var(--syntax-function)", textDecoration: "underline" },
+    { tag: [t.link, t.url], color: "var(--link)", textDecoration: "underline" },
     { tag: [t.meta, t.processingInstruction], color: "var(--text-tertiary)" },
     { tag: t.invalid, color: "var(--danger)" },
   ]),

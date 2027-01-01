@@ -103,7 +103,7 @@ export function InlineCode({ children }: { children?: ReactNode }) {
   if (root && !inLink && text && isPathText(text)) return <PathChip root={root} text={text} />;
   return (
     <code
-      className={`rounded-sm bg-surface-raised px-1.5 py-px font-mono text-[0.82em] ${inLink ? "text-link" : "text-syntax-keyword"}`}
+      className={`rounded-sm bg-surface-raised px-1.5 py-px font-mono text-[0.82em] ${inLink ? "text-link" : "text-syntax-number"}`}
     >
       {children}
     </code>

@@ -1,0 +1,113 @@
+<!doctype html>
+<!-- Mockup: the built chat colors next to GitHub's (Primer, and GitHub's VS Code theme for types). Code is coloured by the real parsers of src/artifacts/codemirror.ts, with the existing syntax tokens. -->
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Color in chat: ours and GitHub's</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: Geist; font-weight: 100 900; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); }
+  @font-face { font-family: "Geist Mono"; font-weight: 100 900; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); }
+  @font-face { font-family: Newsreader; font-weight: 400; src: url(../../../node_modules/@fontsource/newsreader/files/newsreader-latin-400-normal.woff2); }
+  @font-face { font-family: Newsreader; font-weight: 600; src: url(../../../node_modules/@fontsource/newsreader/files/newsreader-latin-600-normal.woff2); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-sunk); color: var(--text); font: 13px/1.5 Geist, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 12px 16px 0; }
+  header div { display: flex; gap: 4px; align-items: center; color: var(--text-muted); }
+  header button { font: inherit; color: var(--text-secondary); background: none; border: 1px solid var(--line-strong); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  header button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+  button:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 12px; padding: 12px 16px 16px; align-items: start; }
+  section { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); padding: 0 24px 24px; min-width: 0; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 -24px 20px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
+  .reply { font: 16px/1.65 Newsreader, Georgia, serif; }
+  .reply h3 { font: 600 16px/1.4 Geist, sans-serif; margin: 0 0 8px; }
+  .reply p { margin: 12px 0; } .reply ul { margin: 12px 0; padding-left: 24px; } .reply li { padding-left: 4px; margin: 4px 0; }
+  .reply li::marker { color: var(--text-muted); } .reply strong { font-weight: 600; }
+  .reply a { color: var(--accent); text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+  .chip { font: 0.82em/1.5 "Geist Mono", monospace; color: var(--text); background: var(--surface-raised); border: 0; border-radius: 6px; padding: 1px 6px; text-align: left; overflow-wrap: anywhere; }
+  .file { cursor: pointer; } .file:hover { background: var(--line-strong); } .ic { display: none; }
+  .box { margin: 12px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-sunk); overflow: hidden; }
+  .bar { display: flex; gap: 14px; align-items: center; height: 36px; padding: 0 14px; border-bottom: 1px solid var(--line); font: 12px Geist, sans-serif; color: var(--text-muted); }
+  .bar span { flex: 1; } .bar b { font-weight: 500; color: var(--text-secondary); }
+  pre { margin: 0; padding: 12px 14px; overflow-x: auto; font: 12.5px/1.55 "Geist Mono", monospace; color: var(--text); }
+  .dl { display: block; }
+  table { width: 100%; border-collapse: collapse; font: 13px/1.5 Geist, sans-serif; } th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); } th { color: var(--text-muted); font-weight: 500; } .r { text-align: right; }
+  /* Proposed: Dark's text colors in every dark theme. Light keeps its own darker shades of the same hues; .exact shows Dark's as they are. */
+  .dark .new, .new.dark, .new.exact { --accent: #3b9eff; --syntax-keyword: #b49cff; --syntax-string: #7ccf8f; --syntax-number: #f0b45b; --syntax-type: #5cc8d6; --syntax-function: #6cb6ff; --success: #3fcf6e; --danger: #ff6b6b; }
+  .new .file { color: var(--accent); background: none; padding-inline: 1px; } .new .file:hover { text-decoration: underline; text-underline-offset: 2px; }
+  .new .ic { display: inline-block; width: 1.05em; height: 1.05em; margin-right: 4px; vertical-align: -0.17em; }
+  .new .ln { color: var(--text-tertiary); }
+  .new.inline code.chip { color: var(--syntax-keyword); }
+  .new .k { color: var(--syntax-keyword); } .new .s { color: var(--syntax-string); } .new .n { color: var(--syntax-number); } .new .t { color: var(--syntax-type); } .new .f { color: var(--syntax-function); } .new .c { color: var(--syntax-comment); font-style: italic; }
+  .new .dl { margin: 0 -14px; padding: 0 14px; } .new .add { background: var(--success-tint); } .new .del { background: var(--danger-tint); } .new .add i { color: var(--success); } .new .del i { color: var(--danger); } .dl i { font-style: normal; }
+  .new.gh { --accent: #0969da; --syntax-keyword: #cf222e; --syntax-string: #0a3069; --syntax-number: #0550ae; --syntax-type: #953800; --syntax-function: #8250df; --syntax-comment: #59636e; --chip: #0550ae; }
+  .dark .new.gh { --accent: #4493f8; --syntax-keyword: #ff7b72; --syntax-string: #a5d6ff; --syntax-number: #79c0ff; --syntax-type: #ffa657; --syntax-function: #d2a8ff; --syntax-comment: #9198a1; --chip: #79c0ff; }
+  .new.inline.gh code.chip { color: var(--chip); }
+  /* ?themes: the proposal in the three other themes, for the picture */
+  .only-themes header, .only-themes .today { display: none; } .only-themes main { grid-template-columns: repeat(3, 1fr); } .only-themes.two main { grid-template-columns: 1fr 1fr; }
+</style>
+</head>
+<body>
+<header>
+  <div id="themes">Theme <button data-v="dark" aria-pressed="true">Dark</button><button data-v="dark charcoal">Charcoal</button><button data-v="dark warm">Warm dark</button><button data-v="">Light</button></div>
+  <div id="inline">Short code in sentences <button data-v="1" aria-pressed="true">Colored</button><button data-v="">Plain</button></div>
+</header>
+<main>
+<section class="new inline" id="new"><h2>Ours (built now)</h2><div class="reply">
+<h3>Why the chat forgot its level</h3>
+<p>The level was saved, but <button class="chip file" title="src/chats/level.ts"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18"/></svg>src/chats/level.ts<span class="ln">:42</span></button> read it before the chat had loaded, so <code class="chip">savedLevel</code> came back as <code class="chip">null</code>. I moved the read into <code class="chip">useChatLevel()</code> and it now waits for <code class="chip">chat.id</code>.</p>
+<div class="box"><div class="bar"><span>typescript</span><b>Copy</b></div><pre><span class="c">// Keeps the level the owner picked for this chat.</span>
+<span class="k">export</span> <span class="k">async</span> <span class="k">function</span> <span class="f">saveLevel</span>(chat: <span class="t">Chat</span>, level: <span class="t">Level</span>) {
+  <span class="k">if</span> (!chat.id || level === chat.level) <span class="k">return</span> <span class="n">null</span>;
+  <span class="k">const</span> saved = <span class="k">await</span> invoke&lt;<span class="t">Chat</span>&gt;(<span class="s">"set_chat_level"</span>, { id: chat.id, level });
+  <span class="k">return</span> { ...saved, retries: <span class="n">3</span>, pinned: <span class="n">true</span> };
+}</pre></div>
+<p><strong>What changed</strong></p>
+<ul><li><button class="chip file" title="src/components/ModelControl.tsx"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18"/></svg>src/components/ModelControl.tsx<span class="ln">:118</span></button> shows the level that was picked.</li>
+<li><button class="chip file" title="src-tauri/src/chats/picks.rs"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18"/></svg>src-tauri/src/chats/picks.rs</button> stores it under <code class="chip">picks.level</code>.</li></ul>
+<div class="box"><div class="bar"><span>diff</span><b>Copy</b></div><pre><span class="dl "> const level = chat.level;</span><span class="dl del"><i>-</i>const label = level ?? "Default";</span><span class="dl add"><i>+</i>const label = level ?? savedLevel(chat.id);</span><span class="dl "> return &lt;Button&gt;{label}&lt;/Button&gt;;</span></pre></div>
+<p>Run the checks with <code class="chip">npm run lint</code>, or read how <a href="#">React handles effects</a> first.</p>
+<div class="box"><div class="bar"><span>bash</span><b>Copy</b><b>Run</b></div><pre><span class="c"># Run the checks before the pull request</span>
+<span class="f">npm</span> run typecheck &amp;&amp; <span class="f">npm</span> run lint
+<span class="f">git</span> commit -m <span class="s">"fix: keep the picked level (T-215)"</span></pre></div>
+<table><thead><tr><th>File</th><th>Setting</th><th class="r">Tests</th></tr></thead><tbody>
+<tr><td><button class="chip file" title="tests/chats/level.test.ts"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18"/></svg>tests/chats/level.test.ts</button></td><td><code class="chip">level</code></td><td class="r">12</td></tr>
+<tr><td><button class="chip file" title="tests/chats/picks.test.ts"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18"/></svg>tests/chats/picks.test.ts</button></td><td><code class="chip">picks</code></td><td class="r">7</td></tr></tbody></table>
+</div></section>
+<section class="new inline gh"><h2>GitHub's colors</h2><div class="reply">
+<h3>Why the chat forgot its level</h3>
+<p>The level was saved, but <button class="chip file" title="src/chats/level.ts"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18"/></svg>src/chats/level.ts<span class="ln">:42</span></button> read it before the chat had loaded, so <code class="chip">savedLevel</code> came back as <code class="chip">null</code>. I moved the read into <code class="chip">useChatLevel()</code> and it now waits for <code class="chip">chat.id</code>.</p>
+<div class="box"><div class="bar"><span>typescript</span><b>Copy</b></div><pre><span class="c">// Keeps the level the owner picked for this chat.</span>
+<span class="k">export</span> <span class="k">async</span> <span class="k">function</span> <span class="f">saveLevel</span>(chat: <span class="t">Chat</span>, level: <span class="t">Level</span>) {
+  <span class="k">if</span> (!chat.id || level === chat.level) <span class="k">return</span> <span class="n">null</span>;
+  <span class="k">const</span> saved = <span class="k">await</span> invoke&lt;<span class="t">Chat</span>&gt;(<span class="s">"set_chat_level"</span>, { id: chat.id, level });
+  <span class="k">return</span> { ...saved, retries: <span class="n">3</span>, pinned: <span class="n">true</span> };
+}</pre></div>
+<p><strong>What changed</strong></p>
+<ul><li><button class="chip file" title="src/components/ModelControl.tsx"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18"/></svg>src/components/ModelControl.tsx<span class="ln">:118</span></button> shows the level that was picked.</li>
+<li><button class="chip file" title="src-tauri/src/chats/picks.rs"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18"/></svg>src-tauri/src/chats/picks.rs</button> stores it under <code class="chip">picks.level</code>.</li></ul>
+<div class="box"><div class="bar"><span>diff</span><b>Copy</b></div><pre><span class="dl "> const level = chat.level;</span><span class="dl del"><i>-</i>const label = level ?? "Default";</span><span class="dl add"><i>+</i>const label = level ?? savedLevel(chat.id);</span><span class="dl "> return &lt;Button&gt;{label}&lt;/Button&gt;;</span></pre></div>
+<p>Run the checks with <code class="chip">npm run lint</code>, or read how <a href="#">React handles effects</a> first.</p>
+<div class="box"><div class="bar"><span>bash</span><b>Copy</b><b>Run</b></div><pre><span class="c"># Run the checks before the pull request</span>
+<span class="f">npm</span> run typecheck &amp;&amp; <span class="f">npm</span> run lint
+<span class="f">git</span> commit -m <span class="s">"fix: keep the picked level (T-215)"</span></pre></div>
+<table><thead><tr><th>File</th><th>Setting</th><th class="r">Tests</th></tr></thead><tbody>
+<tr><td><button class="chip file" title="tests/chats/level.test.ts"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18"/></svg>tests/chats/level.test.ts</button></td><td><code class="chip">level</code></td><td class="r">12</td></tr>
+<tr><td><button class="chip file" title="tests/chats/picks.test.ts"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18"/></svg>tests/chats/picks.test.ts</button></td><td><code class="chip">picks</code></td><td class="r">7</td></tr></tbody></table>
+</div></section>
+</main>
+<script>
+  const pick = (id, fn) => document.getElementById(id).addEventListener("click", (e) => {
+    if (!e.target.dataset || e.target.dataset.v === undefined) return;
+    for (const b of e.currentTarget.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b === e.target));
+    fn(e.target.dataset.v);
+  });
+  const now = document.getElementById("new");
+  pick("themes", (v) => (document.documentElement.className = v));
+  pick("inline", (v) => document.querySelectorAll("section").forEach((x) => x.classList.toggle("inline", !!v)));
+  if (location.search === "?light") document.querySelector('#themes [data-v=""]').click();
+</script>
+</body>
+</html>
