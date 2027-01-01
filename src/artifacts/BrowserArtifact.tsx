@@ -65,10 +65,10 @@ let lastPanelRect: BrowserRect = { x: 0, y: 0, w: 1280, h: 800 };
 
 /** The address bar's text: a project page (browser/site.rs) shows its path in the project, not its local address. */
 function shownAddress(url: string): string {
-  const m = /^http:\/\/[0-9a-f]{32}\.localhost:\d+\/([^?#]+)/.exec(url);
+  const m = /^http:\/\/[0-9a-f]{32}\.localhost:\d+\/([^?#]+)([?#].*)?$/.exec(url);
   if (!m) return url;
   try {
-    return decodeURIComponent(m[1]);
+    return decodeURIComponent(m[1]) + (m[2] ?? "");
   } catch {
     return url;
   }
@@ -82,6 +82,9 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
   const toast = useToast();
   const host = useRef<HTMLDivElement>(null);
   const created = useRef(false);
+  const mounted = useRef(true);
+  const gotState = useRef(false);
+  const syncRef = useRef<() => void>(() => {});
   const lastUrl = useRef(spec.url);
   // The chat this browser belongs to (T-125); a new chat's moves to the chat once it exists.
   const ownerRef = useRef(artifact.owner);
@@ -131,12 +134,25 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
     if (!created.current) {
       // Created even while out of sight (agent asked, panel hidden), then hidden.
       created.current = true;
+      setFailed(null);
       api
         .browserOpen(id, lastUrl.current ?? "", r ?? lastPanelRect, visible, ownerRef.current, rootRef.current)
-        .then(() => setLive(true))
+        .then((s) => {
+          if (!mounted.current) return;
+          setLive(true);
+          // Apply the initial state from Rust if on_page_load fired before our listener attached,
+          // without overwriting a live browser://state event that already arrived (T-227).
+          if (!gotState.current && s?.url) {
+            setPage({ url: s.url, title: s.title, loading: s.loading });
+            if (!typing.current) setAddress(shownAddress(s.url));
+          }
+          // Re-sync with the latest active state and host rect in case the tab became visible
+          // while browser_open was creating the webview (T-227).
+          syncRef.current();
+        })
         .catch((e) => {
           created.current = false;
-          setFailed(String(e));
+          if (mounted.current) setFailed(String(e));
         });
     } else if (visible) {
       void api.browserBounds(id, r, true).catch(() => {});
@@ -144,6 +160,23 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
       void api.browserBounds(id, { x: 0, y: 0, w: 1, h: 1 }, false).catch(() => {});
     }
   }, [active, id, rect, stillShown, started]);
+  syncRef.current = sync;
+
+  // Closing the tab closes the webview. Deferred a moment so a remount (React strict mode,
+  // the panel re-rendering) keeps it instead of racing a close against the next open.
+  // Runs before `sync` so a remount cancels its pending close and restores `mounted` first.
+  useEffect(() => {
+    mounted.current = true;
+    clearTimeout(closing.get(id));
+    return () => {
+      mounted.current = false;
+      created.current = false;
+      closing.set(
+        id,
+        setTimeout(() => void api.browserClose(id).catch(() => {}), 150),
+      );
+    };
+  }, [id]);
 
   useEffect(() => {
     sync();
@@ -215,11 +248,13 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
   }, [toast]);
 
   useEffect(() => {
+    gotState.current = false;
     let off: (() => void) | undefined;
     let gone = false;
     void api
       .onBrowserState((e) => {
         if (e.id !== id) return;
+        gotState.current = true;
         setPage({ url: e.url, title: e.title, loading: e.loading });
         if (!typing.current) setAddress(shownAddress(e.url));
       })
@@ -230,24 +265,12 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
     };
   }, [id]);
 
-  // Closing the tab closes the webview. Deferred a moment so a remount (React strict mode,
-  // the panel re-rendering) keeps it instead of racing a close against the next open.
-  useEffect(() => {
-    clearTimeout(closing.get(id));
-    return () => {
-      created.current = false;
-      closing.set(
-        id,
-        setTimeout(() => void api.browserClose(id).catch(() => {}), 150),
-      );
-    };
-  }, [id]);
-
   // The chat's "open this link" or the agent asked for another address.
   useEffect(() => {
     if (spec.url && spec.url !== lastUrl.current) {
       lastUrl.current = spec.url;
       setAddress(spec.url);
+      setFailed(null);
       if (created.current) {
         void api
           .browserGo(id, "go", spec.url, rootRef.current)
@@ -262,6 +285,7 @@ export default function BrowserArtifact({ artifact, active }: BodyProps) {
   const openAddress = (raw: string) => {
     const url = toAddress(raw);
     if (!url) return;
+    setFailed(null);
     if (created.current) {
       void api
         .browserGo(id, "go", url, rootRef.current)

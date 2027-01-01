@@ -366,7 +366,7 @@ export const openRepo = () => pause(undefined);
 
 export { previewPorts, sandboxUrl } from "./devMockWeb";
 // The browser is a native webview; the plain-browser preview has none, so these do nothing.
-export const browserOpen = () => pause(undefined);
+export const browserOpen = (id = "", url = "") => pause({ id, url, title: "", loading: false });
 export const browserBounds = () => pause(undefined);
 export const browserGo = () => pause(undefined);
 export const browserClose = () => pause(undefined);

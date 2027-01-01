@@ -216,7 +216,7 @@ export function artifactTitle(spec: ArtifactSpec): string {
     case "tokens":
       return baseName(spec.path);
     case "browser":
-      return "Browser";
+      return spec.tab?.startsWith("page:") && spec.url ? baseName(spec.url.split(/[?#]/)[0]) : "Browser";
     case "canvas":
       return baseName(spec.path).replace(/\.canvas\.json$/i, "");
     case "task":
@@ -350,7 +350,7 @@ function open(spec: ArtifactSpec, openedBy: "agent" | "owner", owner: string, qu
   const base = artifactTitle(spec);
   let title = base;
   if (spec.kind === "browser" || spec.kind === "terminal") {
-    const taken = new Set(state.open.filter((a) => a.owner === owner).map((a) => a.title));
+    const taken = new Set(state.open.filter((a) => a.owner === owner && a.spec.kind === spec.kind).map((a) => a.title));
     for (let n = 2; taken.has(title); n++) title = `${base} ${n}`;
   }
   // The key keeps its kind prefix (the close check looks for `terminal:`); the owner makes it
