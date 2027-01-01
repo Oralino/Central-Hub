@@ -23,7 +23,7 @@ export function GeminiPanel({ gemini, section, onOpenSection, onOpenChat, onNewC
   const more = unfolded || MORE_SECTIONS.some((s) => s.path === section);
   return (
     <aside aria-label="Gemini menu" className="hidden w-66 shrink-0 flex-col border-l border-line @3xl:flex">
-      <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-3.5 pb-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 pt-3.5 pr-3 pb-2 pl-4">
         <h2 className="truncate text-[13px] font-semibold text-text">Gemini</h2>
         <Button size="sm" icon="plus" onClick={onNewChat}>
           New chat

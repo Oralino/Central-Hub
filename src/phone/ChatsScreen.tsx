@@ -390,7 +390,7 @@ export function ChatsScreen({
                 title="Projects"
                 action={
                   tree.hasOpen ? (
-                    <Button variant="ghost" size="touch" onClick={tree.collapseAll}>
+                    <Button variant="ghost" size="touch" className="-mr-4.25" onClick={tree.collapseAll}>
                       Collapse all
                     </Button>
                   ) : undefined

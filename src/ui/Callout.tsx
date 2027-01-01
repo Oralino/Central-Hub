@@ -33,7 +33,7 @@ export function Callout({
       className={`flex items-start gap-2 rounded-md border px-3 py-2 text-[12px] ${t.box} ${className}`}
     >
       {iconName && (
-        <Icon name={iconName} size={14} className={`mt-px shrink-0 ${tone === "success" ? "text-success" : ""}`} />
+        <Icon name={iconName} size={14} className={`mt-0.5 shrink-0 ${tone === "success" ? "text-success" : ""}`} />
       )}
       <div className="min-w-0 flex-1">{children}</div>
     </div>

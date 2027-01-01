@@ -87,7 +87,7 @@ export function RulesSettingsPage({
             <div className="flex flex-col items-start gap-1.5 p-3.5">
               <div className="text-[11px] text-text-muted">Found on this PC</div>
               {suggested.map((file) => (
-                <Button key={file} size="sm" variant="ghost" onClick={() => link(file)}>
+                <Button key={file} size="sm" variant="ghost" className="-ml-2.75" onClick={() => link(file)}>
                   Link <span className="font-mono">{file}</span>
                 </Button>
               ))}

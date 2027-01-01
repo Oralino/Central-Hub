@@ -671,7 +671,7 @@ function LocalOptions({
         </OptionRow>
       )}
       {showCtx && (
-        <OptionRow label="Context window">
+        <OptionRow label="Context window" stacked>
           <Chip pressed={opts.numCtx === null} onToggle={() => setModelOption({ numCtx: null })}>
             Model default
           </Chip>
@@ -696,7 +696,7 @@ function LocalOptions({
         </OptionRow>
       )}
       {isOllama && (
-        <OptionRow label="Free memory when idle">
+        <OptionRow label="Free memory when idle" stacked>
           <Chip pressed={opts.keepAlive === null} onToggle={() => setModelOption({ keepAlive: null })}>
             Model default
           </Chip>
@@ -728,7 +728,16 @@ function LocalOptions({
   );
 }
 
-function OptionRow({ label, children }: { label: string; children: ReactNode }) {
+/** One option of a local or API model: its name, then the choices. `stacked` puts them on their own line, for
+ * choices that don't fit beside the name (T-224). */
+function OptionRow({ label, stacked, children }: { label: string; stacked?: boolean; children: ReactNode }) {
+  if (stacked)
+    return (
+      <div className="px-2 py-1">
+        <p className="pb-1.5 text-[13px] font-medium text-text">{label}</p>
+        <div className="flex flex-wrap items-center gap-1">{children}</div>
+      </div>
+    );
   return (
     <div className="flex items-center gap-2 px-2 py-1">
       <span className="w-36 shrink-0 text-[13px] font-medium text-text">{label}</span>

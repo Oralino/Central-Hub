@@ -181,7 +181,7 @@ function CardBody({
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-text-muted">
         <span>Extension suggestion dismissed: {firstTitle}</span>
-        <Button variant="ghost" size="sm" onClick={() => void setStatus("open")}>
+        <Button variant="ghost" size="sm" className="-mx-2.75" onClick={() => void setStatus("open")}>
           Show again
         </Button>
       </div>
@@ -364,12 +364,12 @@ function CardBody({
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
           <div>
             {hiddenCount > 0 && (
-              <Button variant="ghost" size="sm" onClick={() => setShowAll((s) => !s)}>
+              <Button variant="ghost" size="sm" className="-ml-2.75" onClick={() => setShowAll((s) => !s)}>
                 {showAll ? "Show fewer" : `Show ${hiddenCount} ${hiddenCount === 1 ? "other" : "others"}`}
               </Button>
             )}
           </div>
-          <Button variant="ghost" size="sm" onClick={() => void setStatus("dismissed")}>
+          <Button variant="ghost" size="sm" className="-mr-2.75" onClick={() => void setStatus("dismissed")}>
             Not now
           </Button>
         </div>

@@ -36,11 +36,13 @@ export async function collect(selector) {
     r: Math.max(...boxes.map((b) => b.r)),
     b: Math.max(...boxes.map((b) => b.b)),
   });
-  /** The part of `a` inside `b`; `a` itself when they don't touch. */
-  const within = (a, b) => {
-    const c = { l: Math.max(a.l, b.l), t: Math.max(a.t, b.t), r: Math.min(a.r, b.r), b: Math.min(a.b, b.b) };
-    return c.r > c.l && c.b > c.t ? c : a;
-  };
+  const touches = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+  const within = (a, b) => ({
+    l: Math.max(a.l, b.l),
+    t: Math.max(a.t, b.t),
+    r: Math.min(a.r, b.r),
+    b: Math.min(a.b, b.b),
+  });
   const clear = (c) => c === "transparent" || /[,/]\s*0\)$/.test(c);
   const MEDIA = new Set(["svg", "img", "input", "textarea", "select", "canvas", "video", "iframe", "hr"]);
 
@@ -87,6 +89,7 @@ export async function collect(selector) {
       inner.push({
         box: rect,
         hides: true,
+        dots: (hides(style.overflowX) && style.textOverflow === "ellipsis") || style.webkitLineClamp !== "none",
         x: hides(style.overflowX) && style.textOverflow !== "ellipsis",
         y: hides(style.overflowY) && style.webkitLineClamp === "none",
       });
@@ -105,10 +108,14 @@ export async function collect(selector) {
               : null;
         if (!n) continue;
         if (n.kind === "text") {
-          n.cut = inner.filter((k) => k.x || k.y);
+          // Text that is shortened with "…" on the way out never reaches the edges further out.
+          const dots = inner.findLastIndex((k) => k.dots);
+          n.cut = inner.filter((k, i) => i > dots && (k.x || k.y));
           n.full = n.box;
-          n.slides = slides;
+          n.slides = slides || dots >= 0;
           // Only the part that shows is compared with its neighbours: text shortened with "…" ends there.
+          // Text that lies outside altogether doesn't show at all.
+          if (inner.some((k) => k.hides && !touches(n.box, k.box))) continue;
           for (const k of inner) if (k.hides) n.box = within(n.box, k.box);
           n.frame = around && !around.scrolls ? around.box : null;
         }
@@ -131,6 +138,8 @@ export async function collect(selector) {
       // Negative margins are how things are made to overlap on purpose.
       pulled: sides.some((s) => parseFloat(style[`margin${s}`]) < 0),
       floating,
+      // A thick line along one side, such as under a tab, doesn't move the middle of what is inside.
+      trim: painted && !media ? [parseFloat(style.borderTopWidth), parseFloat(style.borderBottomWidth)] : [0, 0],
       end: /right|end/.test(style.textAlign) || /end/.test(style.alignItems),
       rect,
       box: painted || flow.length === 0 ? rect : join(flow.map((c) => c.box)),
@@ -150,7 +159,8 @@ const overlap = (a, b, from, to) => Math.min(a[to], b[to]) - Math.max(a[from], b
 function firstLine(n) {
   if (n.kind === "text") return n.line;
   const flow = n.children.filter((c) => !c.floating);
-  if (n.kind !== "group" || flow.length === 0) return { t: n.box.t, b: n.box.b };
+  if (n.kind !== "group" || flow.length === 0)
+    return { t: n.box.t + (n.trim?.[0] ?? 0), b: n.box.b - (n.trim?.[1] ?? 0) };
   if (n.layout === "column") return firstLine(flow[0]);
   const lines = inLines(flow)[0].map(firstLine);
   // Where most of the row sits: one crooked icon is reported in its own row, not again further out.
@@ -171,6 +181,20 @@ function inLines(nodes) {
     else last.push(n);
   }
   return lines;
+}
+
+/** The right edge a row reaches with its last thing, when there is space before that. Null for text, which
+ * ends wherever it ends, and for boxes, which are often wider than the rows around them. */
+function rightEnd(n) {
+  if (n.kind !== "group") return null;
+  const flow = n.children.filter((c) => !c.floating);
+  if (n.layout === "row") {
+    const [last, before] = [flow[flow.length - 1], flow[flow.length - 2]];
+    const pushed = before && last.box.l - before.box.r >= 16 && Math.abs(last.rect ? last.rect.r - n.rect.r : 0) <= 12;
+    return pushed ? { r: last.box.r, n: last } : null;
+  }
+  if (n.layout !== "column") return null;
+  return flow.map(rightEnd).reduce((a, b) => (!a || (b && b.r > a.r) ? b : a), null);
 }
 
 const hasText = (n) => n.kind === "text" || n.children.some(hasText);
@@ -251,6 +275,21 @@ export function findMisaligned({ tree, width }) {
     }
   }
 
+  /** What is pushed to the right in rows under each other ends at the same edge. */
+  function ends(nodes, parent) {
+    const at = nodes.map(rightEnd);
+    const known = at.filter((e) => e !== null).map((e) => e.r);
+    if (known.length < 2) return;
+    const edge = usual(known);
+    const ref = at.findIndex((e) => e !== null && Math.abs(e.r - edge) <= 0.5);
+    at.forEach((e, i) => {
+      if (e === null || i === ref) return;
+      const d = e.r - at[ref].r;
+      if (Math.abs(d) < MIN || Math.abs(d) > CHECK) return;
+      add("check", "end", `${e.n.name} ends ${px(d)} ${d > 0 ? "right" : "left"} of ${at[ref].n.name}`, e.n, parent);
+    });
+  }
+
   /** Three or more of the same thing keep the same distance. */
   function gaps(all, parent, from, to) {
     const run = [];
@@ -314,6 +353,7 @@ export function findMisaligned({ tree, width }) {
       if (lines.length === 1) gaps(flow, n, "l", "r");
     } else if (n.layout === "column" && flow.every((c) => c.kind !== "text" && c.layout !== "inline")) {
       edges(flow, n);
+      ends(flow, n);
       gaps(flow, n, "t", "b");
     }
     n.children.forEach((c) => walk(c, n));

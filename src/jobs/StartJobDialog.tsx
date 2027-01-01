@@ -306,7 +306,7 @@ export default function StartJobDialog({
                   className={`${inputClass({ mono: true })} min-w-0 flex-1`}
                 />
               )}
-              <Button icon="folder" onClick={handlePickFolder}>
+              <Button icon="folder" className="h-auto" onClick={handlePickFolder}>
                 Choose folder…
               </Button>
             </div>

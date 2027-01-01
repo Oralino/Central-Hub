@@ -304,7 +304,7 @@ export function MenuItem({
         <Icon
           name="check"
           size={14}
-          className={`shrink-0 self-start ${description ? "mt-0.5" : "mt-[3px]"} ${checked ? "" : "invisible"}`}
+          className={`shrink-0 ${description ? "mt-0.5 self-start" : ""} ${checked ? "" : "invisible"}`}
         />
       )}
       {provider && <ProviderMark provider={provider} size="sm" />}

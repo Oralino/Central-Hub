@@ -102,6 +102,13 @@ test("a full-width row pushed in by 3 px is found; right-aligned and centred thi
   assert.deepEqual(rules(pair([8, 20, 292, 40])), []);
 });
 
+test("what is pushed to the right ends at one edge", () => {
+  const line = (t: number, r: number) =>
+    row([0, t, 300, t + 20], [text("Name", [0, t, 60, t + 20]), el("box", "button", [r - 40, t, r, t + 20])]);
+  assert.deepEqual(rules(column([0, 0, 300, 50], [line(0, 300), line(30, 300)])), []);
+  assert.deepEqual(rules(column([0, 0, 300, 80], [line(0, 300), line(30, 300), line(60, 289)])), ["check end"]);
+});
+
 test("a second line of a wrapped row lines up with the first", () => {
   const tree = row([0, 0, 300, 60], [text("One config file changes", [0, 0, 280, 20]), text("Show", [11, 30, 60, 50])]);
   assert.deepEqual(rules(tree), ["check edge"]);

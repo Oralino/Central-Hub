@@ -202,6 +202,7 @@ export function ToolsSection({
         <Button
           size="sm"
           icon="refresh"
+          className="-mt-1.5"
           busy={loading || tools.some((t) => t.update?.state === "checking")}
           // One at a time: the core skips a check while it updates a tool.
           disabled={tools.some((t) => t.update?.state === "updating")}
@@ -240,7 +241,7 @@ export function ToolsSection({
                   <div className="font-mono text-[11px] break-words text-text-muted">{view.detail}</div>
                   {tool.path && <div className="font-mono text-[11px] break-all text-text-muted">{tool.path}</div>}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="-mt-1 flex flex-wrap items-center gap-2">
                   {!tool.installed && tool.install && (
                     <Button
                       size="sm"

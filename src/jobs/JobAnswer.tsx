@@ -223,7 +223,7 @@ export function JobFacts({
         <Button
           variant="ghost"
           size="sm"
-          className="-mx-2"
+          className="-mx-2.75"
           aria-expanded={open}
           aria-controls={open ? id : undefined}
           onClick={() => setOpen(!open)}

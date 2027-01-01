@@ -377,7 +377,7 @@ function SecretRows({
         variant="ghost"
         size="sm"
         icon="plus"
-        className="mt-1"
+        className="mt-1 -ml-2.75"
         onClick={() => onChange([...rows, { key: "", value: "", existing: false }])}
       >
         {addLabel}

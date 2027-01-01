@@ -16,6 +16,7 @@ Safety: only the WebView2 browser profile is separate. The dev app uses the owne
 |---|---|
 | `row` | an icon, label or button that sits 1 to 6 px higher or lower than its neighbour |
 | `edge` | things under each other whose left edges are 1 to 12 px apart |
+| `end` | things pushed to the right in rows under each other that end 1 to 12 px apart |
 | `gap` | one of three or more equal things at another distance than the rest |
 | `overlap` | two things in a row that cover each other |
 | `cut`, `spill` | text cut off without "…", or sticking out of its box or the window |

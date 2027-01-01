@@ -468,11 +468,11 @@ export function RosterView() {
               {legacy.length > 0 && (
                 <Callout tone="info">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <span className="min-w-0 flex-1">
+                    <span className="min-w-0 flex-1 basis-60">
                       {legacy.map((a) => a.role).join(", ")} {legacy.length === 1 ? "was" : "were"} allowed in chats
                       under the old Subagents settings, but {legacy.length === 1 ? "isn't" : "aren't"} on this team.
                     </span>
-                    <span className="flex gap-2">
+                    <span className="flex gap-2 sm:-my-1.25">
                       <Button size="sm" variant="ghost" onClick={() => changeChats({ models: {} })}>
                         Dismiss
                       </Button>

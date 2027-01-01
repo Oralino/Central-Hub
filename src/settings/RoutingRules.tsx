@@ -535,6 +535,7 @@ export function RoutingRules({
         <Button
           size="sm"
           icon="plus"
+          className="-mt-1"
           disabled={rules.length >= MAX_RULES}
           tooltip={rules.length >= MAX_RULES ? `At most ${MAX_RULES} rules` : undefined}
           onClick={() => setEditing({ rule: emptyRule(), isNew: true })}
@@ -569,7 +570,10 @@ export function RoutingRules({
       ) : (
         <ol className="divide-y divide-line rounded-md border border-line" aria-label="Routing rules in order">
           {rules.map((rule, i) => (
-            <li key={rule.id} className={`flex items-start gap-3 px-3 py-2.5 ${rule.enabled ? "" : "opacity-60"}`}>
+            <li
+              key={rule.id}
+              className={`flex items-start gap-3 px-3 py-2.5 max-sm:flex-wrap ${rule.enabled ? "" : "opacity-60"}`}
+            >
               <span className="mt-0.5 w-5 shrink-0 font-mono text-[11px] text-text-muted tabular-nums">{i + 1}</span>
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <div className="flex items-center gap-2">
@@ -594,7 +598,7 @@ export function RoutingRules({
                   </span>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-0.5">
+              <div className="-mt-1 flex shrink-0 items-center gap-0.5 max-sm:w-full max-sm:pl-8">
                 <Toggle
                   checked={rule.enabled}
                   aria-label={`Rule ${rule.name} is ${rule.enabled ? "on" : "off"}`}

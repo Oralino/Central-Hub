@@ -226,7 +226,7 @@ function TeamSection({ team: t }: { team: NewChatTeam }) {
       storageKey={`${FOLD_KEY}team`}
       meta={!t.chatsOn ? "Off" : team ? undefined : "No team"}
       action={
-        <Button variant="ghost" size="sm" aria-label="Edit teams in the Roster" onClick={t.onEdit}>
+        <Button variant="ghost" size="sm" className="-mr-2.75" aria-label="Edit teams in the Roster" onClick={t.onEdit}>
           Edit
         </Button>
       }

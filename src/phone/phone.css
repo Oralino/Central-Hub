@@ -64,7 +64,7 @@ body {
 /* Fingers need more room than a mouse. */
 .phone-shell :is(button, [role="tab"], select):not([role="switch"], [data-phone="small"]),
 [role="dialog"] :is(button, [role="tab"], select):not([role="switch"], [data-phone="small"]),
-[role="menu"] :is(button, [role^="menuitem"]) {
+[role="menu"] :is(button, [role^="menuitem"]):not([role="switch"]) {
   min-height: 40px;
 }
 

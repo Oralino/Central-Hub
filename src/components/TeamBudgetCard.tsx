@@ -64,6 +64,7 @@ export function TeamBudgetCard({
           iconOnly
           icon="x"
           aria-label="Dismiss"
+          className="-mt-1"
           title="Dismiss"
           disabled={busy !== null}
           onClick={() => choose("dismiss")}

@@ -95,16 +95,18 @@ export function Dialog({
               </p>
             )}
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            icon="x"
-            aria-label="Close"
-            className="-mt-1"
-            disabled={closeDisabled}
-            onClick={close}
-          />
+          {/* As tall as the title's line, so the button stays level with it at the phone's larger size too. */}
+          <span className="flex h-5 shrink-0 items-center">
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              icon="x"
+              aria-label="Close"
+              disabled={closeDisabled}
+              onClick={close}
+            />
+          </span>
         </header>
         {onSubmit ? (
           <form

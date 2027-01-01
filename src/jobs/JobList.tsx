@@ -157,12 +157,12 @@ function JobRow({ job, now, first, onOpen }: { job: Job; now: number; first: boo
       }`}
     >
       <JobStateIcon status={job.status} />
-      <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 @3xl:grid-cols-[minmax(0,1.6fr)_minmax(0,0.85fr)_11.5rem_5rem]">
-        <span className="order-1 min-w-0 truncate text-text" title={job.title}>
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 @3xl:grid @3xl:grid-cols-[minmax(0,1.6fr)_minmax(0,0.85fr)_11.5rem_5rem]">
+        <span className="order-1 min-w-0 flex-1 basis-3/4 truncate text-text" title={job.title}>
           {job.title}
         </span>
         <span
-          className="order-3 min-w-0 truncate text-[12px] text-text-muted @3xl:order-2"
+          className="order-3 min-w-0 flex-1 basis-1/4 truncate text-[12px] text-text-muted @3xl:order-2"
           title={job.repoPath || undefined}
         >
           <span className="sr-only">, </span>

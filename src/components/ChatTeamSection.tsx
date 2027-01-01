@@ -67,7 +67,13 @@ export function ChatTeamSection({
               <span className="truncate text-[11px] text-text-muted">Led by {teams.leadName}</span>
             )}
           </span>
-          <Button variant="ghost" size="sm" aria-label="Edit teams in the Roster" onClick={teams.onEdit}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-mr-2.75"
+            aria-label="Edit teams in the Roster"
+            onClick={teams.onEdit}
+          >
             Edit
           </Button>
         </div>
@@ -147,7 +153,7 @@ function JobTeam({
         })}
       </ul>
       <div>
-        <Button variant="ghost" size="sm" onClick={() => onOpenJob(job.id)}>
+        <Button variant="ghost" size="sm" className="-ml-2.75" onClick={() => onOpenJob(job.id)}>
           Open in Jobs
           <Icon name="chev-r" size={12} />
         </Button>

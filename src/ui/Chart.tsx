@@ -280,8 +280,8 @@ function Pie({
         {spec.labels.map((l, i) => {
           const share = values[i] / values.reduce((a, b) => a + b, 0);
           return (
-            <li key={i} className="flex items-baseline gap-2">
-              <span className={`size-2 shrink-0 translate-y-px rounded-full ${PIE_SWATCH[colorOf(i)]}`} aria-hidden />
+            <li key={i} className="flex items-center gap-2">
+              <span className={`size-2 shrink-0 rounded-full ${PIE_SWATCH[colorOf(i)]}`} aria-hidden />
               <span className="min-w-0 flex-1 truncate text-text-secondary" title={l}>
                 {l}
               </span>

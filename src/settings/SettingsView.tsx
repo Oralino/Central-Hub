@@ -1183,7 +1183,7 @@ export default function SettingsView({
                 <section className="space-y-2.5">
                   <SectionHeader title="Build-job workers" />
                   <div className="rounded-lg border border-line bg-surface-card p-3.5">
-                    <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-center justify-between gap-4 max-sm:flex-wrap">
                       <div>
                         <div className="text-[13px] text-text">Permissions</div>
                         <div className="text-[11px] text-text-muted">
@@ -1216,7 +1216,7 @@ export default function SettingsView({
                       </p>
                     )}
                     <div className="mt-3 border-t border-line pt-3">
-                      <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center justify-between gap-4 max-sm:flex-wrap">
                         <div>
                           <div className="text-[13px] text-text">Approval timeout</div>
                           <div className="text-[11px] text-text-muted">
@@ -1439,7 +1439,7 @@ export default function SettingsView({
                   </div>
 
                   <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
-                    <div className="flex items-center justify-between gap-4 p-3.5">
+                    <div className="flex items-center justify-between gap-4 p-3.5 max-sm:flex-wrap">
                       <div className="min-w-0 flex-1">
                         <div className="text-[13px] text-text">Carry a chat over as</div>
                         <div className="text-[11px] text-text-muted">
@@ -1596,6 +1596,7 @@ export default function SettingsView({
                     <Button
                       size="sm"
                       icon="refresh"
+                      className="-mt-1.5"
                       busy={checkingProviders}
                       onClick={() => loadProviders("Checked local CLI paths, Credential Manager, and endpoints.")}
                     >
@@ -1624,7 +1625,9 @@ export default function SettingsView({
                                 {status.detail ?? "Install Claude Code CLI to run plan workers"}
                               </div>
                             </div>
-                            <span className="shrink-0 text-[11px] text-text-muted">Uses local CLI login</span>
+                            <span className="shrink-0 text-[11px] leading-6.5 text-text-muted">
+                              Uses local CLI login
+                            </span>
                           </div>
                         );
                       }
@@ -1648,7 +1651,9 @@ export default function SettingsView({
                                 {status.detail ?? "Install Antigravity CLI (agy) to run quota workers"}
                               </div>
                             </div>
-                            <span className="shrink-0 text-[11px] text-text-muted">Uses local CLI login</span>
+                            <span className="shrink-0 text-[11px] leading-6.5 text-text-muted">
+                              Uses local CLI login
+                            </span>
                           </div>
                         );
                       }
@@ -1696,7 +1701,7 @@ export default function SettingsView({
                                   Windows Credential Manager target: <span className="font-mono">{targetName}</span>
                                 </div>
                               </div>
-                              <div className="flex shrink-0 items-center gap-1.5">
+                              <div className="-mt-0.5 flex shrink-0 items-center gap-1.5">
                                 <Button size="sm" onClick={() => setOpenKeyForm(isOpen ? null : canon)}>
                                   {status.configured ? "Update key" : "Add key"}
                                 </Button>
@@ -1752,7 +1757,9 @@ export default function SettingsView({
                                 )}
                               </div>
                             </div>
-                            <span className="shrink-0 text-[11px] text-text-muted">Local (Harness A or B)</span>
+                            <span className="shrink-0 text-[11px] leading-6.5 text-text-muted">
+                              Local (Harness A or B)
+                            </span>
                           </div>
                         );
                       }
@@ -1787,7 +1794,7 @@ export default function SettingsView({
                                   )}
                                 </div>
                               </div>
-                              <Button size="sm" onClick={handleProbeStrata}>
+                              <Button size="sm" className="-mt-0.5" onClick={handleProbeStrata}>
                                 Probe Strata
                               </Button>
                             </div>
@@ -1851,7 +1858,7 @@ export default function SettingsView({
                               )}
                             </div>
                           </div>
-                          <span className="shrink-0 text-[11px] text-text-muted">Optional</span>
+                          <span className="shrink-0 text-[11px] leading-6.5 text-text-muted">Optional</span>
                         </div>
                       );
                     })}
@@ -1874,7 +1881,7 @@ export default function SettingsView({
                           </div>
                           {extra.detail && <div className="font-mono text-[11px] text-text-muted">{extra.detail}</div>}
                         </div>
-                        <span className="shrink-0 text-[11px] text-text-muted">{extra.kind}</span>
+                        <span className="shrink-0 text-[11px] leading-6.5 text-text-muted">{extra.kind}</span>
                       </div>
                     ))}
                   </div>
