@@ -14,8 +14,12 @@ export const TOOL_LABEL: Record<Tool, string> = {
   claudeCode: "Claude Code",
   antigravity: "Antigravity",
   codex: "Codex",
+  grok: "Grok",
   claudeAi: "claude.ai",
 };
+
+/** Note put in `provides` on an active Claude Code MCP server when Grok also loads `~/.claude.json`. */
+export const GROK_FROM_CLAUDE = "Grok gets it from Claude Code";
 
 /** Rows a long section shows before "Show more"; one row over the limit is shown instead of a button. */
 export const SECTION_ROWS = 5;

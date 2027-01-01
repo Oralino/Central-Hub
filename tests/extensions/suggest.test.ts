@@ -9,6 +9,7 @@ import {
   entryMetaLine,
   followUpText,
   initialSelectedTools,
+  inToolSignInText,
   isSafeHttpsUrl,
   menuName,
   missingRequiredInputs,
@@ -50,6 +51,7 @@ const statuses: ToolStatus[] = [
   { tool: "claudeCode", installed: true, note: null },
   { tool: "codex", installed: false, note: "Not found" },
   { tool: "antigravity", installed: true, note: null },
+  { tool: "grok", installed: true, note: null },
 ];
 
 test("pickDefaultOption picks the first option supporting the chat tool, else the first option", () => {
@@ -112,10 +114,23 @@ test("toolChoices disables uninstalled and unsupported tools with plain reasons"
       ["claudeCode", false, null],
       ["codex", true, "Not installed"],
       ["antigravity", true, "Claude Code plugin only"],
+      ["grok", true, "Claude Code plugin only"],
     ],
   );
   assert.deepEqual(initialSelectedTools(o, statuses, "claudeCode"), ["claudeCode"]);
   assert.deepEqual(initialSelectedTools(o, statuses, "antigravity"), []);
+
+  const mcp = opt({ id: "m", runs: "online", tools: ["claudeCode", "codex", "antigravity", "grok"] });
+  const fromClaude = toolChoices(mcp, statuses, true).find((c) => c.tool === "grok");
+  assert.deepEqual(fromClaude, {
+    tool: "grok",
+    label: "Grok",
+    supported: true,
+    installed: true,
+    disabled: true,
+    reason: "Grok gets it from Claude Code",
+  });
+  assert.deepEqual(initialSelectedTools(mcp, statuses, "grok", true), []);
 });
 
 test("followUpText formats one, two and three tools", () => {
@@ -154,7 +169,10 @@ test("addButtonLabel, missingRequiredInputs, isSafeHttpsUrl and helpers", () => 
   assert.equal(isSafeHttpsUrl("javascript:alert(1)"), false);
   assert.equal(chatToolToExtensionTool("hub"), null);
   assert.equal(chatToolToExtensionTool("codex"), "codex");
+  assert.equal(chatToolToExtensionTool("grok"), "grok");
   assert.equal(entryInitial("supabase"), "S");
+  assert.match(inToolSignInText("grok", "linear"), /grok.*\/mcps.*linear/i);
+  assert.match(inToolSignInText("antigravity", "linear@p"), /agy.*\/mcp.*linear/i);
 });
 
 test("a plugin's sign-in names the place and the server the owner sees (T-214)", () => {

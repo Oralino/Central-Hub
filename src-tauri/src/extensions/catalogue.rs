@@ -24,7 +24,7 @@ const NO_REGISTRY: &str =
     "The MCP Registry didn't answer. Check the internet connection and try again.";
 const MAX_COMMUNITY: usize = 30;
 const MAX_SEEN: usize = 1000;
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 const CACHE_TTL_SECS: u64 = 24 * 60 * 60;
 const RETRY_WAIT_SECS: u64 = 10 * 60;
 /// Matches scoring less than this share of the best one are left out.
@@ -694,7 +694,7 @@ fn parse_remote(remote: &Value, seq: usize, server_version: Option<&str>) -> Opt
     let tools = if sse {
         vec![Tool::ClaudeCode]
     } else {
-        vec![Tool::ClaudeCode, Tool::Codex, Tool::Antigravity]
+        vec![Tool::ClaudeCode, Tool::Codex, Tool::Antigravity, Tool::Grok]
     };
 
     if !raw_url.starts_with("https://") || has_control_or_bidi(raw_url) || raw_url.contains(' ') {
@@ -855,7 +855,7 @@ fn parse_package(pkg: &Value, seq: usize) -> Option<InstallOption> {
         inputs: ctx.inputs,
         version,
         plugin: None,
-        tools: vec![Tool::ClaudeCode, Tool::Codex, Tool::Antigravity],
+        tools: vec![Tool::ClaudeCode, Tool::Codex, Tool::Antigravity, Tool::Grok],
         shown,
     })
 }

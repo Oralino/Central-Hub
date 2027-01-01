@@ -13,6 +13,8 @@ pub enum Tool {
     ClaudeCode,
     Antigravity,
     Codex,
+    /// Grok Build, xAI's CLI (T-230).
+    Grok,
     ClaudeAi,
     /// The hub's own Plain chats (T-035); never an extension owner.
     Hub,
@@ -25,6 +27,7 @@ impl Tool {
             Tool::ClaudeCode => "Claude Code",
             Tool::Antigravity => "Antigravity",
             Tool::Codex => "Codex",
+            Tool::Grok => "Grok",
             Tool::ClaudeAi => "claude.ai",
             Tool::Hub => "Hub",
         }
@@ -36,6 +39,7 @@ impl Tool {
             Tool::ClaudeCode => "claudeCode",
             Tool::Antigravity => "antigravity",
             Tool::Codex => "codex",
+            Tool::Grok => "grok",
             Tool::ClaudeAi => "claudeAi",
             Tool::Hub => "hub",
         }

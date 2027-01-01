@@ -2,11 +2,11 @@
 // Lets the owner pick how it runs, which tools get it, any required inputs, inspect masked
 // config diffs, and sign in online after adding.
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AddedServer, CatalogueEntry, Plan, Tool, ToolStatus } from "./api";
+import type { AddedServer, CatalogueEntry, Extension, Plan, Tool, ToolStatus } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
 import { DiffBlock } from "./DiffBlock";
-import { TOOL_LABEL } from "./list";
+import { GROK_FROM_CLAUDE, TOOL_LABEL } from "./list";
 import {
   addButtonLabel,
   chatToolSupported,
@@ -17,6 +17,7 @@ import {
   missingRequiredInputs,
   optionLabels,
   pickDefaultOption,
+  serverName,
   signInWaitText,
   toolChoices,
   trustCopy,
@@ -71,6 +72,7 @@ export default function ReviewDialog({
   const defaultOpt = useMemo(() => pickDefaultOption(entry, tool), [entry, tool]);
   const [optionId, setOptionId] = useState<string>(defaultOpt?.id ?? "");
   const [statuses, setStatuses] = useState<ToolStatus[]>([]);
+  const [installedExts, setInstalledExts] = useState<Extension[]>([]);
   const [selectedTools, setSelectedTools] = useState<Tool[]>(() =>
     defaultOpt ? initialSelectedTools(defaultOpt, [], tool) : [],
   );
@@ -103,7 +105,23 @@ export default function ReviewDialog({
     () => entry.options.find((o) => o.id === optionId) ?? defaultOpt,
     [entry.options, optionId, defaultOpt],
   );
-  const choices = useMemo(() => (option ? toolChoices(option, statuses) : []), [option, statuses]);
+  const claudeHasForGrok = useMemo(() => {
+    if (entry.kind !== "mcp") return false;
+    const key = serverName(entry);
+    return installedExts.some(
+      (e) =>
+        e.tool === "claudeCode" &&
+        e.kind === "mcp" &&
+        !e.parent &&
+        e.enabled &&
+        e.name.toLowerCase() === key &&
+        e.provides.includes(GROK_FROM_CLAUDE),
+    );
+  }, [entry, installedExts]);
+  const choices = useMemo(
+    () => (option ? toolChoices(option, statuses, claudeHasForGrok) : []),
+    [option, statuses, claudeHasForGrok],
+  );
   const optLabels = useMemo(() => optionLabels(entry.options), [entry.options]);
   const trust = trustCopy(entry.trust);
   const chatSupported = chatToolSupported(entry, tool);
@@ -123,15 +141,28 @@ export default function ReviewDialog({
       .then((inv) => {
         if (!alive) return;
         setStatuses(inv.tools);
+        setInstalledExts(inv.extensions);
+        const key = serverName(entry);
+        const fromClaude =
+          entry.kind === "mcp" &&
+          inv.extensions.some(
+            (e) =>
+              e.tool === "claudeCode" &&
+              e.kind === "mcp" &&
+              !e.parent &&
+              e.enabled &&
+              e.name.toLowerCase() === key &&
+              e.provides.includes(GROK_FROM_CLAUDE),
+          );
         if (!touchedToolsRef.current && option) {
-          setSelectedTools(initialSelectedTools(option, inv.tools, tool));
+          setSelectedTools(initialSelectedTools(option, inv.tools, tool, fromClaude));
         }
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [option, tool]);
+  }, [entry, option, tool]);
 
   // Discard any unapplied preview plans and clear typed secret values on close/unmount.
   useEffect(() => {
@@ -157,10 +188,10 @@ export default function ReviewDialog({
     setError(null);
     const nextOpt = entry.options.find((o) => o.id === nextId);
     if (nextOpt) {
-      const nextChoices = toolChoices(nextOpt, statuses);
+      const nextChoices = toolChoices(nextOpt, statuses, claudeHasForGrok);
       const allowed = new Set(nextChoices.filter((c) => !c.disabled).map((c) => c.tool));
       const kept = selectedTools.filter((t) => allowed.has(t));
-      setSelectedTools(kept.length > 0 ? kept : initialSelectedTools(nextOpt, statuses, tool));
+      setSelectedTools(kept.length > 0 ? kept : initialSelectedTools(nextOpt, statuses, tool, claudeHasForGrok));
     }
   }
 

@@ -3,28 +3,28 @@
 // saves without a preview; every other write goes through onAction to the preview dialog.
 import { useState, type ReactNode } from "react";
 import { getPhoneTransport } from "../phone/transport";
-import type { Extension, Tool } from "./api";
+import type { Extension, Tool, ToolStatus } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
 import type { RowAction } from "./ExtensionRow";
-import { byName, KINDS, TOOL_LABEL } from "./list";
+import { byName, GROK_FROM_CLAUDE, KINDS, TOOL_LABEL } from "./list";
 import { toolProvider } from "./ui";
 import { Button, Callout, ProviderMark, Toggle } from "../ui";
 
-const SHARE_TOOLS: Tool[] = ["claudeCode", "antigravity", "codex"];
+const SHARE_TOOLS: Tool[] = ["claudeCode", "antigravity", "codex", "grok"];
 /** A plugin can bring dozens of skills: the first few are listed, the rest behind a button. */
 const CONTENTS_SHOWN = 8;
 
 export default function ExtensionDetails({
   ext,
   contents,
-  codexInstalled,
+  tools,
   onAction,
   onShared,
 }: {
   ext: Extension;
   contents: Extension[];
-  codexInstalled: boolean;
+  tools: readonly ToolStatus[];
   onAction: (a: RowAction) => void;
   onShared: (id: string, tools: Tool[]) => void;
 }) {
@@ -55,7 +55,7 @@ export default function ExtensionDetails({
         )}
         {ext.shareable && (
           <Fact name="Agents can use it">
-            <Sharing ext={ext} codexInstalled={codexInstalled} onShared={onShared} />
+            <Sharing ext={ext} tools={tools} onShared={onShared} />
           </Fact>
         )}
         {ext.readOnly && <Fact name="Read-only">{ext.readOnlyReason ?? "This item can't be changed here."}</Fact>}
@@ -125,14 +125,16 @@ function Contents({ items }: { items: Extension[] }) {
 // Which tools' agents get this server when Central starts them. Shown at once and put back if saving fails.
 function Sharing({
   ext,
-  codexInstalled,
+  tools,
   onShared,
 }: {
   ext: Extension;
-  codexInstalled: boolean;
+  tools: readonly ToolStatus[];
   onShared: (id: string, tools: Tool[]) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const installed = (t: Tool) => tools.find((x) => x.tool === t)?.installed ?? true;
+  const grokFromClaude = ext.tool === "claudeCode" && ext.provides.includes(GROK_FROM_CLAUDE);
 
   async function share(tool: Tool, on: boolean) {
     const prev = ext.sharedWith;
@@ -152,19 +154,20 @@ function Sharing({
       <div className="flex flex-wrap gap-x-6 gap-y-1.5">
         {SHARE_TOOLS.map((t) => {
           const own = t === ext.tool;
-          const missing = t === "codex" && !codexInstalled;
+          const fromClaude = t === "grok" && grokFromClaude;
+          const missing = !own && !installed(t);
+          const note = own ? "its own" : fromClaude ? "from Claude Code" : missing ? "not installed" : null;
+          const locked = own || fromClaude || missing;
           return (
             <span key={t} className="flex items-center gap-2">
               <span aria-hidden="true" className="flex">
                 <ProviderMark provider={toolProvider(t)} size="sm" />
               </span>
-              <span className={own || missing ? "text-text-muted" : "text-text"}>{TOOL_LABEL[t]}</span>
-              {(own || missing) && (
-                <span className="text-[11px] text-text-muted">{own ? "its own" : "not installed"}</span>
-              )}
+              <span className={locked ? "text-text-muted" : "text-text"}>{TOOL_LABEL[t]}</span>
+              {note && <span className="text-[11px] text-text-muted">{note}</span>}
               <Toggle
-                checked={own || ext.sharedWith.includes(t)}
-                disabled={own || missing}
+                checked={own || fromClaude || ext.sharedWith.includes(t)}
+                disabled={locked}
                 onChange={(v) => void share(t, v)}
                 aria-label={`Share ${ext.name} with agents on ${TOOL_LABEL[t]}`}
               />

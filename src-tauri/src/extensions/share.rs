@@ -44,7 +44,15 @@ pub fn set(
     let mut list: Vec<Tool> = tools
         .iter()
         .copied()
-        .filter(|t| *t != own && matches!(t, Tool::ClaudeCode | Tool::Antigravity | Tool::Codex))
+        .filter(|t| {
+            *t != own
+                && matches!(
+                    t,
+                    Tool::ClaudeCode | Tool::Antigravity | Tool::Codex | Tool::Grok
+                )
+                // Grok already loads `~/.claude.json` directly, so never duplicate Claude Code's servers onto it.
+                && !(own == Tool::ClaudeCode && *t == Tool::Grok)
+        })
         .collect();
     list.sort();
     list.dedup();
@@ -101,7 +109,7 @@ fn to_claude_format(entry: &Value) -> Value {
         };
         out.insert("type".into(), json!(kind));
         out.insert("url".into(), url.clone());
-        if let Some(h) = entry.get("headers") {
+        if let Some(h) = entry.get("headers").or_else(|| entry.get("http_headers")) {
             out.insert("headers".into(), h.clone());
         }
     }

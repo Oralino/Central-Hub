@@ -144,8 +144,9 @@ test("installedInLine marks disabled tools as turned off", () => {
     installedInLine([
       { tool: "claudeCode", name: "supabase", enabled: true },
       { tool: "antigravity", name: "supabase", enabled: false },
+      { tool: "grok", name: "supabase", enabled: true, from: "claudeCode" },
     ]),
-    "Claude Code, Antigravity (turned off)",
+    "Claude Code, Antigravity (turned off), Grok (from Claude Code)",
   );
 });
 

@@ -160,13 +160,13 @@ fn parses_remotes_packages_trust_and_publisher() {
     assert_eq!(entry.publisher, "supabase.com");
     assert_eq!(entry.options.len(), 5);
 
-    // Streamable HTTP remote: all 3 tools, secret Authorization header.
+    // Streamable HTTP remote: all 4 tools, secret Authorization header.
     let http = &entry.options[0];
     assert_eq!(http.runs, Runs::Online);
     assert!(!http.sse);
     assert_eq!(
         http.tools,
-        vec![Tool::ClaudeCode, Tool::Codex, Tool::Antigravity]
+        vec![Tool::ClaudeCode, Tool::Codex, Tool::Antigravity, Tool::Grok]
     );
     assert_eq!(http.inputs.len(), 1);
     assert!(http.inputs[0].secret);

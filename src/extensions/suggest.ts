@@ -6,16 +6,44 @@ const TOOL_LABEL: Record<Tool, string> = {
   claudeCode: "Claude Code",
   antigravity: "Antigravity",
   codex: "Codex",
+  grok: "Grok",
   claudeAi: "claude.ai",
 };
 
 /** Tools that can receive an extension from the review dialog, in display order. */
-export const REVIEW_TOOLS: Tool[] = ["claudeCode", "codex", "antigravity"];
+export const REVIEW_TOOLS: Tool[] = ["claudeCode", "codex", "antigravity", "grok"];
 
 /** Maps a chat tool to an extension tool; returns null for hub chats that have no external config. */
 export function chatToolToExtensionTool(tool: string): Tool | null {
-  if (tool === "claudeCode" || tool === "codex" || tool === "antigravity") return tool;
+  if (tool === "claudeCode" || tool === "codex" || tool === "antigravity" || tool === "grok") return tool;
   return null;
+}
+
+/** Matches Rust `catalogue::server_name`: turns an entry title into its MCP config key. */
+export function serverName(entry: CatalogueEntry): string {
+  let out = "";
+  let lastDash = false;
+  for (const ch of entry.title.toLowerCase()) {
+    if ((ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") || ch === "_" || ch === "-") {
+      if (ch === "-") {
+        if (out.length > 0 && !lastDash) {
+          out += "-";
+          lastDash = true;
+        }
+      } else {
+        out += ch;
+        lastDash = false;
+      }
+    } else if (out.length > 0 && !lastDash) {
+      out += "-";
+      lastDash = true;
+    }
+  }
+  const finalName = out
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64)
+    .replace(/-+$/, "");
+  return finalName || "server";
 }
 
 /** First install option that supports the chat's tool, falling back to the first option overall (T-212). */
@@ -73,8 +101,13 @@ export interface ToolChoice {
   reason: string | null;
 }
 
-/** Availability and disable reason for each review tool given an install option and installed tools. */
-export function toolChoices(option: InstallOption, statuses: readonly ToolStatus[]): ToolChoice[] {
+/** Availability and disable reason for each review tool given an install option and installed tools.
+ * When `claudeHasForGrok` is true, Claude Code already has this server and Grok loads `~/.claude.json`. */
+export function toolChoices(
+  option: InstallOption,
+  statuses: readonly ToolStatus[],
+  claudeHasForGrok = false,
+): ToolChoice[] {
   const byTool = new Map(statuses.map((s) => [s.tool, s]));
   return REVIEW_TOOLS.map((tool) => {
     const status = byTool.get(tool);
@@ -88,6 +121,16 @@ export function toolChoices(option: InstallOption, statuses: readonly ToolStatus
         option.runs === "plugin" ? `${formatToolList(option.tools)} plugin only` : "Not supported by this option";
       return { tool, label: TOOL_LABEL[tool], supported, installed, disabled: true, reason };
     }
+    if (tool === "grok" && option.runs !== "plugin" && claudeHasForGrok) {
+      return {
+        tool,
+        label: TOOL_LABEL[tool],
+        supported,
+        installed,
+        disabled: true,
+        reason: "Grok gets it from Claude Code",
+      };
+    }
     return { tool, label: TOOL_LABEL[tool], supported, installed, disabled: false, reason: null };
   });
 }
@@ -97,8 +140,9 @@ export function initialSelectedTools(
   option: InstallOption,
   statuses: readonly ToolStatus[],
   chatTool: Tool | null,
+  claudeHasForGrok = false,
 ): Tool[] {
-  const choices = toolChoices(option, statuses);
+  const choices = toolChoices(option, statuses, claudeHasForGrok);
   if (!chatTool) {
     const first = choices.find((c) => !c.disabled);
     return first ? [first.tool] : [];
@@ -118,6 +162,14 @@ export function formatToolList(tools: readonly Tool[]): string {
 /** What Antigravity's `/mcp` menu calls it: a plugin's name comes without its marketplace (T-214). */
 export function menuName(name: string): string {
   return name.split("@")[0];
+}
+
+/** Instructions for tools whose online MCP sign-in happens inside their own terminal UI. */
+export function inToolSignInText(tool: Tool, name: string): string {
+  if (tool === "grok") {
+    return `Central can't start this sign-in. Run grok in a terminal, type /mcps, pick ${menuName(name)} and press i to sign in.`;
+  }
+  return `Central can't start this sign-in. Run agy in a terminal, type /mcp, pick ${menuName(name)} and choose Authenticate.`;
 }
 
 /** For a plugin whose online server its tool doesn't load; the chat still goes on with its skills (T-214). */

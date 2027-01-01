@@ -54,7 +54,7 @@ pub enum Outcome {
     Done,
     /// The server answers without a sign-in.
     NotNeeded,
-    /// Antigravity has no login command: the owner signs in from its own `/mcp` menu.
+    /// Antigravity and Grok sign in inside their own terminal menus (`/mcp`, `/mcps`).
     InTool,
     /// A plugin's sign-in is still to do. Only `plugin_sign_in_state` answers this.
     Needed,
@@ -74,6 +74,12 @@ fn login_command(tool: Tool, name: &str) -> Result<(PathBuf, Vec<OsString>), Str
             let c = crate::providers::openai::find_codex_program()
                 .ok_or("Couldn't find the codex command.")?;
             (c.program, c.prefix)
+        }
+        Tool::Grok => {
+            return Err(
+                "Central can't sign Grok in to online servers. Sign in inside Grok with /mcps."
+                    .into(),
+            );
         }
         _ => return Err(format!("{} signs in by itself.", tool.label())),
     };
@@ -288,7 +294,9 @@ fn plugin_state(roots: &Roots, tool: Tool, target: &str) -> Result<Outcome, Stri
                     .map_err(|e| shown(&e))?
                     .is_empty()
         }
-        _ if !asking(plugin_signin::antigravity_servers(roots, target)).is_empty() => {
+        Tool::Antigravity
+            if !asking(plugin_signin::antigravity_servers(roots, target)).is_empty() =>
+        {
             return Ok(Outcome::InTool);
         }
         _ => false,
@@ -308,7 +316,7 @@ impl SignIn {
         if has_headers || !needs_sign_in(&url) {
             return Ok(Outcome::NotNeeded);
         }
-        if tool == Tool::Antigravity {
+        if matches!(tool, Tool::Antigravity | Tool::Grok) {
             return Ok(Outcome::InTool);
         }
         if tool == Tool::ClaudeCode && claude_signed_in(name) {
@@ -462,6 +470,12 @@ mod tests {
         assert!(!says_connected(&get("✘ Failed to connect")));
         assert!(!says_connected(&get("✘ Not Connected")));
         assert!(!says_connected("Connected"));
+    }
+
+    #[test]
+    fn grok_login_command_points_to_mcps() {
+        let err = login_command(Tool::Grok, "linear").unwrap_err();
+        assert!(err.contains("/mcps"), "{err}");
     }
 
     #[test]
