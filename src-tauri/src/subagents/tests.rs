@@ -634,7 +634,10 @@ fn a_chat_gets_the_extension_tools_by_the_switch() {
     };
     assert!(call(&h, "hub_find_extensions").get("error").is_some());
     if let Some(p) = h.subs.state().parents.get_mut("t1") {
-        (p.has_team, p.has_extensions) = (false, true);
+        p.has = ToolSets {
+            extensions: true,
+            ..ToolSets::default()
+        };
     }
     assert_eq!(names(&h), crate::extensions::suggest::TOOLS);
     assert!(call(&h, "hub_start_subagent").get("error").is_some());
@@ -642,6 +645,40 @@ fn a_chat_gets_the_extension_tools_by_the_switch() {
     assert!(ok.to_string().contains("chat-run-1"), "{ok}");
     on.store(false, Ordering::SeqCst);
     assert_eq!(call(&h, "hub_find_extensions")["result"]["isError"], true);
+}
+
+/// T-228: after `hub_use_branch` the reply's subagents start in the new folder, and none starts
+/// while the move is under way. A failed move leaves everything as it was.
+#[test]
+fn a_reply_that_takes_its_own_branch_brings_its_subagents_along() {
+    let h = harness();
+    h.parent_in("run-1", "t1", PermissionMode::AcceptEdits, Tool::ClaudeCode);
+    let subs = h.subs.clone();
+    let _ = h.subs.inner.branch.set(BranchTool {
+        offer: Box::new(|_| Some(false)),
+        call: Box::new(move |who, args| {
+            assert_eq!(who.run_id, "run-1");
+            assert!(subs.state().parents["t1"].moving);
+            match args["branch"].as_str() {
+                Some("fix/x") => Ok(("C:/wt/fix-x".into(), "moved".into())),
+                _ => Err("no".into()),
+            }
+        }),
+    });
+    let before = h.subs.state().parents["t1"].cwd.clone();
+    assert!(
+        h.subs
+            .call("t1", "hub_use_branch", &json!({"branch": "bad"}))
+            .is_err()
+    );
+    assert_eq!(h.subs.state().parents["t1"].cwd, before);
+    let said = h
+        .subs
+        .call("t1", "hub_use_branch", &json!({"branch": "fix/x"}));
+    assert_eq!(said.unwrap(), "moved");
+    let st = h.subs.state();
+    assert_eq!(st.parents["t1"].cwd, std::path::Path::new("C:/wt/fix-x"));
+    assert!(!st.parents["t1"].moving);
 }
 
 /// Older Claude Code drops a call that sends nothing for 60 s, so its waits are streamed.

@@ -166,6 +166,30 @@ type ExtensionCall = Box<
         + Sync,
 >;
 
+/// Giving a chat its own branch (`chats::moves`, T-228), served here for the same reason.
+struct BranchTool {
+    offer: BranchOffer,
+    call: BranchCall,
+}
+/// Whether a reply in this folder gets the tool, and if so whether the folder is the chat's own.
+type BranchOffer = Box<dyn Fn(&Path) -> Option<bool> + Send + Sync>;
+/// Moves the calling chat; returns its new folder and what to tell the agent.
+type BranchCall = Box<
+    dyn Fn(&crate::extensions::suggest::Caller, &Value) -> Result<(String, String), String>
+        + Send
+        + Sync,
+>;
+
+/// Which of the server's tools a reply has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ToolSets {
+    pub team: bool,
+    pub extensions: bool,
+    pub branch: bool,
+    /// With `branch`: the chat has its own folder already, so the rule is another one.
+    pub own_folder: bool,
+}
+
 type SettingsFn = Box<dyn Fn() -> SubagentSettings + Send + Sync>;
 /// The team a chat uses: its own by id, else the default one; `None` for "No team".
 type TeamFn = Box<dyn Fn(Option<&str>) -> Option<RosterPreset> + Send + Sync>;
@@ -249,6 +273,8 @@ struct Inner {
     prepare: std::sync::OnceLock<PrepareFn>,
     /// Set by `new`; unset in most tests.
     extensions: std::sync::OnceLock<ExtensionTools>,
+    /// Set by `new`; unset in most tests.
+    branch: std::sync::OnceLock<BranchTool>,
     settings: SettingsFn,
     team: TeamFn,
     catalog: CatalogFn,
@@ -370,9 +396,10 @@ struct Parent {
     started: usize,
     /// The team picked for this chat; `None` follows the default one.
     team: Option<String>,
-    /// Whether this reply got the team's tools, and the extension tools (T-211).
-    has_team: bool,
-    has_extensions: bool,
+    /// The tools this reply got.
+    has: ToolSets,
+    /// True during a `hub_use_branch` call: a subagent started now would work in the old folder.
+    moving: bool,
 }
 
 struct Sub {
@@ -466,6 +493,7 @@ impl Subagents {
         let a8 = app.clone();
         let a9 = app.clone();
         let (a10, a11) = (app.clone(), app.clone());
+        let (a12, a13) = (app.clone(), app.clone());
         let subs = Self::with(
             data_dir.join("subagents"),
             Box::new(move || {
@@ -542,6 +570,10 @@ impl Subagents {
                     .call(who, tool, args)
             }),
         });
+        let _ = subs.inner.branch.set(BranchTool {
+            offer: Box::new(move |cwd| crate::chats::moves::offers_tool(&a12, cwd)),
+            call: Box::new(move |who, args| crate::chats::moves::use_branch(&a13, who, args)),
+        });
         subs
     }
 
@@ -579,6 +611,7 @@ impl Subagents {
                 server: Mutex::new(None),
                 prepare: std::sync::OnceLock::new(),
                 extensions: std::sync::OnceLock::new(),
+                branch: std::sync::OnceLock::new(),
                 settings,
                 team,
                 catalog,
@@ -652,7 +685,7 @@ impl Subagents {
     }
 
     /// Arms a chat run as a parent when chats use a team and `team` has a member for them, or when
-    /// agents may suggest extensions (T-211): registers a fresh token for `run_id` and wires `cmd`
+    /// agents may suggest extensions (T-211), or it works in a shared project folder (T-228): registers a fresh token for `run_id` and wires `cmd`
     /// and its parser (`parent::arm`). Else, or when the server can't start, the run goes ahead
     /// without the tools. Called from `chats::runs::cli_start`.
     #[allow(clippy::too_many_arguments)]
@@ -672,9 +705,20 @@ impl Subagents {
         let has_team = self.enabled()
             && (self.inner.team)(team.as_deref())
                 .is_some_and(|t| !team::chat_members(&t).is_empty());
-        let has_extensions = self.extensions_enabled();
+        // Plan mode changes nothing, and in "Ask every time" only Claude Code can ask first.
+        let may_move = mode != PermissionMode::Plan
+            && (mode != PermissionMode::Ask || tool == Tool::ClaudeCode);
+        let branch = may_move
+            .then(|| self.inner.branch.get().and_then(|b| (b.offer)(&cmd.cwd)))
+            .flatten();
+        let has = ToolSets {
+            team: has_team,
+            extensions: self.extensions_enabled(),
+            branch: branch.is_some(),
+            own_folder: branch == Some(true),
+        };
         if !matches!(tool, Tool::ClaudeCode | Tool::Codex | Tool::Antigravity)
-            || !(has_team || has_extensions)
+            || has == ToolSets::default()
         {
             return parser;
         }
@@ -699,20 +743,11 @@ impl Subagents {
             team,
         );
         if let Some(p) = self.state().parents.get_mut(&token) {
-            (p.has_team, p.has_extensions) = (has_team, has_extensions);
+            p.has = has;
         }
         // In "Ask every time", Claude Code asks the owner before each start (its own prompt).
         let ask_to_start = tool == Tool::ClaudeCode && mode == PermissionMode::Ask;
-        parent::arm(
-            tool,
-            cmd,
-            parser,
-            token,
-            url,
-            &config,
-            ask_to_start,
-            has_team,
-        )
+        parent::arm(tool, cmd, parser, token, url, &config, ask_to_start, has)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -748,8 +783,11 @@ impl Subagents {
                 unbound_tokens: 0,
                 started: 0,
                 team,
-                has_team: true,
-                has_extensions: false,
+                has: ToolSets {
+                    team: true,
+                    ..ToolSets::default()
+                },
+                moving: false,
             },
         );
     }
@@ -938,19 +976,27 @@ impl Subagents {
         self.inner.extensions.get().is_some_and(|e| (e.enabled)())
     }
 
-    /// Whether the reply `token` has the team's tools, and the extension tools. Called by `server`.
-    pub fn tool_sets(&self, token: &str) -> (bool, bool) {
+    /// Which tools the reply `token` has. Called by `server`.
+    pub fn tool_sets(&self, token: &str) -> ToolSets {
         self.state()
             .parents
             .get(token)
-            .map_or((false, false), |p| (p.has_team, p.has_extensions))
+            .map(|p| p.has)
+            .unwrap_or_default()
     }
 
     /// A call of one of `suggest::TOOLS`. The switch is read again: it may have been turned off
     /// while the reply ran.
     fn call_extensions(&self, token: &str, tool: &str, args: &Value) -> Result<String, String> {
-        let who = self
-            .state()
+        let who = self.caller(token)?;
+        match self.inner.extensions.get() {
+            Some(e) if (e.enabled)() => (e.call)(&who, tool, args),
+            _ => Err("The user turned extension suggestions off in Central's Settings.".into()),
+        }
+    }
+
+    fn caller(&self, token: &str) -> Result<crate::extensions::suggest::Caller, String> {
+        self.state()
             .parents
             .get(token)
             .map(|p| crate::extensions::suggest::Caller {
@@ -958,17 +1004,44 @@ impl Subagents {
                 chat_id: p.budget_chat_id.clone(),
                 tool: p.tool,
             })
-            .ok_or("This chat's reply has ended.")?;
-        match self.inner.extensions.get() {
-            Some(e) if (e.enabled)() => (e.call)(&who, tool, args),
-            _ => Err("The user turned extension suggestions off in Central's Settings.".into()),
+            .ok_or_else(|| "This chat's reply has ended.".into())
+    }
+
+    /// A `hub_use_branch` call (T-228). The reply's subagents follow to the new folder. Refused
+    /// while one is working: it would finish into the folder the chat has left.
+    fn call_branch(&self, token: &str, args: &Value) -> Result<String, String> {
+        let who = self.caller(token)?;
+        let tool = self.inner.branch.get().ok_or("Unknown tool.")?;
+        {
+            let mut st = self.state();
+            if st
+                .subs
+                .values()
+                .any(|s| s.parent_token == token && !s.ended)
+            {
+                return Err("Wait for your subagents to finish first.".into());
+            }
+            if let Some(p) = st.parents.get_mut(token) {
+                p.moving = true;
+            }
         }
+        let moved = (tool.call)(&who, args);
+        if let Some(p) = self.state().parents.get_mut(token) {
+            p.moving = false;
+            if let Ok((folder, _)) = &moved {
+                p.cwd = folder.into();
+            }
+        }
+        moved.map(|(_, text)| text)
     }
 
     /// One tool call from a parent; `Err` text goes back as a tool error.
     pub fn call(&self, token: &str, tool: &str, args: &Value) -> Result<String, String> {
         if crate::extensions::suggest::TOOLS.contains(&tool) {
             return self.call_extensions(token, tool, args);
+        }
+        if tool == crate::chats::moves::USE_BRANCH {
+            return self.call_branch(token, args);
         }
         match tool {
             "hub_list_models" => self.list_for_agent(token),
@@ -1310,6 +1383,12 @@ impl Subagents {
                 return Err(format!(
                     "This reply has already started {MAX_SUBS_PER_PARENT} subagents, the most one reply may."
                 ));
+            }
+            if p.moving {
+                return Err(
+                    "This chat is moving to another branch. Start it once hub_use_branch is done."
+                        .into(),
+                );
             }
             let chat_folder = p.cwd.clone();
             let mut handoff = None;

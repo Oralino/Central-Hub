@@ -369,7 +369,9 @@ export function MenuSwitch({
 /**
  * A labelled group of items, with an optional note such as why the group is empty. With
  * `onToggle` the heading is a menu item that folds the group (T-033) without closing the
- * menu; a folded group shows `summary` (a count or the current pick) beside its label.
+ * menu; a folded group shows `summary` (a count or the current pick) beside its label. With
+ * `icon` and `description` the heading looks like the menu's own rows (the branch menu's "This
+ * branch", T-228) instead of a quiet heading.
  */
 export function MenuGroup({
   label,
@@ -378,6 +380,8 @@ export function MenuGroup({
   collapsed = false,
   onToggle,
   summary,
+  icon,
+  description,
 }: {
   label: string;
   note?: ReactNode;
@@ -385,6 +389,8 @@ export function MenuGroup({
   collapsed?: boolean;
   onToggle?: () => void;
   summary?: ReactNode;
+  icon?: IconName;
+  description?: ReactNode;
 }) {
   const menu = useContext(MenuContext);
   return (
@@ -399,11 +405,28 @@ export function MenuGroup({
             onToggle();
             menu?.relayout();
           }}
-          className="flex w-full items-center gap-1.5 rounded-sm px-2 pt-2 pb-1 text-left text-[11px] text-text-muted outline-none hover:bg-surface-raised hover:text-text-secondary focus:bg-surface-raised focus:text-text-secondary"
+          className={
+            icon
+              ? "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[13px] text-text-secondary outline-none hover:bg-surface-raised hover:text-text focus:bg-surface-raised focus:text-text"
+              : "flex w-full items-center gap-1.5 rounded-sm px-2 pt-2 pb-1 text-left text-[11px] text-text-muted outline-none hover:bg-surface-raised hover:text-text-secondary focus:bg-surface-raised focus:text-text-secondary"
+          }
         >
-          <Icon name={collapsed ? "chev-r" : "chev-d"} size={12} className="shrink-0" />
-          <span className="min-w-0 truncate">{label}</span>
-          {collapsed && summary && <span className="ml-auto max-w-[55%] shrink-0 truncate">{summary}</span>}
+          {icon ? (
+            <>
+              <Icon name={icon} size={14} className="shrink-0" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{label}</span>
+                {description && <span className="block text-[11px] text-text-muted">{description}</span>}
+              </span>
+              <Icon name={collapsed ? "chev-r" : "chev-d"} size={14} className="shrink-0 text-text-muted" />
+            </>
+          ) : (
+            <>
+              <Icon name={collapsed ? "chev-r" : "chev-d"} size={12} className="shrink-0" />
+              <span className="min-w-0 truncate">{label}</span>
+              {collapsed && summary && <span className="ml-auto max-w-[55%] shrink-0 truncate">{summary}</span>}
+            </>
+          )}
         </button>
       ) : (
         <p className="px-2 pt-2 pb-1 text-[11px] text-text-muted">{label}</p>

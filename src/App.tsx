@@ -53,7 +53,7 @@ import { useCloseArtifacts } from "./artifacts/useCloseArtifacts";
 const ArtifactPanel = lazy(() => import("./artifacts/ArtifactPanel"));
 const ArtifactHost = lazy(() => import("./artifacts/ArtifactPanel").then((m) => ({ default: m.ArtifactHost })));
 import { ApprovalHost } from "./approvals/ApprovalHost";
-import { useWorktrees, worktreeFor } from "./chats/worktrees";
+import { refreshWorktrees, useWorktrees, worktreeFor } from "./chats/worktrees";
 import { ChatSearchHost } from "./components/ChatSearch";
 import { useApprovals } from "./approvals/store";
 import { rosterToOption } from "./app/rosterOption";
@@ -235,6 +235,27 @@ export default function App() {
       .catch(() => null);
     return () => void off.then((f) => f?.());
   }, []);
+
+  // The open chat moved to another branch's folder (T-228), by the owner or by its own agent during a
+  // reply. The worktree list first: without it the new folder would show as a project of its own.
+  const movedTo = useRef(new Map<string, string>());
+  useEffect(() => {
+    const off = chatsApi
+      .onChatMoved((moved) => {
+        movedTo.current.set(chatKey(moved), moved.folder);
+        void refreshWorktrees().then(() =>
+          setChat((cur) => (cur && chatKey(cur) === chatKey(moved) ? { ...cur, folder: moved.folder } : cur)),
+        );
+      })
+      .catch(() => null);
+    return () => void off.then((f) => f?.());
+  }, []);
+
+  // A chat opened from a list read before it moved still has its old folder.
+  useEffect(() => {
+    const folder = chat && movedTo.current.get(chatKey(chat));
+    if (folder && folder !== chat.folder) setChat({ ...chat, folder });
+  }, [chat]);
 
   // The newest job started from the open chat, for the panel's Team row (T-084).
   const chatJob = chat

@@ -16,6 +16,7 @@ pub mod handoff;
 pub mod hub;
 pub mod model;
 pub mod model_options;
+pub mod moves;
 pub mod names;
 mod naming;
 pub mod next_prompt;
@@ -62,6 +63,9 @@ pub struct ChatsState {
     pub threads: threads::ThreadStore,
     /// Chat worktrees (T-101), kept in `<app data>/chat-worktrees.json`.
     pub worktrees: worktrees::WorktreeStore,
+    /// Chats that work in another folder than they started in (T-228), kept in
+    /// `<app data>/chat-folders.json`.
+    pub(crate) moves: moves::Moves,
     /// Hub-side archived chat keys (T-050), kept in `<app data>/chat-archives.json`.
     pub archives: archives::ArchiveStore,
     pub names: names::NameStore,
@@ -114,6 +118,7 @@ impl ChatsState {
             hub: hub::HubStore::new(data_dir),
             threads: threads::ThreadStore::load(data_dir),
             worktrees: worktrees::WorktreeStore::load(data_dir),
+            moves: moves::Moves::load(data_dir),
             archives: archives::ArchiveStore::load(data_dir),
             names: names::NameStore::load(data_dir),
             handoffs: handoff::HandoffManager::new(),
@@ -186,9 +191,14 @@ impl ChatsState {
 
         // Fold switched threads BEFORE `build_index` so only each thread's active segment appears.
         let mut chats = self.threads.fold_summaries(chats);
+        // Under the lock: a chat moved while this scan ran must not get its old folder back, which
+        // the next send reads from here.
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        self.apply_moves(&mut chats);
         // Subagent and job worker sessions stay in `last` (deleting one still works), left out of every
         // list and count below. It keeps the chats' own titles; `summary` puts Central's names over them.
-        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = chats.clone();
+        *last = chats.clone();
+        drop(last);
         let renamed = self.apply_names(&mut chats);
         without_subagents(&mut chats, &crate::subagents::session_labels());
         without_job_folders(&mut chats, &self.worktrees_root);
@@ -202,6 +212,7 @@ impl ChatsState {
             status(Tool::Codex, self.roots.codex_dir().is_dir(), &chats),
         ];
         self.worktrees.reconcile();
+        let branches = folder_branches(&chats);
         let mut index = build_index_with(chats, tools, warnings, |f| self.worktrees.repo_of(f));
         index.via = self.backends.labels();
         index.via.extend(hub_chats.iter().map(|c| {
@@ -212,6 +223,7 @@ impl ChatsState {
             (c.id.clone(), backend.label())
         }));
         index.renamed = renamed;
+        index.branches = branches;
         index.archived_count = self
             .collect_archived(
                 &hub_archived,
@@ -222,6 +234,64 @@ impl ChatsState {
             .chats
             .len();
         index
+    }
+
+    /// Puts the folder a chat was moved to over the one its tool reports (T-228).
+    fn apply_moves(&self, chats: &mut [ChatSummary]) {
+        for c in chats {
+            if let Some(folder) = self.moves.get(&archives::archive_key(c.tool, &c.id)) {
+                c.folder = Some(folder);
+            }
+        }
+    }
+
+    /// Makes a chat work in `folder` from its next reply on: every model it ran on, the thread a
+    /// switch takes its folder from, and the last scan, which the next send reads. Called by
+    /// `moves`.
+    pub(crate) fn set_folder(&self, tool: Tool, id: &str, folder: &str) -> Result<(), String> {
+        let segments = self.threads.thread_segments(tool, id);
+        let keys: Vec<String> = segments
+            .iter()
+            .map(|(t, seg)| archives::archive_key(*t, seg))
+            .collect();
+        self.moves.set(&keys, folder)?;
+        self.threads.set_folder(tool, id, folder)?;
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        for c in last.iter_mut() {
+            if segments.iter().any(|(t, seg)| *t == c.tool && *seg == c.id) {
+                c.folder = Some(folder.to_string());
+            }
+        }
+        Ok(())
+    }
+
+    /// The chats working in `folder`, from the last scan. Called by `moves`.
+    pub(crate) fn chats_in(&self, folder: &str) -> Vec<(Tool, String)> {
+        let key = branches::same_path_key(folder);
+        self.last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|c| c.folder.as_deref().map(branches::same_path_key) == Some(key.clone()))
+            .map(|c| (c.tool, c.id.clone()))
+            .collect()
+    }
+
+    /// Titles of the chats working in `folder`, newest first, from the last scan. For the branch
+    /// menu's "Used by" (T-228).
+    pub(crate) fn titles_in(&self, folder: &str) -> Vec<String> {
+        let key = branches::same_path_key(folder);
+        let mut chats: Vec<ChatSummary> = self
+            .last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|c| c.folder.as_deref().map(branches::same_path_key) == Some(key.clone()))
+            .cloned()
+            .collect();
+        self.apply_names(&mut chats);
+        chats.sort_by_key(|c| std::cmp::Reverse(c.updated_ms));
+        chats.into_iter().map(|c| c.title).collect()
     }
 
     /// The name-store keys of a chat: every segment of its thread, or just itself (T-186).
@@ -398,6 +468,7 @@ impl ChatsState {
             }
         }
         let mut chats = self.threads.fold_summaries(chats);
+        self.apply_moves(&mut chats);
         chats.retain(is_visible_chat);
         without_subagents(&mut chats, &crate::subagents::session_labels());
         without_job_folders(&mut chats, &self.worktrees_root);
@@ -690,6 +761,9 @@ impl ChatsState {
             eprintln!("central-hub: {e}");
         }
         if let Err(e) = self.times.forget(&archive_cleanup) {
+            eprintln!("central-hub: {e}");
+        }
+        if let Err(e) = self.moves.forget(&archive_cleanup) {
             eprintln!("central-hub: {e}");
         }
         self.threads.remove_thread_for(tool, id)?;
@@ -1362,6 +1436,20 @@ fn without_job_folders(chats: &mut Vec<ChatSummary>, worktrees_root: &std::path:
     });
 }
 
+/// The branch each chat folder is on (T-228), by the folder as the chats have it. A Hub chat is
+/// only filed under its folder, so it has none.
+fn folder_branches(chats: &[ChatSummary]) -> HashMap<String, String> {
+    let folders: HashSet<&str> = chats
+        .iter()
+        .filter(|c| c.tool != Tool::Hub)
+        .filter_map(|c| c.folder.as_deref())
+        .collect();
+    folders
+        .into_iter()
+        .filter_map(|f| Some((f.to_string(), worktrees::live_branch(f.as_ref())?)))
+        .collect()
+}
+
 /// Merges chats into folders: folders by newest activity, tool rows in `TOOL_ORDER`
 /// (by `ChatSummary::group`, so a switched thread stays under the tool it started in),
 /// chats newest first. Chats with no folder go to `loose`.
@@ -1460,6 +1548,7 @@ pub fn build_index_with(
         via: HashMap::new(),
         archived_count: 0,
         renamed: Vec::new(),
+        branches: HashMap::new(),
     }
 }
 

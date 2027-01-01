@@ -24,6 +24,8 @@ export interface ChatSummary {
   pendingEffort?: Effort | null;
   /** A Claude Code chat on a Local · API model (T-034): "qwen38-27b-64k via Ollama" */
   via?: string;
+  /** The git branch its folder is on (T-228), copied from the index; none for a chat that runs in no repo. */
+  branch?: string;
   /** Hub thread id when this chat is part of a multi-model thread (T-046). */
   thread?: string;
   /** Sidebar row of a switched thread: the tool it started in, when it differs from `tool`. */
@@ -64,6 +66,8 @@ export interface ChatIndex {
   archivedCount?: number;
   /** `chatKey`s of the chats the owner renamed (T-186). */
   renamed: string[];
+  /** The git branch each chat folder is on now, by `ChatSummary.folder` (T-228); copied onto each chat's `branch`. */
+  branches?: Record<string, string>;
 }
 
 export interface ArchivedChats {
@@ -90,8 +94,12 @@ export interface DeletePreview {
  * on a Local · API model under Hub in the sidebar: they are the hub's chats, whatever tools they use.
  * The chats keep tool "claudeCode", so opening, archiving and deleting still go to Claude Code's files. */
 export function withVia(index: ChatIndex): ChatIndex {
-  const tag = (c: ChatSummary): ChatSummary =>
-    (c.tool === "claudeCode" || c.tool === "hub") && index.via?.[c.id] ? { ...c, via: index.via[c.id] } : c;
+  const tag = (c: ChatSummary): ChatSummary => {
+    // A Hub chat is only filed under its folder, so it works on no branch (T-228).
+    const branch = c.folder && c.tool !== "hub" ? index.branches?.[c.folder] : undefined;
+    const via = c.tool === "claudeCode" || c.tool === "hub" ? index.via?.[c.id] : undefined;
+    return branch || via ? { ...c, ...(branch && { branch }), ...(via && { via }) } : c;
+  };
   const regroup = (groups: ToolGroup[]): ToolGroup[] => {
     const tagged = groups.map((g) => ({ ...g, chats: g.chats.map(tag) }));
     // Threaded chats already carry their starting sidebar group from fold_threads (T-059).
@@ -595,8 +603,14 @@ export interface BranchInfo {
   relation: "base" | "ahead" | "merged" | "same" | "unknown";
   /** Commits ahead of the default branch (for "ahead"). */
   ahead: number;
-  /** The other worktree it is checked out in (a job's); it can't be picked here. */
+  /** The other folder it is checked out in, when a chat can't join it there (a job's); it can't be picked. */
   lockedBy: string | null;
+  /** The project folder is on it, seen from a chat that works elsewhere (T-228). */
+  inProject: boolean;
+  /** It is checked out in a chat's own folder, whether or not a chat is there now. */
+  inWorktree: boolean;
+  /** Titles of chats working on it in their own folder (T-228): picking it shares that folder. */
+  usedBy: string[];
 }
 
 export interface BranchList {
@@ -607,6 +621,8 @@ export interface BranchList {
   /** The default branch the notes compare against. */
   base: string | null;
   branches: BranchInfo[];
+  /** False before the first commit: there is nothing to start a branch from. */
+  hasCommits: boolean;
   /** Uncommitted files, untracked ones included. */
   dirtyCount: number;
   /** The first few, as "M path" lines. */
@@ -620,11 +636,33 @@ export interface SwitchResult {
 }
 
 export const listBranches = (folder: string) => invoke<BranchList>("list_branches", { folder });
-/** Switches the folder to a local branch; `stash` stashes uncommitted changes first. Never forces. */
+/** Switches the project folder itself, and so every chat in it, to a local branch; `stash` stashes
+ * uncommitted changes first. Never forces. For one chat use `moveChatToBranch`. */
 export const switchBranch = (folder: string, branch: string, stash: boolean) =>
   invoke<SwitchResult>("switch_branch", { folder, branch, stash });
-/** Creates a branch at the current commit and switches to it; uncommitted changes come along. */
-export const createBranch = (folder: string, name: string) => invoke<BranchList>("create_branch", { folder, name });
+
+/** Where a chat on a branch works (T-228). Mirrors `BranchFolder` in chats/worktrees.rs. */
+export interface BranchFolder {
+  folder: string;
+  branch: string;
+  /** Set when a worktree was made for it just now. */
+  created: CreateWorktreeResult | null;
+  /** Uncommitted files that came along. */
+  brought: number;
+}
+
+/** Moves one chat to an existing branch: to the folder it is checked out in, or a new one (T-228). */
+export const moveChatToBranch = (tool: ChatTool, id: string, branch: string) =>
+  invoke<BranchFolder>("move_chat_to_branch", { tool, id, branch });
+/** Gives one chat a new branch in its own folder; `bring` moves its folder's uncommitted changes there. */
+export const createChatBranch = (tool: ChatTool, id: string, name: string, bring: boolean) =>
+  invoke<BranchFolder>("create_chat_branch", { tool, id, name, bring });
+/** The folder a new chat starts in to work on an existing branch. */
+export const openChatBranch = (folder: string, branch: string) =>
+  invoke<BranchFolder>("open_chat_branch", { folder, branch });
+/** A chat changed folder, by the owner or by its own agent during a reply. */
+export const onChatMoved = (handler: (moved: { tool: ChatTool; id: string; folder: string }) => void) =>
+  listen<{ tool: ChatTool; id: string; folder: string }>("chat-moved", (e) => handler(e.payload));
 
 /** A chat worktree the hub made (T-101). Mirrors `ChatWorktree` in chats/worktrees.rs. */
 export interface ChatWorktree {
@@ -632,8 +670,10 @@ export interface ChatWorktree {
   path: string;
   /** The folder the owner picked; the sidebar files the chat under it. */
   repo: string;
-  /** The worktree's own branch, `hub/<name>`. */
+  /** The branch its folder is on now. */
   branch: string;
+  /** The branch it was made with, when it is on another one now. */
+  madeBranch?: string;
   /** The local branch it started from; PRs go into it. */
   base: string;
   createdMs: number;

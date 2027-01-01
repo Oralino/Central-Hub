@@ -6,8 +6,10 @@
 
 use serde_json::{Value, json};
 
+use super::ToolSets;
 use super::own_agents;
 use crate::chats::model::Tool;
+use crate::chats::moves;
 use crate::extensions::suggest;
 use crate::providers::ProviderEvent;
 use crate::providers::process::{CliCommand, LineParser};
@@ -45,7 +47,7 @@ pub fn arm(
     url: String,
     claude_config: &std::path::Path,
     ask_to_start: bool,
-    has_team: bool,
+    has: ToolSets,
 ) -> LineParser {
     cmd.env.retain(|(k, _)| k != TOKEN_ENV);
     cmd.env.push((TOKEN_ENV.into(), token.clone()));
@@ -57,7 +59,7 @@ pub fn arm(
                 "--allowedTools".into(),
                 allowed_tools(ask_to_start).into(),
             ]);
-            if has_team {
+            if has.team {
                 own_agents::limit_claude(cmd, &url);
             }
             // The approval session raises this further for runs that ask the owner.
@@ -74,7 +76,7 @@ pub fn arm(
             parser
         }
         Tool::Codex => {
-            let own_agents = if has_team {
+            let own_agents = if has.team {
                 own_agents::codex_config(cmd)
             } else {
                 Vec::new()
@@ -83,10 +85,15 @@ pub fn arm(
         }
         Tool::Antigravity => {
             let dir = claude_config.with_file_name("antigravity");
-            if has_team {
+            if has.team {
                 own_agents::limit_antigravity(cmd, &dir);
             }
-            let mut inner = rewrite_writes(parser, move |v| add_acp_server(v, &url, &token));
+            let mut inner = rewrite_writes(parser, move |v| {
+                add_acp_server(v, &url, &token);
+                if has.branch {
+                    add_branch_rule(v, moves::instructions(has.own_folder));
+                }
+            });
             Box::new(move |line: &str| match allow_own_tool(line) {
                 Some(answer) => vec![ProviderEvent::Write { line: answer }],
                 None => inner(line),
@@ -163,6 +170,18 @@ fn add_acp_server(v: &mut Value, url: &str, token: &str) {
     }
 }
 
+/// Antigravity doesn't pass a server's own instructions on to its model (found by test: it ran
+/// `git switch` in the shared folder, where Claude Code and Codex used the tool), so the branch
+/// rule goes at the end of its system prompt.
+fn add_branch_rule(v: &mut Value, rule: &str) {
+    if !matches!(v["method"].as_str(), Some("session/new" | "session/resume")) {
+        return;
+    }
+    let append = &mut v["params"]["_meta"]["antigravity"]["systemPrompt"]["append"];
+    let before = append.as_str().unwrap_or_default();
+    *append = json!(format!("{before} {rule}").trim());
+}
+
 /// Antigravity asks before every MCP call. The hub's own tools are allowed here instead of on a
 /// card (the server applies the owner's limits); `approvals::acp` leaves them to this.
 pub(crate) fn allow_own_tool(line: &str) -> Option<String> {
@@ -172,7 +191,7 @@ pub(crate) fn allow_own_tool(line: &str) -> Option<String> {
     }
     let title = v["params"]["toolCall"]["title"].as_str()?;
     let name = title.strip_prefix("MCP Tool ")?.trim();
-    if !TOOLS.contains(&name) && !suggest::TOOLS.contains(&name) {
+    if !TOOLS.contains(&name) && !suggest::TOOLS.contains(&name) && !moves::TOOLS.contains(&name) {
         return None;
     }
     let options = v["params"]["options"].as_array()?;
@@ -195,13 +214,15 @@ pub(crate) fn allow_own_tool(line: &str) -> Option<String> {
 }
 
 /// Claude Code's pre-allowed hub tools: all of them, or (in "Ask every time") all but
-/// `hub_start_subagent`, which then goes through Claude Code's permission prompt to the owner.
+/// `hub_start_subagent` and `hub_use_branch`, which then go through Claude Code's permission
+/// prompt to the owner.
 fn allowed_tools(ask_to_start: bool) -> String {
     if ask_to_start {
         TOOLS
             .iter()
             .chain(&suggest::TOOLS)
-            .filter(|t| **t != "hub_start_subagent")
+            .chain(&moves::TOOLS)
+            .filter(|t| !matches!(**t, "hub_start_subagent" | moves::USE_BRANCH))
             .map(|t| format!("mcp__{SERVER}__{t}"))
             .collect::<Vec<_>>()
             .join(",")
@@ -235,6 +256,13 @@ mod tests {
         }
     }
 
+    const TEAM: ToolSets = ToolSets {
+        team: true,
+        extensions: false,
+        branch: false,
+        own_folder: false,
+    };
+
     fn cmd() -> CliCommand {
         CliCommand {
             program: "x".into(),
@@ -259,7 +287,7 @@ mod tests {
             "http://127.0.0.1:9/mcp".into(),
             std::path::Path::new("cfg.json"),
             false,
-            true,
+            TEAM,
         );
         let v = written(p("{}"));
         let cfg = &v["params"]["config"];
@@ -297,7 +325,7 @@ mod tests {
             "http://u".into(),
             &dir.path().join("cfg.json"),
             false,
-            true,
+            TEAM,
         );
         let v = written(p("{}"));
         assert_eq!(v["params"]["mcpServers"][0]["name"], SERVER);
@@ -307,6 +335,36 @@ mod tests {
         );
         let v = written(p("{}"));
         assert!(v["params"].get("mcpServers").is_none());
+    }
+
+    #[test]
+    fn antigravity_hears_the_branch_rule_in_its_system_prompt_only_in_a_shared_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let prompt = |branch: bool| {
+            let mut c = cmd();
+            let mut p = arm(
+                Tool::Antigravity,
+                &mut c,
+                writer(vec![
+                    r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"_meta":{"antigravity":{"systemPrompt":{"append":"Charts."}}}}}"#,
+                ]),
+                "tok".into(),
+                "http://u".into(),
+                &dir.path().join("cfg.json"),
+                false,
+                ToolSets {
+                    branch,
+                    ..ToolSets::default()
+                },
+            );
+            written(p("{}"))["params"]["_meta"]["antigravity"]["systemPrompt"]["append"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(prompt(false), "Charts.");
+        let with = prompt(true);
+        assert!(with.starts_with("Charts. ") && with.contains("hub_use_branch"));
     }
 
     #[test]
@@ -333,6 +391,7 @@ mod tests {
         let t = allowed_tools(true);
         assert!(t.contains("mcp__central_agents__hub_wait_subagent"));
         assert!(!t.contains("hub_start_subagent"));
+        assert!(!t.contains("hub_use_branch"));
         assert_eq!(allowed_tools(false), "mcp__central_agents");
     }
 
@@ -348,7 +407,7 @@ mod tests {
             "http://127.0.0.1:9/mcp".into(),
             std::path::Path::new("cfg.json"),
             false,
-            false,
+            ToolSets::default(),
         );
         assert!(c.args.iter().any(|a| a == "--mcp-config"));
         assert!(
@@ -369,7 +428,7 @@ mod tests {
             "http://127.0.0.1:9/mcp".into(),
             std::path::Path::new("cfg.json"),
             false,
-            true,
+            TEAM,
         );
         let args: Vec<String> = c.args.iter().map(|a| a.to_string_lossy().into()).collect();
         assert_eq!(

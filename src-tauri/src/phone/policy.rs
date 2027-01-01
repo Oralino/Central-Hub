@@ -112,8 +112,10 @@ pub fn rule(cmd: &str) -> Option<Rule> {
 
         // Branches and worktrees. The setup command is a shell command Central runs later.
         "list_branches"
-        | "create_branch"
         | "switch_branch"
+        | "move_chat_to_branch"
+        | "create_chat_branch"
+        | "open_chat_branch"
         | "list_chat_worktrees"
         | "create_chat_worktree"
         | "chat_worktree_status"
@@ -298,6 +300,7 @@ pub fn rule(cmd: &str) -> Option<Rule> {
 /// Core events a phone receives. Terminal events go only to the phone that opened the terminal.
 pub const EVENTS: &[&str] = &[
     "chat-event",
+    "chat-moved",
     "chats-changed",
     "subagent-event",
     "job-event",

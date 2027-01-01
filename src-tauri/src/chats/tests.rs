@@ -2254,3 +2254,59 @@ fn a_codex_turn_without_a_level_does_not_hide_the_picked_one() {
         "not a level Central offers"
     );
 }
+
+/// T-228: a chat that was moved is listed, resumed and filed by where it works now, also after a
+/// restart, and the chats beside it stay where they are.
+#[test]
+fn a_moved_chat_works_in_its_new_folder_and_stays_under_its_project() {
+    let h = home();
+    let data = tempfile::tempdir().unwrap();
+    let repo = h.path().join("code").join("app");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&["branch", "fix/login"]);
+    let cwd = repo.to_string_lossy().to_string();
+    session(h.path(), "p", "moved", &[user(&cwd, "Fix it")]);
+    session(h.path(), "p", "other", &[user(&cwd, "Ask")]);
+    let open = || ChatsState::new(Roots::new(h.path().to_path_buf()), data.path());
+    let folder = |chats: &ChatsState, id: &str| {
+        let chat = chats.summary(Tool::ClaudeCode, id).unwrap();
+        chat.folder.unwrap()
+    };
+
+    let chats = open();
+    chats.list();
+    let to = worktrees::folder_for_branch(&chats.worktrees, &cwd, "fix/login").unwrap();
+    chats
+        .set_folder(Tool::ClaudeCode, "moved", &to.folder)
+        .unwrap();
+    // The next send reads this, without a new scan.
+    assert_eq!(folder(&chats, "moved"), to.folder);
+    assert_eq!(chats.titles_in(&to.folder), vec!["Fix it"]);
+
+    let chats = open();
+    let index = chats.list();
+    assert_eq!(folder(&chats, "moved"), to.folder);
+    assert_eq!(folder(&chats, "other"), cwd);
+    assert_eq!(index.branches[&to.folder], "fix/login");
+    assert_eq!(index.branches[&cwd], "main");
+    // What files it under the project (temp folders themselves are hidden from the sidebar).
+    assert_eq!(chats.worktrees.repo_of(&to.folder), Some(cwd.clone()));
+
+    chats.delete_chat(Tool::ClaudeCode, "moved").unwrap();
+    session(h.path(), "p", "moved", &[user(&cwd, "Again")]);
+    let chats = open();
+    chats.list();
+    assert_eq!(folder(&chats, "moved"), cwd);
+}

@@ -1,70 +1,103 @@
 import { TOP_ROW } from "./composer/fitRow";
-// The branch button of the chat box (T-096, mockup approved 2026-12-13), right of the folder button:
-// shows the branch the chat's folder is on and lets the owner switch or create one. Hidden when the
-// folder is not a git repository. Switching with uncommitted changes asks first and can stash them;
-// nothing is forced or discarded (src-tauri/src/chats/branches.rs). Disabled while a reply runs,
-// because the files under a running agent must not change.
+// The branch button of the chat box (T-096), right of the folder button. Every chat has its own
+// branch (T-228, mockup approved 2027-01-01): picking one moves only this chat to that branch's
+// folder (src-tauri/src/chats/moves.rs). A new chat starts in the project folder, on its branch,
+// unless the owner picks another or turns on "Own branch" for a new one. The project folder itself changes branch only through "Switch the project folder…".
+// Hidden when the folder is not a git repository. Nothing is forced or discarded. Disabled while a
+// reply runs, because the files under a running agent must not change.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { branchNote, plural } from "../chats/branchNote";
 import { api } from "../chats/client";
-import type { BranchInfo, BranchList, WorktreeSettings } from "../chats/api";
-import { Button, Dialog, FormField, Icon, Tooltip, inputClass, useToast } from "../ui";
-import { Menu, MenuItem, MenuNote, MenuSeparator, MenuSwitch } from "../ui/Menu";
+import { refreshWorktrees } from "../chats/worktrees";
+import type {
+  BranchFolder,
+  BranchInfo,
+  BranchList,
+  ChatSummary,
+  ChatWorktree,
+  CreateWorktreeResult,
+  WorktreeSettings,
+} from "../chats/api";
+import { Button, Checkbox, Dialog, FormField, Icon, Tooltip, inputClass, useToast } from "../ui";
+import { Menu, MenuGroup, MenuItem, MenuNote, MenuSeparator, MenuSwitch } from "../ui/Menu";
+import { useWorktreeActions } from "./worktreeActions";
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-
-/** The second line of a branch row: how it compares with the default branch. */
-export function branchNote(b: BranchInfo, base: string | null, dirty: number): string {
-  const parts: string[] = [];
-  if (b.lockedBy) parts.push(`Checked out in ${b.lockedBy}`);
-  else if (b.relation === "base") parts.push("Default branch");
-  else if (b.relation === "ahead") parts.push(`${plural(b.ahead, "commit")} ahead of ${base ?? "default"}`);
-  else if (b.relation === "merged") parts.push(`Merged into ${base ?? "default"}`);
-  else if (b.relation === "same") parts.push(`Same as ${base ?? "default"}`);
-  if (b.current && dirty > 0) parts.push(plural(dirty, "uncommitted change"));
-  return parts.join(", ");
+/** What happened while a branch's folder was made, for a toast. */
+export function folderNote(made: CreateWorktreeResult | null): { text: string; failed: boolean } {
+  if (!made) return { text: "", failed: false };
+  const copied = made.copied.length
+    ? ` Copied ${made.copied.length === 1 ? made.copied[0] : `${made.copied.length} files`}.`
+    : "";
+  const skipped = made.skipped ? ` ${plural(made.skipped, "listed file")} skipped: over the copy limit.` : "";
+  const warn = made.copyWarning ? ` Warning: ${made.copyWarning}.` : "";
+  const s = made.setup;
+  const setup = !s
+    ? ""
+    : s.ok
+      ? ` Ran ${s.command} (${s.seconds} s).`
+      : ` The setup command failed: ${s.tail.slice(-300)}`;
+  return { text: `${copied}${skipped}${warn}${setup}`, failed: !!made.copyWarning || (!!s && !s.ok) };
 }
 
 const reason = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : "Something went wrong.");
 
-/** The Worktree option of a new chat (T-101): owned by the chat view, which makes the worktree
- * when the first message is sent. `base` null means the folder's current branch. */
-export interface WorktreeChoice {
-  on: boolean;
-  base: string | null;
-  onToggle: () => void;
-  onBase: (branch: string) => void;
+/** What a new chat starts on, before its first message: owned by the chat view, which makes the
+ * folder when the message is sent. With `own`, a new branch from `branch`; without, `branch`
+ * itself. `branch` null means the one the project folder is on. */
+export interface NewChatBranch {
+  own: boolean;
+  branch: string | null;
+  onOwn: (own: boolean) => void;
+  onBranch: (branch: string) => void;
 }
 
 export function BranchPicker({
   folder,
+  chat,
+  worktree = null,
   disabled = false,
   refreshKey = 0,
-  worktree,
+  onMoving,
+  newChat,
 }: {
+  /** Where the chat works, or the project folder of a new chat. */
   folder: string;
+  /** The open chat; none for a new one. */
+  chat?: ChatSummary;
+  /** The worktree `folder` is, when the chat works in one. */
+  worktree?: ChatWorktree | null;
   /** True while a reply is running in this chat. */
   disabled?: boolean;
   /** Changes when something may have changed the repository (a reply finished): reads again. */
   refreshKey?: number;
-  /** Only for a new chat, before its first message. */
-  worktree?: WorktreeChoice;
+  /** True while the chat is being moved: a message sent then would start in the old folder. */
+  onMoving?: (moving: boolean) => void;
+  newChat?: NewChatBranch;
 }) {
   const toast = useToast();
+  // A removed folder can't be read: the project's branches are what the chat can go on with.
+  const gone = !!worktree?.removed;
+  const readFrom = gone && worktree ? worktree.repo : folder;
   const [list, setList] = useState<BranchList | null>(null);
   const [query, setQuery] = useState("");
-  const [confirmTo, setConfirmTo] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  const [bring, setBring] = useState(false);
   const [createError, setCreateError] = useState<string | undefined>();
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [projectTo, setProjectTo] = useState("");
+  const [projectError, setProjectError] = useState<string | undefined>();
+  const [moreOpen, setMoreOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [setupCmd, setSetupCmd] = useState("");
   const [settings, setSettings] = useState<WorktreeSettings | null>(null);
-  const folderRef = useRef(folder);
-  folderRef.current = folder;
+  const folderRef = useRef(readFrom);
+  folderRef.current = readFrom;
+  const actions = useWorktreeActions(worktree, refreshKey);
 
   const load = useCallback(() => {
-    const asked = folder;
+    const asked = readFrom;
     return (
       api
         .listBranches(asked)
@@ -74,99 +107,138 @@ export function BranchPicker({
         // A failed read keeps the last list: the button and any open dialog stay where they are.
         .catch(() => undefined)
     );
-  }, [folder]);
-  // Another folder is another repository: forget the old list. A refresh keeps it until the new one arrives.
-  useEffect(() => setList(null), [folder]);
+  }, [readFrom]);
+  // Another folder: forget the old list. A refresh keeps it until the new one arrives.
+  useEffect(() => setList(null), [readFrom]);
   useEffect(() => {
     void load();
   }, [load, refreshKey]);
 
   if (!list?.isRepo) return null;
-  const wtOn = !!worktree?.on;
-  const wtBase = worktree?.base ?? list.current ?? list.base ?? "main";
-  const name = wtOn ? `new worktree from ${wtBase}` : (list.current ?? "Detached HEAD");
-  const dirty = list.dirtyCount;
-  const label = wtOn
-    ? `Worktree: a separate copy on a new branch from ${wtBase}`
-    : dirty > 0
-      ? `Branch: ${name}, ${plural(dirty, "uncommitted change")}`
-      : `Branch: ${name}`;
+  const own = !!newChat?.own && list.hasCommits;
+  const here = list.current ?? "Detached HEAD";
+  const start = newChat?.branch ?? list.current ?? list.base ?? "main";
+  const name = gone ? "pick a branch" : own ? `new branch from ${start}` : newChat ? (newChat.branch ?? here) : here;
+  const dirty = gone ? 0 : list.dirtyCount;
+  const elsewhere = !!newChat && (own || name !== here);
+  // What a chat on another branch won't see.
+  const staying =
+    elsewhere && dirty > 0
+      ? `${plural(dirty, "uncommitted change")} ${dirty === 1 ? "stays" : "stay"} in the project folder`
+      : "";
+  const label = gone
+    ? `This chat's folder was removed. ${worktree?.note ?? ""}`.trim()
+    : own
+      ? `A new branch from ${start}, only for this chat${staying ? `. ${staying}` : ""}`
+      : `Branch: ${name}` +
+        (staying ? `. ${staying}` : dirty ? `, ${plural(dirty, "uncommitted change")}` : "") +
+        (actions.unsent ? `, ${plural(actions.unsent, "commit")} not on GitHub` : "");
+  const dot = !elsewhere && (dirty > 0 || actions.unsent > 0);
+
+  const button = (props: Record<string, unknown>) => (
+    <Button {...props} variant="ghost" size="sm" icon="branch" className="min-w-0 shrink!" data-fit-btn="">
+      <span className="fit-name font-mono text-[12px]" data-fit-hide={TOP_ROW.branchIcon}>
+        {name}
+      </span>
+      {dot && <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />}
+      <span className="inline-flex shrink-0" data-fit-hide={TOP_ROW.branchIcon}>
+        <Icon name="chev-d" size={12} className="text-text-muted" />
+      </span>
+    </Button>
+  );
 
   if (disabled) {
     // A disabled button gets no pointer events, so the hint sits on a wrapper: the owner can still
     // read the branch and why it can't be changed, even when the name has collapsed to its icon.
+    const why = `${label}. Wait for the reply to finish.`;
     return (
-      <Tooltip content={`${label}. Wait for the reply to finish.`}>
-        <span className="inline-flex">
-          <Button
-            variant="ghost"
-            size="sm"
-            icon="branch"
-            disabled
-            aria-label={`${label}. Wait for the reply to finish.`}
-            className="min-w-0 shrink!"
-            data-fit-btn=""
-          >
-            <span className="fit-name font-mono text-[12px]" data-fit-hide={TOP_ROW.branchIcon}>
-              {name}
-            </span>
-            <span className="inline-flex shrink-0" data-fit-hide={TOP_ROW.branchIcon}>
-              <Icon name="chev-d" size={12} className="text-text-muted" />
-            </span>
-          </Button>
-        </span>
+      <Tooltip content={why}>
+        <span className="inline-flex min-w-0">{button({ disabled: true, "aria-label": why })}</span>
       </Tooltip>
     );
   }
 
-  const doSwitch = (to: string, stash: boolean) => {
-    const asked = folder;
+  /** The chat works elsewhere now; `chat-moved` tells the rest of the app. */
+  const moved = (to: BranchFolder) => {
+    void refreshWorktrees();
+    const note = folderNote(to.created);
+    const brought = to.brought ? ` Brought ${plural(to.brought, "changed file")}.` : "";
+    toast.show({
+      tone: note.failed ? "danger" : "success",
+      message: `This chat now works on ${to.branch}. Other chats stay on their branches.${brought}${note.text}`,
+    });
+  };
+  const done = () => {
+    setBusy(false);
+    onMoving?.(false);
+  };
+  const pick = (b: BranchInfo) => {
+    if (newChat) return newChat.onBranch(b.name);
+    if (!chat || (b.current && !gone)) return;
     setBusy(true);
+    onMoving?.(true);
     api
-      .switchBranch(asked, to, stash)
-      .then((r) => {
-        // The owner may have opened another folder while git worked: don't show this one's list there.
-        if (folderRef.current === asked) setList(r.list);
-        setConfirmTo(null);
-        toast.show({
-          tone: "success",
-          message: r.stashed ? `Switched to ${to}. Your changes are in git stash.` : `Switched to ${to}`,
-        });
-      })
+      .moveChatToBranch(chat.tool, chat.id, b.name)
+      .then(moved)
       .catch((e) => {
-        setConfirmTo(null);
         toast.show({ tone: "danger", message: reason(e) });
         void load();
       })
-      .finally(() => setBusy(false));
-  };
-  const pick = (b: BranchInfo) => {
-    // With Worktree on, the list picks the start point: nothing is switched, and a branch
-    // checked out elsewhere is fine to start from.
-    if (worktree?.on) return worktree.onBase(b.name);
-    if (b.current || b.lockedBy) return;
-    if (dirty > 0) setConfirmTo(b.name);
-    else doSwitch(b.name, false);
+      .finally(done);
   };
   const create = () => {
     const n = newName.trim();
-    if (!n) return;
-    const asked = folder;
+    if (!n || !chat) return;
     setBusy(true);
+    onMoving?.(true);
     setCreateError(undefined);
     api
-      .createBranch(asked, n)
-      .then((l) => {
-        if (folderRef.current === asked) setList(l);
+      .createChatBranch(chat.tool, chat.id, n, bring && dirty > 0)
+      .then((to) => {
         setCreating(false);
-        toast.show({ tone: "success", message: `Created and switched to ${n}` });
+        moved(to);
       })
       .catch((e) => setCreateError(reason(e)))
+      .finally(done);
+  };
+  const switchProject = () => {
+    const asked = readFrom;
+    setBusy(true);
+    setProjectError(undefined);
+    api
+      .switchBranch(asked, projectTo, dirty > 0)
+      .then((r) => {
+        // The owner may have opened another folder while git worked: don't show this one's list there.
+        if (folderRef.current === asked) setList(r.list);
+        setProjectOpen(false);
+        toast.show({
+          tone: "success",
+          message: `The project folder is on ${projectTo} now.${r.stashed ? " Its changes are in git stash." : ""}`,
+        });
+      })
+      .catch((e) => setProjectError(reason(e)))
       .finally(() => setBusy(false));
   };
+  const openSettings = () => {
+    const asked = readFrom;
+    setSettings(null);
+    setSettingsOpen(true);
+    api
+      .chatWorktreeSettings(asked)
+      .then((s) => {
+        if (folderRef.current !== asked) return;
+        setSettings(s);
+        setSetupCmd(s.setupCommand);
+      })
+      .catch((e) => toast.show({ tone: "danger", message: reason(e) }));
+  };
 
+  const stay = dirty === 1 ? "it stays" : "they stay";
   const q = query.trim().toLowerCase();
-  const shown = list.branches.filter((b) => b.name.toLowerCase().includes(q));
+  // The one in use first, then the default, then the newest work.
+  const rank = (b: BranchInfo) => (b.current && !gone ? 0 : b.name === list.base ? 1 : 2);
+  const shown = list.branches.filter((b) => b.name.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
+  const jobs = (b: BranchInfo) => b.name.startsWith("hub/job-");
   return (
     <>
       <Menu
@@ -176,29 +248,11 @@ export function BranchPicker({
         trapTab
         onOpen={() => {
           setQuery("");
+          setMoreOpen(false);
           void load();
+          if (worktree && !gone) void actions.load(true);
         }}
-        trigger={(trigger) => (
-          <Button
-            {...trigger}
-            variant="ghost"
-            size="sm"
-            icon={wtOn ? "layers" : "branch"}
-            tooltip={label}
-            aria-label={label}
-            className="min-w-0 shrink!"
-            data-fit-btn=""
-            disabled={busy}
-          >
-            <span className="fit-name font-mono text-[12px]" data-fit-hide={TOP_ROW.branchIcon}>
-              {name}
-            </span>
-            {dirty > 0 && !wtOn && <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />}
-            <span className="inline-flex shrink-0" data-fit-hide={TOP_ROW.branchIcon}>
-              <Icon name="chev-d" size={12} className="text-text-muted" />
-            </span>
-          </Button>
-        )}
+        trigger={(trigger) => button({ ...trigger, tooltip: label, "aria-label": label, disabled: busy, busy })}
       >
         <div className="p-1">
           <input
@@ -210,26 +264,41 @@ export function BranchPicker({
             className={inputClass({ size: "sm" })}
           />
         </div>
-        {wtOn && <MenuNote>Start the worktree from</MenuNote>}
+        {gone && <MenuNote>{worktree?.note ?? "This chat's folder was removed."} Pick a branch to go on.</MenuNote>}
+        {own && <MenuNote>Start the new branch from</MenuNote>}
         {shown.length === 0 && <MenuNote>No branch matches “{query.trim()}”.</MenuNote>}
-        {shown.map((b) => (
-          <MenuItem
-            key={b.name}
-            checked={wtOn ? b.name === wtBase : b.current}
-            disabled={(wtOn ? b.name.startsWith("hub/job-") : !!b.lockedBy) || busy}
-            description={branchNote(b, list.base, wtOn ? 0 : dirty)}
-            onSelect={() => pick(b)}
-          >
-            <span className="font-mono text-[12px]">{b.name}</span>
-          </MenuItem>
-        ))}
-        <MenuSeparator />
-        {!wtOn && (
+        {/* Only the list scrolls, so what is under it stays in view in a repo with many branches. */}
+        <div className={`overflow-y-auto ${moreOpen ? "max-h-36" : "max-h-72"}`}>
+          {shown.map((b) => (
+            <MenuItem
+              key={b.name}
+              checked={newChat ? b.name === (own ? start : name) : b.current && !gone}
+              disabled={(own ? jobs(b) : !!b.lockedBy || jobs(b)) || busy}
+              description={branchNote(
+                own ? { ...b, lockedBy: null, usedBy: [], inProject: false } : b,
+                list.base,
+                elsewhere ? 0 : dirty,
+              )}
+              onSelect={() => pick(b)}
+            >
+              <span className="font-mono text-[12px]">{b.name}</span>
+            </MenuItem>
+          ))}
+        </div>
+        {staying && (
+          <MenuNote>
+            {staying}. This chat won't see {dirty === 1 ? "it" : "them"}.
+          </MenuNote>
+        )}
+        {!gone && <MenuSeparator />}
+        {chat && !gone && (
           <MenuItem
             icon="plus"
-            description={`From ${name}`}
+            disabled={!list.hasCommits}
+            description={`For this chat only, from ${here}`}
             onSelect={() => {
               setNewName("");
+              setBring(true);
               setCreateError(undefined);
               setCreating(true);
             }}
@@ -237,49 +306,63 @@ export function BranchPicker({
             Create new branch…
           </MenuItem>
         )}
-        {wtOn && (
+        {actions.rows && (
+          <MenuGroup
+            label="This branch"
+            collapsed={!moreOpen}
+            onToggle={() => setMoreOpen((o) => !o)}
+            icon="branch"
+            description="Create PR, merge, open folder, remove"
+          >
+            {actions.rows}
+          </MenuGroup>
+        )}
+        {chat && !worktree && (
           <MenuItem
-            icon="settings"
-            description="Setup command and files to copy"
+            icon="folder"
+            description="Changes the branch for every chat in it"
             onSelect={() => {
-              setSettings(null);
-              setSettingsOpen(true);
-              const asked = folder;
-              api
-                .chatWorktreeSettings(asked)
-                .then((s) => {
-                  if (folderRef.current !== asked) return;
-                  setSettings(s);
-                  setSetupCmd(s.setupCommand);
-                })
-                .catch((e) => toast.show({ tone: "danger", message: reason(e) }));
+              setProjectTo("");
+              setProjectError(undefined);
+              setProjectOpen(true);
             }}
           >
-            Worktree settings…
+            Switch the project folder…
           </MenuItem>
         )}
-        {worktree && (
+        {own && (
+          <MenuItem icon="settings" description="Setup command and files to copy" onSelect={openSettings}>
+            New branch settings…
+          </MenuItem>
+        )}
+        {newChat && (
           <MenuSwitch
-            icon="layers"
-            checked={wtOn}
-            onChange={worktree.onToggle}
+            icon="branch"
+            checked={own}
+            disabled={!list.hasCommits}
+            onChange={newChat.onOwn}
             description={
-              wtOn ? `A separate copy on a new branch from ${wtBase}` : "Off: this chat works in the folder itself"
+              !list.hasCommits
+                ? "Needs a first commit in this project"
+                : own
+                  ? "This chat gets its own folder, apart from the others"
+                  : `Off: this chat stays on ${name} until you or the model makes a new branch`
             }
           >
-            Worktree
+            Own branch
           </MenuSwitch>
         )}
       </Menu>
+      {actions.dialogs}
 
       <Dialog
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         closeDisabled={busy}
-        title="Worktree settings"
-        description="Saved for this repo. They apply to each new worktree made from it."
+        title="New branch settings"
+        description="Saved for this repo. They apply each time a branch gets its own folder."
         onSubmit={() => {
-          const asked = folder;
+          const asked = readFrom;
           setBusy(true);
           api
             .setChatWorktreeSetup(asked, setupCmd)
@@ -307,7 +390,7 @@ export function BranchPicker({
         <div className="flex flex-col gap-3">
           <FormField
             label="Setup command"
-            hint="Runs inside each new worktree before the chat starts, so the agent can build and test. Files it makes should be ignored by git (.gitignore), or they count as uncommitted changes and block Remove. Leave it empty for none."
+            hint="Runs inside each new folder before the chat starts, so the agent can build and test. Files it makes should be ignored by git (.gitignore), or they count as uncommitted changes and block Remove. Leave it empty for none."
           >
             {(control) => (
               <input
@@ -330,39 +413,83 @@ export function BranchPicker({
           </p>
           {settings && (
             <p className="text-[12px] text-text-secondary">
-              Worktrees are kept in <span className="font-mono break-all">{settings.location}</span>
+              The folders are kept in <span className="font-mono break-all">{settings.location}</span>
             </p>
           )}
         </div>
       </Dialog>
 
       <Dialog
-        open={confirmTo !== null}
-        onClose={() => setConfirmTo(null)}
+        open={projectOpen}
+        onClose={() => setProjectOpen(false)}
         closeDisabled={busy}
-        title={`Switch to ${confirmTo ?? ""}?`}
-        description={`This folder has ${plural(dirty, "uncommitted change")}. Stashing keeps them safe in git stash and leaves the folder clean for ${confirmTo ?? "the branch"}.`}
+        title="Switch the project folder"
+        description={`It is on ${here} now. Every chat that works in this folder follows, so use this only when you need the folder itself on another branch.`}
+        onSubmit={switchProject}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmTo(null)} disabled={busy}>
+            <Button variant="ghost" onClick={() => setProjectOpen(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button variant="primary" busy={busy} onClick={() => confirmTo && doSwitch(confirmTo, true)}>
-              Stash and switch
+            <Button variant="primary" type="submit" busy={busy} disabled={!projectTo}>
+              {dirty > 0 ? "Stash and switch" : "Switch folder"}
             </Button>
           </>
         }
       >
-        <ul className="rounded-md border border-line bg-surface-sunk px-2.5 py-2 font-mono text-[12px] text-text-secondary">
-          {list.dirtyFiles.map((f) => (
-            <li key={f} className="truncate">
-              {f}
-            </li>
-          ))}
-          {dirty > list.dirtyFiles.length && (
-            <li className="text-text-muted">and {dirty - list.dirtyFiles.length} more</li>
+        <div className="flex flex-col gap-3">
+          <FormField
+            label="Branch"
+            error={projectError}
+            hint="A branch a chat works on in its own folder can't be picked: git allows it in one folder only."
+          >
+            {(control) => (
+              <select
+                {...control}
+                value={projectTo}
+                onChange={(e) => setProjectTo(e.target.value)}
+                className={inputClass({ mono: true })}
+              >
+                <option value="" disabled>
+                  Pick a branch
+                </option>
+                {list.branches
+                  .filter((b) => !b.current)
+                  .map((b) => {
+                    const taken = b.lockedBy
+                      ? `checked out in ${b.lockedBy}`
+                      : b.inWorktree
+                        ? "in use by a chat"
+                        : null;
+                    return (
+                      <option key={b.name} value={b.name} disabled={!!taken}>
+                        {b.name}
+                        {taken ? ` (${taken})` : ""}
+                      </option>
+                    );
+                  })}
+              </select>
+            )}
+          </FormField>
+          {dirty > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <p className="text-[12px] text-text-secondary">
+                The folder has {plural(dirty, "uncommitted change")}. Stashing keeps {dirty === 1 ? "it" : "them"} safe
+                in git stash.
+              </p>
+              <ul className="rounded-md border border-line bg-surface-sunk px-2.5 py-2 font-mono text-[12px] text-text-secondary">
+                {list.dirtyFiles.map((f) => (
+                  <li key={f} className="truncate">
+                    {f}
+                  </li>
+                ))}
+                {dirty > list.dirtyFiles.length && (
+                  <li className="text-text-muted">and {dirty - list.dirtyFiles.length} more</li>
+                )}
+              </ul>
+            </div>
           )}
-        </ul>
+        </div>
       </Dialog>
 
       <Dialog
@@ -370,7 +497,7 @@ export function BranchPicker({
         onClose={() => setCreating(false)}
         closeDisabled={busy}
         title="Create new branch"
-        description={`Starts from ${name} and switches to it. Uncommitted changes come along.`}
+        description={`Starts from ${here}. Only this chat moves to it.`}
         onSubmit={create}
         footer={
           <>
@@ -383,18 +510,34 @@ export function BranchPicker({
           </>
         }
       >
-        <FormField label="Branch name" error={createError}>
-          {(control) => (
-            <input
-              {...control}
-              autoFocus
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="feat/short-name"
-              className={inputClass({ mono: true })}
-            />
+        <div className="flex flex-col gap-3">
+          <FormField label="Branch name" error={createError}>
+            {(control) => (
+              <input
+                {...control}
+                autoFocus
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="feat/short-name"
+                className={inputClass({ mono: true })}
+              />
+            )}
+          </FormField>
+          {dirty > 0 && (
+            <div>
+              <Checkbox
+                checked={bring}
+                onChange={setBring}
+                label={dirty === 1 ? "Bring the uncommitted change" : `Bring the ${dirty} uncommitted changes`}
+              />
+              <p className="pl-6 text-[12px] text-text-muted">
+                {worktree
+                  ? `Off: ${stay} on this chat's old branch.`
+                  : `Off: ${stay} in the project folder. Another chat may have made ${dirty === 1 ? "it" : "them"}.`}
+              </p>
+            </div>
           )}
-        </FormField>
+        </div>
       </Dialog>
     </>
   );

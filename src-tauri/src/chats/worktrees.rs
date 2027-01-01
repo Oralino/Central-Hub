@@ -4,14 +4,20 @@
 //! (`runs::plan_run` needs no change), and this store maps that folder back to the repo for the
 //! sidebar and the branch picker.
 //!
+//! Since T-228 a chat can also move to another branch later (`chats/moves.rs`): every branch in
+//! use has its own folder, so a move never changes the branch under another chat. The worktree can
+//! then be on a branch that already existed (`folder_for_branch`) or on a name the owner or the
+//! agent picked, and its branch is read from git each time (`live_branch`), never assumed.
+//!
 //! Safety rules (git worktree and branch operations on the owner's repos are an always-hard
 //! area):
-//! - Always a new branch (`git worktree add -b`), never an existing one; names are checked, and
-//!   every ref is passed as a full `refs/heads/...` name so a tag can't shadow a branch.
+//! - Names are checked, and every ref is passed as a full `refs/heads/...` name so a tag can't
+//!   shadow a branch. A branch checked out in another folder is never taken from it.
 //! - Nothing is forced: no `--force`, no `reset`, no `clean`. `git worktree remove` without
 //!   `--force` refuses a worktree with tracked or untracked uncommitted changes (git-ignored files
 //!   are removed with the folder), and the hub reports that.
-//! - A branch is deleted only when its work is provably elsewhere: every commit is in its start
+//! - A branch is deleted only when the hub made it (or git's log shows it is that branch under a
+//!   new name) and its work is provably elsewhere: every commit is in its start
 //!   branch, or GitHub says its PR is merged and the PR's head is exactly the branch's tip. The
 //!   delete itself is `update-ref -d <ref> <tip>`, so it fails if the branch moved meanwhile.
 //! - Merges are checked for conflicts first (`git merge-tree`), so a conflicting merge never
@@ -20,7 +26,8 @@
 //!   when git was killed/timed out or in our temporary worktree, never after a normal refusal in
 //!   an owner's folder; when undoing isn't possible the owner is told which folder to check.
 //! - Only the hub's own worktree records are ever pruned, never the owner's other worktrees.
-//! - Pushes are plain `git push -u origin <branch>`, only for the worktree's own `hub/` branch;
+//! - Pushes are plain `git push -u origin <branch>`, only for the branch the worktree is on, and
+//!   never for its start branch, the default branch or a build job's;
 //!   `gh` always gets `--repo` for `origin`, so a clone with an `upstream` remote can't open a
 //!   PR on the wrong repository.
 //! - Every path the UI sends must be a worktree this store created, under its own root, and one
@@ -37,7 +44,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use super::branches::{
-    branch_exists, check_name, dirty_status, repo_dir, same_path_key, unfinished_operation,
+    base_of, branch_exists, check_name, current_of, dirty_status, head_is_on_a_branch,
+    move_changes, repo_dir, same_path_key, unfinished_operation,
 };
 use crate::workspace::git::{GitOutput, run_command_with_timeout, run_git_with_timeout};
 
@@ -83,14 +91,24 @@ pub struct ChatWorktree {
     pub path: String,
     /// The folder the owner picked for the chat, which the sidebar files the chat under.
     pub repo: String,
-    /// The worktree's own branch, `hub/<name>`.
+    /// The branch it is on. On disk this stays the one it was made with; every record handed out
+    /// has the branch git says it is on now (`with_live_branch`).
     pub branch: String,
+    /// The branch it was made with, when it is on another one now. Never saved.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub made_branch: Option<String>,
+    /// True when its branch existed before the worktree: the hub never deletes that branch.
+    #[serde(default)]
+    pub existing_branch: bool,
     /// The local branch it started from; PRs and the merge check use it.
     pub base: String,
     pub created_ms: u64,
     /// The pull request opened from this worktree, if any.
     #[serde(default)]
     pub pr: Option<u64>,
+    /// The branch `pr` was opened from; `None` (older records) is the one it was made with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_branch: Option<String>,
     #[serde(default)]
     pub removed: bool,
     #[serde(default)]
@@ -232,6 +250,73 @@ pub struct WorktreeSettings {
     pub location: String,
 }
 
+/// Where a chat on some branch works, from `folder_for_branch` and `new_branch`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchFolder {
+    pub folder: String,
+    pub branch: String,
+    /// Set when a worktree was made for it just now.
+    pub created: Option<CreateResult>,
+    /// Uncommitted files brought along (`new_branch` with `bring`).
+    pub brought: usize,
+}
+
+/// The branch checked out in `dir` or the repo around it, read from git's own files: cheap enough
+/// for every sidebar refresh. `None` when detached (also during a rebase), not a repo, or on a
+/// network path, which could hang. Called by `with_live_branch` and `ChatsState::list`.
+pub(crate) fn live_branch(dir: &Path) -> Option<String> {
+    if dir.to_string_lossy().starts_with(r"\\") || !dir.is_dir() {
+        return None;
+    }
+    let dot = dir
+        .ancestors()
+        .map(|a| a.join(".git"))
+        .find(|p| p.exists())?;
+    let git_dir = if dot.is_dir() {
+        dot
+    } else {
+        let text = std::fs::read_to_string(&dot).ok()?;
+        // `join` keeps an absolute path as it is.
+        dot.parent()?
+            .join(text.trim().strip_prefix("gitdir:")?.trim())
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    head.trim()
+        .strip_prefix("ref: refs/heads/")
+        .filter(|b| *b != ".invalid")
+        .map(str::to_string)
+}
+
+/// The project's `.git` folder when `dir` is the top of a worktree, where it is a file pointing
+/// there (`<repo>/.git/worktrees/<name>`). `None` for an ordinary folder or repo. Called by
+/// `runs::agy_command`.
+pub(crate) fn shared_git_dir(dir: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(dir.join(".git")).ok()?;
+    let own = dir.join(text.trim().strip_prefix("gitdir:")?.trim());
+    // git's own pointer from there to the shared folder, usually `../..`.
+    let shared = std::fs::read_to_string(own.join("commondir")).ok()?;
+    real_path(&own.join(shared.trim())).ok()
+}
+
+/// The record with the branch its folder is on now: an agent may have renamed it or switched. A
+/// PR number belongs to the branch it was opened from, so it goes with that branch.
+fn with_live_branch(mut w: ChatWorktree) -> ChatWorktree {
+    if w.removed {
+        return w;
+    }
+    let pr_branch = w.pr_branch.clone().unwrap_or_else(|| w.branch.clone());
+    if let Some(now) = live_branch(Path::new(&w.path))
+        && now != w.branch
+    {
+        w.made_branch = Some(std::mem::replace(&mut w.branch, now));
+    }
+    if pr_branch != w.branch {
+        w.pr = None;
+    }
+    w
+}
+
 fn heads(name: &str) -> String {
     format!("refs/heads/{name}")
 }
@@ -260,17 +345,27 @@ impl WorktreeStore {
 
     /// Every record, for the sidebar and the picker.
     pub fn all(&self) -> Vec<ChatWorktree> {
-        self.lock().worktrees.clone()
+        let all = self.lock().worktrees.clone();
+        all.into_iter().map(with_live_branch).collect()
     }
 
-    fn get(&self, path: &str) -> Option<ChatWorktree> {
-        let data = self.lock();
-        data.find(path).map(|i| data.worktrees[i].clone())
+    pub(crate) fn get(&self, path: &str) -> Option<ChatWorktree> {
+        let found = {
+            let data = self.lock();
+            data.find(path).map(|i| data.worktrees[i].clone())
+        };
+        found.map(with_live_branch)
     }
 
     /// The repo folder a chat folder belongs to, when that folder is one of our worktrees.
     pub fn repo_of(&self, folder: &str) -> Option<String> {
-        self.get(folder).map(|w| w.repo)
+        let data = self.lock();
+        data.find(folder).map(|i| data.worktrees[i].repo.clone())
+    }
+
+    /// The project folder a chat in `folder` belongs to: a worktree's repo, else the folder.
+    pub fn home_of(&self, folder: &str) -> String {
+        self.repo_of(folder).unwrap_or_else(|| folder.to_string())
     }
 
     /// The folder new worktrees are made in: the owner's choice, else the default.
@@ -374,27 +469,46 @@ impl WorktreeStore {
     }
 
     /// The work of `reconcile`, with the write lock held by the caller. Only folders confirmed
-    /// deleted (volume reachable, parent folder present, OS reports missing) are marked removed.
+    /// deleted (volume reachable, parent folder present, OS reports missing), or that git no longer
+    /// knows (`dropped_by_git`), are marked removed.
     fn reconcile_locked(&self) {
-        let gone: Vec<(ChatWorktree, bool)> = self
+        // A chat's agent can remove its own worktree, but Windows keeps the folder it runs in, empty.
+        // It goes here once the agent has ended: `remove_dir` only ever takes an empty folder.
+        let removed: Vec<String> = self
             .lock()
             .worktrees
+            .iter()
+            .filter(|w| w.removed)
+            .map(|w| w.path.clone())
+            .collect();
+        for path in removed {
+            if Path::new(&path).is_dir() && self.inside_root(&path) {
+                let _ = std::fs::remove_dir(&path);
+            }
+        }
+        let live = self.lock().worktrees.clone();
+        let gone: Vec<(ChatWorktree, bool)> = live
             .iter()
             .filter_map(|w| {
                 if w.removed {
                     return None;
                 }
                 let repo_missing = is_definitely_missing(Path::new(&w.repo));
-                (is_definitely_missing(Path::new(&w.path)) || repo_missing)
+                (is_definitely_missing(Path::new(&w.path)) || repo_missing || dropped_by_git(w))
                     .then(|| (w.clone(), repo_missing))
             })
             .collect();
         if gone.is_empty() {
             return;
         }
+        let mut kept = HashMap::new();
         for (w, _) in &gone {
             if let Ok(dir) = repo_dir(&w.repo) {
                 forget_worktree(&dir, &w.path);
+                kept.insert(w.path.clone(), branch_exists(&dir, &w.branch));
+            }
+            if dropped_by_git(w) {
+                let _ = std::fs::remove_dir(&w.path);
             }
         }
         let mut data = self.lock();
@@ -403,14 +517,29 @@ impl WorktreeStore {
                 && let Some((_, repo_missing)) = gone.iter().find(|(g, _)| g.path == w.path)
             {
                 w.removed = true;
+                // Never deleted: nothing shows that what is left in it is saved anywhere else.
+                let left = if !*repo_missing && Path::new(&w.path).is_dir() {
+                    format!(
+                        " Files are left in {}: delete that folder if you don't need them.",
+                        w.path
+                    )
+                } else {
+                    String::new()
+                };
                 w.note = Some(if *repo_missing {
                     format!(
                         "The repo folder {} was moved or deleted, so this worktree can't be used any more. The worktree folder {} is left as it was.",
                         w.repo, w.path
                     )
+                } else if kept.get(&w.path) == Some(&false) {
+                    w.branch_deleted = true;
+                    format!(
+                        "This chat's folder was removed outside Central's menu. There is no branch {} any more.{left}",
+                        w.branch
+                    )
                 } else {
                     format!(
-                        "The worktree folder was deleted outside the hub, so the hub cleaned up git's record of it. The branch {} is kept.",
+                        "This chat's folder was removed outside Central's menu. The branch {} is kept.{left}",
                         w.branch
                     )
                 });
@@ -418,6 +547,39 @@ impl WorktreeStore {
         }
         let _ = self.save(&data);
     }
+}
+
+/// True when the chat's branch is gone and nothing is left in its folder to lose: an agent that was
+/// told the branch isn't needed deleted it with plain git, which leaves the folder on a bare commit
+/// (`main` is open in the project folder, so it can't switch there). A rebase, open changes or
+/// commits no branch has all count as work. Called by `moves::settle`.
+pub(crate) fn is_abandoned(w: &ChatWorktree) -> bool {
+    let dir = Path::new(&w.path);
+    w.removed
+        || (repo_dir(&w.path).is_ok()
+            && live_branch(dir).is_none()
+            && !branch_exists(dir, &w.branch)
+            && unfinished_operation(dir).is_none()
+            && dirty_status(dir).is_ok_and(|d| d.is_empty())
+            && head_is_on_a_branch(dir))
+}
+
+/// True when the folder is still there but is no worktree any more: its `.git` file is gone or
+/// points nowhere, and git doesn't list it, as after an agent's own `git worktree remove`. Any doubt
+/// (git failing, say) counts as "still a worktree".
+fn dropped_by_git(w: &ChatWorktree) -> bool {
+    let dir = Path::new(&w.path);
+    let link = dir.join(".git");
+    let cut = match link.try_exists() {
+        Ok(false) => true,
+        Ok(true) => std::fs::read_to_string(&link).is_ok_and(|text| {
+            text.trim()
+                .strip_prefix("gitdir:")
+                .is_some_and(|to| matches!(dir.join(to.trim()).try_exists(), Ok(false)))
+        }),
+        Err(_) => false,
+    };
+    dir.is_dir() && cut && repo_dir(&w.repo).is_ok_and(|repo| !still_registered(&repo, &w.path))
 }
 
 /// True when the volume root (drive letter, UNC share, or `/`) of `path` is reachable.
@@ -599,20 +761,258 @@ pub fn create(
 ) -> Result<CreateResult, String> {
     let dir = repo_dir(folder)?;
     let record = add_worktree(store, &dir, folder, base, title)?;
-    // Copying and the setup command run without the write lock: setup can take minutes, and
-    // nothing else touches this new folder.
+    Ok(prepare(store, &dir, record))
+}
+
+/// Copies the listed files into a new worktree and runs the setup command. Without the write
+/// lock: setup can take minutes, and nothing else touches this new folder.
+fn prepare(store: &WorktreeStore, dir: &Path, record: ChatWorktree) -> CreateResult {
     let path = PathBuf::from(&record.path);
-    let (copied, skipped, has_include_file, copy_warning) = copy_included(&dir, &path);
-    let command = store.setup_command(folder);
+    let (copied, skipped, has_include_file, copy_warning) = copy_included(dir, &path);
+    let command = store.setup_command(&record.repo);
     let setup = (!command.is_empty()).then(|| run_setup(&path, &command));
-    Ok(CreateResult {
+    CreateResult {
         worktree: record,
         copied,
         skipped,
         has_include_file,
         copy_warning,
         setup,
+    }
+}
+
+/// The folder a chat of the project `home` works in to be on the existing branch `branch`: the
+/// project folder when it is checked out there, the worktree of another chat of this project when
+/// it is there (they share it), else a new worktree. Nothing is switched anywhere. Called by
+/// `moves::move_to_branch` and, for a new chat, `open_chat_branch`.
+pub fn folder_for_branch(
+    store: &WorktreeStore,
+    home: &str,
+    branch: &str,
+) -> Result<BranchFolder, String> {
+    let dir = repo_dir(home)?;
+    check_name(&dir, branch)?;
+    let guard = write_lock();
+    if !branch_exists(&dir, branch) {
+        return Err(format!("There is no branch named \"{branch}\" here."));
+    }
+    if branch.starts_with(JOB_PREFIX) {
+        return Err(format!("{branch} belongs to a build job."));
+    }
+    let found = |folder: String| BranchFolder {
+        folder,
+        branch: branch.to_string(),
+        created: None,
+        brought: 0,
+    };
+    if let Some((_, held)) = checked_out(&dir).into_iter().find(|(b, _)| b == branch) {
+        return match place_of(store, home, &held) {
+            Place::Project => Ok(found(home.to_string())),
+            Place::Chat(path) => Ok(found(path)),
+            Place::Elsewhere => Err(format!(
+                "{branch} is checked out in {held}, a folder Central didn't make. Git allows a branch in one folder only."
+            )),
+        };
+    }
+    let path = free_path(store, &slug(branch))?;
+    let path_s = path.to_string_lossy().to_string();
+    // Detached at the full ref first, then attached with `--no-guess`, so a tag or a remote branch
+    // of the same name can't be taken for it (as `merge_to` does).
+    let added = git(
+        &dir,
+        &["worktree", "add", "--detach", &path_s, &heads(branch)],
+        WRITE_WAIT,
+    )
+    .and_then(|o| ok_or_err(o, "Couldn't create the worktree"))
+    .and_then(|_| {
+        git(&path, &["switch", "--no-guess", branch], WRITE_WAIT)
+            .and_then(|o| ok_or_err(o, "Couldn't create the worktree"))
     })
+    .and_then(|_| match live_branch(&path) {
+        Some(b) if b == branch => Ok(()),
+        _ => Err(format!("Couldn't check out {branch}.")),
+    });
+    if let Err(e) = added {
+        let warn = if path.exists() {
+            cleanup_temp_worktree(&dir, &path_s).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        return Err(format!("{e}{warn}"));
+    }
+    let base = base_of(&dir).unwrap_or_else(|| branch.to_string());
+    let record = save_record(store, path_s.clone(), home, branch, &base, true)?;
+    drop(guard);
+    Ok(BranchFolder {
+        created: Some(prepare(store, &dir, record)),
+        ..found(path_s)
+    })
+}
+
+/// Makes the new branch `name` in its own worktree, from where `from` (the chat's folder) is now.
+/// `bring` moves that folder's uncommitted changes there; without it they stay. Called by
+/// `moves::create_branch`.
+pub fn new_branch(
+    store: &WorktreeStore,
+    from: &str,
+    name: &str,
+    bring: bool,
+) -> Result<BranchFolder, String> {
+    let dir = repo_dir(from)?;
+    let home = store.home_of(from);
+    let name = name.trim();
+    check_name(&dir, name)?;
+    if name.starts_with(JOB_PREFIX) {
+        return Err(format!(
+            "Names starting with {JOB_PREFIX} are for build jobs."
+        ));
+    }
+    if bring && let Some(what) = unfinished_operation(&dir) {
+        return Err(format!("Finish or abort the {what} in this folder first."));
+    }
+    let guard = write_lock();
+    if branch_exists(&dir, name) {
+        return Err(format!("A branch named \"{name}\" already exists."));
+    }
+    let start = head(&dir)
+        .ok_or("This project has no commits yet. Make the first one, then create a branch.")?;
+    let base = current_of(&dir)
+        .or_else(|| base_of(&dir))
+        .unwrap_or_else(|| name.to_string());
+    let path = free_path(store, &slug(name))?;
+    let path_s = path.to_string_lossy().to_string();
+    add_new_branch(&dir, name, &path, &start)?;
+    let moved = if bring {
+        move_changes(&dir, &path)
+    } else {
+        Ok(0)
+    };
+    let brought = match moved {
+        Ok(n) => n,
+        // The changes are back where they were: take the new branch away again, so a retry works.
+        Err(e) => {
+            let warn = cleanup_temp_worktree(&dir, &path_s);
+            if warn.is_none() {
+                let _ = git(&dir, &["update-ref", "-d", &heads(name), &start], READ_WAIT);
+            }
+            return Err(format!("{e}{}", warn.unwrap_or_default()));
+        }
+    };
+    let record = save_record(store, path_s.clone(), &home, name, &base, false)?;
+    drop(guard);
+    Ok(BranchFolder {
+        folder: path_s,
+        branch: name.to_string(),
+        created: Some(prepare(store, &dir, record)),
+        brought,
+    })
+}
+
+/// Who a folder with a branch checked out belongs to, seen from the project `home`.
+pub(crate) enum Place {
+    Project,
+    /// A chat worktree of this project, by its path as recorded.
+    Chat(String),
+    Elsewhere,
+}
+
+/// Tells `folder_for_branch` and the branch list which checked-out branches a chat can join.
+pub(crate) fn place_of(store: &WorktreeStore, home: &str, held: &str) -> Place {
+    let top = git(
+        Path::new(home),
+        &["rev-parse", "--show-toplevel"],
+        READ_WAIT,
+    )
+    .ok()
+    .filter(|o| o.success())
+    .map(|o| same_path_key(o.stdout.trim()));
+    if top.as_deref() == Some(same_path_key(held).as_str()) {
+        return Place::Project;
+    }
+    match store.record(held) {
+        Ok(w) if same_path_key(&w.repo) == same_path_key(home) => Place::Chat(w.path),
+        _ => Place::Elsewhere,
+    }
+}
+
+/// A free folder under the worktree root: not on disk and never used by an earlier record (a
+/// removed worktree's path is never reused, so its record can't be mistaken for the new one).
+fn free_path(store: &WorktreeStore, name: &str) -> Result<PathBuf, String> {
+    let root = store.root();
+    let data = store.lock();
+    (1..100)
+        .map(|n| root.join(numbered(name, n)))
+        .find(|p| !p.exists() && !data.knows_path(p))
+        .ok_or_else(|| "Couldn't find a free name for the worktree.".into())
+}
+
+fn numbered(name: &str, n: u32) -> String {
+    if n == 1 {
+        name.to_string()
+    } else {
+        format!("{name}-{n}")
+    }
+}
+
+/// Runs `git worktree add -b <branch> <path> <start>`. Called under the write lock.
+fn add_new_branch(dir: &Path, branch: &str, path: &Path, start: &str) -> Result<(), String> {
+    if let Some(root) = path.parent() {
+        std::fs::create_dir_all(root)
+            .map_err(|e| format!("Couldn't create the worktree folder: {e}."))?;
+    }
+    let path_s = path.to_string_lossy().to_string();
+    let added = git(
+        dir,
+        // Without `--no-track`, a start point with an upstream could set this branch's.
+        &[
+            "worktree",
+            "add",
+            "--no-track",
+            "-b",
+            branch,
+            &path_s,
+            start,
+        ],
+        WRITE_WAIT,
+    );
+    added
+        .and_then(|o| ok_or_err(o, "Couldn't create the worktree"))
+        .map(|_| ())
+        .map_err(|e| {
+            if path.exists() || branch_exists(dir, branch) {
+                format!("{e} Git may have left {path_s} and the branch {branch} behind.")
+            } else {
+                e
+            }
+        })
+}
+
+fn save_record(
+    store: &WorktreeStore,
+    path: String,
+    repo: &str,
+    branch: &str,
+    base: &str,
+    existing_branch: bool,
+) -> Result<ChatWorktree, String> {
+    let record = ChatWorktree {
+        path,
+        repo: repo.to_string(),
+        branch: branch.to_string(),
+        made_branch: None,
+        existing_branch,
+        base: base.to_string(),
+        created_ms: now_ms(),
+        pr: None,
+        pr_branch: None,
+        removed: false,
+        branch_deleted: false,
+        note: None,
+    };
+    let mut data = store.lock();
+    data.worktrees.push(record.clone());
+    store.save(&data)?;
+    Ok(record)
 }
 
 /// Picks a free name, runs `git worktree add -b` and saves the record, under the write lock.
@@ -624,9 +1024,8 @@ fn add_worktree(
     title: &str,
 ) -> Result<ChatWorktree, String> {
     let _guard = write_lock();
-    let dir = dir.to_path_buf();
-    check_name(&dir, base)?;
-    if !branch_exists(&dir, base) {
+    check_name(dir, base)?;
+    if !branch_exists(dir, base) {
         return Err(format!("There's no local branch called {base}."));
     }
     if base.starts_with(JOB_PREFIX) {
@@ -640,55 +1039,28 @@ fn add_worktree(
         let data = store.lock();
         (1..100)
             .map(|n| {
-                let leaf = if n == 1 {
-                    name.clone()
-                } else {
-                    format!("{name}-{n}")
-                };
+                let leaf = numbered(&name, n);
                 (format!("{BRANCH_PREFIX}{leaf}"), root.join(&leaf))
             })
-            // Free in git, on disk and in the hub's own records (a removed worktree's path is
-            // never reused, so its record can't be mistaken for the new one).
+            // Free in git too, so folder and branch keep the same name.
             .find(|(b, p)| {
                 !b.starts_with(JOB_PREFIX)
-                    && !branch_exists(&dir, b)
+                    && !branch_exists(dir, b)
                     && !p.exists()
                     && !data.knows_path(p)
             })
             .ok_or("Couldn't find a free name for the worktree.")?
     };
-    check_name(&dir, &branch)?;
-    std::fs::create_dir_all(&root)
-        .map_err(|e| format!("Couldn't create the worktree folder: {e}."))?;
-    let path_s = path.to_string_lossy().to_string();
-    let added = git(
-        &dir,
-        &["worktree", "add", "-b", &branch, &path_s, &heads(base)],
-        WRITE_WAIT,
-    );
-    if let Err(e) = added.and_then(|o| ok_or_err(o, "Couldn't create the worktree")) {
-        let left = if path.exists() || branch_exists(&dir, &branch) {
-            format!(" Git may have left {path_s} and the branch {branch} behind.")
-        } else {
-            String::new()
-        };
-        return Err(format!("{e}{left}"));
-    }
-    let record = ChatWorktree {
-        path: path_s.clone(),
-        repo: folder.to_string(),
-        branch,
-        base: base.to_string(),
-        created_ms: now_ms(),
-        pr: None,
-        removed: false,
-        branch_deleted: false,
-        note: None,
-    };
-    let mut data = store.lock();
-    data.worktrees.push(record.clone());
-    store.save(&data)?;
-    Ok(record)
+    check_name(dir, &branch)?;
+    add_new_branch(dir, &branch, &path, &heads(base))?;
+    save_record(
+        store,
+        path.to_string_lossy().to_string(),
+        folder,
+        &branch,
+        base,
+        false,
+    )
 }
 
 /// Copies the ignored, untracked files `.worktreeinclude` lists (gitignore syntax, the same
@@ -1101,8 +1473,14 @@ pub fn create_pr(
     // No write lock: it only pushes this worktree's own branch, and the network can be slow.
     let w = store.record(path)?;
     let dir = PathBuf::from(&w.path);
-    if !w.branch.starts_with(BRANCH_PREFIX) {
-        return Err("Refused: only a hub worktree's own branch can be pushed.".into());
+    if w.branch == w.base
+        || w.branch.starts_with(JOB_PREFIX)
+        || base_of(&dir).as_deref() == Some(w.branch.as_str())
+    {
+        return Err(format!(
+            "Refused: {} isn't a branch to open a pull request from.",
+            w.branch
+        ));
     }
     let repo = origin_repo(&dir)
         .ok_or("This repo's origin isn't on GitHub, so the hub can't open a PR for it.")?;
@@ -1140,7 +1518,10 @@ pub fn create_pr(
             ));
         }
     };
-    store.update(path, |w| w.pr = Some(n))?;
+    store.update(path, |r| {
+        r.pr = Some(n);
+        r.pr_branch = Some(w.branch.clone());
+    })?;
     Ok(PrResult {
         number: n,
         created: out.success(),
@@ -1526,20 +1907,37 @@ fn fate_and_tip(
     w: &ChatWorktree,
     merged_head: impl Fn(u64) -> Option<String>,
 ) -> (BranchFate, Option<String>) {
-    let Some(tip) = tip(dir, &w.branch) else {
-        return (
-            BranchFate {
-                delete: false,
-                reason: format!("{} couldn't be read", w.branch),
-            },
-            None,
-        );
+    let keep = |reason: &str| {
+        let fate = BranchFate {
+            delete: false,
+            reason: reason.to_string(),
+        };
+        (fate, None)
     };
-    if is_ancestor(dir, &w.branch, &w.base) {
+    let Some(tip) = tip(dir, &w.branch) else {
+        return keep(&format!("{} couldn't be read", w.branch));
+    };
+    // Only a branch the hub made is ever deleted. After a switch the worktree may be on the
+    // owner's own branch, even `main`; a rename is the same branch, and git's log of it says so.
+    if w.existing_branch {
+        return keep("it existed before this chat used it");
+    }
+    if let Some(made) = &w.made_branch
+        && !was_renamed(dir, made, &w.branch)
+    {
+        return keep("Central didn't make it");
+    }
+    // In its start branch, or in the default one: the start branch may be gone by now. Never in
+    // itself, which is what `base` is for a branch made where there was no other.
+    let holder = [Some(w.base.clone()), base_of(dir)]
+        .into_iter()
+        .flatten()
+        .find(|b| *b != w.branch && is_ancestor(dir, &w.branch, b));
+    if let Some(holder) = holder {
         return (
             BranchFate {
                 delete: true,
-                reason: format!("all its commits are in {}", w.base),
+                reason: format!("all its commits are in {holder}"),
             },
             Some(tip),
         );
@@ -1584,6 +1982,35 @@ fn fate_and_tip(
         },
         Some(tip),
     )
+}
+
+/// Whether git's log of `to` says it is `from` under a new name (`git branch -m`).
+fn was_renamed(dir: &Path, from: &str, to: &str) -> bool {
+    let want = format!("Branch: renamed {} to {}", heads(from), heads(to));
+    git(
+        dir,
+        &["reflog", "show", "--format=%gs", &heads(to), "--"],
+        READ_WAIT,
+    )
+    .is_ok_and(|o| o.success() && o.stdout.lines().any(|l| l.trim() == want))
+}
+
+/// Deletes the branch the hub made for a worktree that has moved to another one since, when
+/// nothing is on it that its start branch lacks. Left alone, each chat whose agent made its own
+/// branch would leave an empty `hub/` one behind. Called by `remove`.
+fn drop_unused_made_branch(repo: &Path, w: &ChatWorktree) {
+    let Some(made) = w.made_branch.as_ref().filter(|_| !w.existing_branch) else {
+        return;
+    };
+    if made == &w.base
+        || !is_ancestor(repo, made, &w.base)
+        || checked_out(repo).iter().any(|(b, _)| b == made)
+    {
+        return;
+    }
+    if let Some(tip) = tip(repo, made) {
+        let _ = git(repo, &["update-ref", "-d", &heads(made), &tip], READ_WAIT);
+    }
 }
 
 /// True when git still lists `path` as a worktree of the repo.
@@ -1665,7 +2092,12 @@ pub fn remove(
         .map(|o| o.success())
         .unwrap_or(false);
     }
-    let note = if deleted {
+    drop_unused_made_branch(&repo, &w);
+    // Deleted earlier, by the chat's agent say.
+    let gone = !deleted && !branch_exists(&repo, &w.branch);
+    let note = if gone {
+        format!("There is no branch {} any more.", w.branch)
+    } else if deleted {
         format!("Branch {} was deleted because {}.", w.branch, fate.reason)
     } else if fate.delete {
         format!("Branch {} is kept: deleting it failed.", w.branch)
@@ -1674,7 +2106,9 @@ pub fn remove(
     } + leftover.as_deref().unwrap_or("");
     store.update(path, |r| {
         r.removed = true;
-        r.branch_deleted = deleted;
+        // The branch it was on last, now that the folder can't say any more.
+        r.branch = w.branch.clone();
+        r.branch_deleted = deleted || gone;
         r.note = Some(note.clone());
     })?;
     store
@@ -1893,7 +2327,7 @@ pub fn chat_worktree_create_pr(
 }
 
 /// The GitHub account set for `repo` in Settings (T-091), if any.
-fn github_account(app: &tauri::AppHandle, repo: &str) -> Option<String> {
+pub(crate) fn github_account(app: &tauri::AppHandle, repo: &str) -> Option<String> {
     use tauri::Manager;
     app.state::<crate::store::StoreState>()
         .get_settings()
@@ -1928,13 +2362,32 @@ pub fn chat_worktree_branch_fate(
     branch_fate(&chats.worktrees, &path, &|repo| github_account(&app, repo))
 }
 
+/// The folder a new chat starts in to work on the existing branch `branch` of `folder` (T-228).
+#[tauri::command]
+pub fn open_chat_branch(
+    chats: State<'_, ChatsState>,
+    folder: String,
+    branch: String,
+) -> Result<BranchFolder, String> {
+    folder_for_branch(&chats.worktrees, &chats.worktrees.home_of(&folder), &branch)
+}
+
+/// Chats can share a worktree since T-228, so another one may be replying in it.
 #[tauri::command]
 pub fn remove_chat_worktree(
     app: tauri::AppHandle,
     chats: State<'_, ChatsState>,
+    runs: State<'_, super::runs::ChatRuns>,
     path: String,
 ) -> Result<BranchFate, String> {
-    remove(&chats.worktrees, &path, &|repo| github_account(&app, repo))
+    if let Some(title) = super::moves::replying_in(&chats, &runs, &path, None) {
+        return Err(format!(
+            "Not removed: \"{title}\" is working in this folder. Wait for its reply and background work to finish."
+        ));
+    }
+    let fate = remove(&chats.worktrees, &path, &|repo| github_account(&app, repo))?;
+    super::moves::send_home(&app, &path);
+    Ok(fate)
 }
 
 #[tauri::command]
@@ -2159,6 +2612,219 @@ mod tests {
         run(&repo, &["commit", "-qm", "init"]);
         let store = WorktreeStore::load(&tmp.path().join("data"));
         (tmp, repo, store)
+    }
+
+    fn on(dir: &Path) -> String {
+        live_branch(dir).unwrap_or_default()
+    }
+
+    /// T-228: each branch has its own folder, chats on the same branch share it, and the project
+    /// folder's branch never moves.
+    #[test]
+    fn a_branch_opens_in_its_own_folder_and_the_project_folder_stays() {
+        let (_tmp, repo, store) = setup();
+        let home = s(&repo);
+        run(&repo, &["branch", "feat/x"]);
+        // A tag of the same name must not be taken for the branch.
+        run(&repo, &["tag", "feat/x"]);
+        let first = folder_for_branch(&store, &home, "feat/x").unwrap();
+        assert!(first.created.is_some());
+        assert_eq!(on(Path::new(&first.folder)), "feat/x");
+        let shared = shared_git_dir(Path::new(&first.folder)).unwrap();
+        assert_eq!(shared, real_path(&repo.join(".git")).unwrap());
+        assert_eq!(shared_git_dir(&repo), None);
+        assert_eq!(on(&repo), "main");
+        let again = folder_for_branch(&store, &home, "feat/x").unwrap();
+        assert!(again.created.is_none());
+        assert_eq!(again.folder, first.folder);
+        assert_eq!(
+            folder_for_branch(&store, &home, "main").unwrap().folder,
+            home
+        );
+
+        // The list shows both as free to pick, and says who is there.
+        let seen = super::super::branches::for_chats(&store, &first.folder, |_| vec![]);
+        let main = seen.branches.iter().find(|b| b.name == "main").unwrap();
+        assert!(main.in_project && main.locked_by.is_none());
+        let seen = super::super::branches::for_chats(&store, &home, |p| vec![p.to_string()]);
+        let feat = seen.branches.iter().find(|b| b.name == "feat/x").unwrap();
+        assert_eq!(feat.used_by, vec![first.folder.clone()]);
+        assert!(feat.locked_by.is_none());
+
+        // A folder the hub didn't make, a job's branch and a missing one are refused.
+        let other = _tmp.path().join("mine");
+        run(&repo, &["worktree", "add", "-q", "-b", "own", &s(&other)]);
+        run(&repo, &["branch", "hub/job-1"]);
+        for (branch, why) in [
+            ("own", "didn't make"),
+            ("hub/job-1", "build job"),
+            ("no", "no branch"),
+        ] {
+            let err = folder_for_branch(&store, &home, branch).unwrap_err();
+            assert!(err.contains(why), "{branch}: {err}");
+        }
+    }
+
+    /// The branch was there before the chat, so removing the worktree never deletes it.
+    #[test]
+    fn a_branch_that_existed_before_is_never_deleted() {
+        let (_tmp, repo, store) = setup();
+        run(&repo, &["branch", "feat/x"]);
+        let to = folder_for_branch(&store, &s(&repo), "feat/x").unwrap();
+        // All its commits are in main, which would be reason enough for the hub's own branch.
+        let fate = remove(&store, &to.folder, &|_| None).unwrap();
+        assert!(!fate.delete, "{}", fate.reason);
+        assert!(branch_exists(&repo, "feat/x"));
+    }
+
+    #[test]
+    fn a_new_branch_takes_the_uncommitted_changes_only_when_asked() {
+        let (_tmp, repo, store) = setup();
+        std::fs::write(repo.join("a.txt"), "edited").unwrap();
+        std::fs::write(repo.join("new.txt"), "n").unwrap();
+        let left = new_branch(&store, &s(&repo), "fix/one", false).unwrap();
+        assert_eq!(left.brought, 0);
+        assert_eq!(dirty_status(&repo).unwrap().len(), 2);
+        assert!(dirty_status(Path::new(&left.folder)).unwrap().is_empty());
+
+        let moved = new_branch(&store, &s(&repo), "fix/two", true).unwrap();
+        let wt = PathBuf::from(&moved.folder);
+        assert_eq!(moved.brought, 2);
+        assert!(dirty_status(&repo).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "edited");
+        assert_eq!(std::fs::read_to_string(wt.join("new.txt")).unwrap(), "n");
+        let stash = git(&repo, &["stash", "list"], READ_WAIT).unwrap().stdout;
+        assert!(stash.trim().is_empty(), "{stash}");
+        assert_eq!((on(&repo), on(&wt)), ("main".into(), "fix/two".into()));
+        assert_eq!(store.get(&moved.folder).unwrap().base, "main");
+
+        // From a worktree the new one still belongs to the project.
+        let next = new_branch(&store, &moved.folder, "fix/three", false).unwrap();
+        assert_eq!(store.home_of(&next.folder), s(&repo));
+        assert_eq!(store.get(&next.folder).unwrap().base, "fix/two");
+        for bad in ["fix/one", "-x", "hub/job-9", "a b"] {
+            assert!(new_branch(&store, &s(&repo), bad, false).is_err(), "{bad}");
+        }
+    }
+
+    /// An agent that renames its branch keeps the clean-up; one that switches to the owner's own
+    /// branch must never cost the owner that branch.
+    #[test]
+    fn the_branch_shown_and_removed_is_the_one_git_is_on() {
+        let (_tmp, repo, store) = setup();
+        let renamed = create(&store, &s(&repo), "main", "one").unwrap().worktree;
+        run(Path::new(&renamed.path), &["branch", "-m", "fix/one"]);
+        store.update(&renamed.path, |w| w.pr = Some(7)).unwrap();
+        let now = store.get(&renamed.path).unwrap();
+        assert_eq!(now.branch, "fix/one");
+        assert_eq!(now.made_branch.as_deref(), Some("hub/one"));
+        // The PR was opened from the branch under its old name.
+        assert_eq!(now.pr, None);
+        assert!(remove(&store, &renamed.path, &|_| None).unwrap().delete);
+        assert!(!branch_exists(&repo, "fix/one"));
+        assert_eq!(store.get(&renamed.path).unwrap().branch, "fix/one");
+
+        run(&repo, &["branch", "owners"]);
+        let switched = create(&store, &s(&repo), "main", "two").unwrap().worktree;
+        run(Path::new(&switched.path), &["switch", "-q", "owners"]);
+        let fate = remove(&store, &switched.path, &|_| None).unwrap();
+        assert!(!fate.delete, "{}", fate.reason);
+        assert!(branch_exists(&repo, "owners"));
+        // The empty branch the hub made for it goes.
+        assert!(!branch_exists(&repo, "hub/two"));
+    }
+
+    /// T-228: an agent that removes its own branch leaves the folder it runs in behind, empty. The
+    /// chat must not be stuck there, and files someone left in it are never deleted.
+    #[test]
+    fn a_worktree_an_agent_removed_itself_is_noticed_and_its_empty_folder_goes() {
+        let (_tmp, repo, store) = setup();
+        let make = |title: &str| create(&store, &s(&repo), "main", title).unwrap().worktree;
+        let (empty, full, fine) = (make("one"), make("two"), make("three"));
+        for w in [&empty, &full] {
+            run(&repo, &["worktree", "remove", &w.path]);
+            std::fs::create_dir_all(&w.path).unwrap();
+        }
+        run(&repo, &["branch", "-d", &empty.branch]);
+        std::fs::write(Path::new(&full.path).join("left.txt"), "x").unwrap();
+        // Antigravity left the files and a `.git` link to nowhere behind (found by test).
+        let stale = make("four");
+        let link = std::fs::read_to_string(Path::new(&stale.path).join(".git")).unwrap();
+        run(&repo, &["worktree", "remove", &stale.path]);
+        std::fs::create_dir_all(&stale.path).unwrap();
+        std::fs::write(Path::new(&stale.path).join(".git"), link).unwrap();
+        store.reconcile_waiting();
+
+        let now = store.get(&empty.path).unwrap();
+        assert!(now.removed && now.branch_deleted, "{:?}", now.note);
+        assert!(!Path::new(&empty.path).exists());
+        let now = store.get(&full.path).unwrap();
+        assert!(now.removed && !now.branch_deleted);
+        assert!(Path::new(&full.path).join("left.txt").exists());
+        assert!(!store.get(&fine.path).unwrap().removed);
+        let now = store.get(&stale.path).unwrap();
+        assert!(now.removed && now.note.unwrap().contains("Files are left in"));
+        assert!(Path::new(&stale.path).join(".git").exists());
+
+        // The agent was still running in it then: the next refresh takes the empty folder.
+        std::fs::remove_file(Path::new(&full.path).join("left.txt")).unwrap();
+        store.reconcile_waiting();
+        assert!(!Path::new(&full.path).exists());
+    }
+
+    /// T-228: a branch from a branch that is gone is safe to delete once `main` has its commits. One
+    /// with no other branch to compare with never is: it once counted as merged into itself.
+    #[test]
+    fn a_branch_is_deleted_by_what_another_branch_holds_never_by_itself() {
+        let (_tmp, repo, store) = setup();
+        let a = new_branch(&store, &s(&repo), "test/a", false).unwrap();
+        let b = new_branch(&store, &a.folder, "test/b", false).unwrap();
+        let work = new_branch(&store, &a.folder, "test/work", false).unwrap();
+        run(
+            Path::new(&work.folder),
+            &["commit", "-q", "--allow-empty", "-m", "work"],
+        );
+        assert!(remove(&store, &a.folder, &|_| None).unwrap().delete);
+        assert!(remove(&store, &b.folder, &|_| None).unwrap().delete);
+        assert!(!remove(&store, &work.folder, &|_| None).unwrap().delete);
+        assert!(branch_exists(&repo, "test/work"));
+
+        // No main or master, and the project folder on no branch.
+        run(&repo, &["branch", "-m", "main", "trunk"]);
+        run(&repo, &["switch", "-q", "--detach"]);
+        let alone = new_branch(&store, &s(&repo), "alone", false).unwrap();
+        run(
+            Path::new(&alone.folder),
+            &["commit", "-q", "--allow-empty", "-m", "only here"],
+        );
+        let fate = remove(&store, &alone.folder, &|_| None).unwrap();
+        assert!(!fate.delete, "{}", fate.reason);
+        assert!(branch_exists(&repo, "alone"));
+    }
+
+    /// T-228 (owner): "we don't need this branch" must not leave the chat on a bare commit.
+    #[test]
+    fn a_folder_whose_branch_is_gone_counts_as_abandoned_only_with_nothing_to_lose() {
+        let (_tmp, repo, store) = setup();
+        let w = create(&store, &s(&repo), "main", "one").unwrap().worktree;
+        let dir = PathBuf::from(&w.path);
+        let now = || is_abandoned(&store.get(&w.path).unwrap());
+        assert!(!now());
+        run(&dir, &["switch", "-q", "--detach"]);
+        // Its branch is still there: it may only be looking at an older commit.
+        assert!(!now());
+        run(&dir, &["branch", "-D", &w.branch]);
+        assert!(now());
+        std::fs::write(dir.join("new.txt"), "x").unwrap();
+        assert!(!now());
+        run(&dir, &["add", "."]);
+        run(&dir, &["commit", "-qm", "only here"]);
+        assert!(!now());
+        run(&dir, &["branch", "kept"]);
+        assert!(now());
+        let said = remove(&store, &w.path, &|_| None).unwrap().reason;
+        assert!(said.contains("no branch"), "{said}");
+        assert!(now() && !dir.exists() && branch_exists(&repo, "kept"));
     }
 
     /// T-130: a subagent writer's worktree changes land in the chat's folder as uncommitted

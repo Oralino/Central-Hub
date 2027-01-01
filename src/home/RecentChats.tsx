@@ -93,7 +93,7 @@ export function RecentChats({
                   key={key}
                   chat={chat}
                   project={projectOf(chat)}
-                  branch={worktreeFor(worktrees, chat.folder)?.branch ?? null}
+                  branch={chat.branch ?? null}
                   state={blockedChatIds.has(chat.id) ? "needs" : running.has(key) ? "running" : null}
                   now={now}
                   open={open === key}
