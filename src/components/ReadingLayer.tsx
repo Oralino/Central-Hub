@@ -55,7 +55,9 @@ export function ReadingLayer({
     };
     const onClick = (e: MouseEvent) => {
       const t = e.target;
-      if (t instanceof HTMLImageElement && t.closest(REPLY)) setImage({ src: t.currentSrc || t.src, alt: t.alt });
+      // A picture inside a link follows the link instead (T-219).
+      if (t instanceof HTMLImageElement && t.closest(REPLY) && !t.closest("a"))
+        setImage({ src: t.currentSrc || t.src, alt: t.alt });
     };
     const hide = () => setSelected(null);
     const onSelectionChange = () => {

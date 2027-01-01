@@ -2,7 +2,7 @@
 // paragraphs, bold, lists, headings, inline code, code boxes, tables, quotes and links.
 // Used by ChatView's Reply. Raw HTML in a reply is never rendered (react-markdown's default),
 // and links open in the system browser through the opener plugin, never inside the app.
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MdTd, MdTh, PreBlock, TableBlock, TableRow } from "../files/MarkdownBlocks";
@@ -30,6 +30,28 @@ function ExternalLink({ href, className, children }: { href?: string; className:
   );
 }
 
+/** A picture from the web, drawn by `components.img`. The app's content policy blocks it, so it would show
+ * as a broken image: a named link in its place says what it is and opens in the browser. Inside a link
+ * (a README badge) only its name shows, in a border so badges in a row stay apart, because links can't be
+ * nested (T-219). */
+function WebImage({ src, alt }: { src: string; alt: string }) {
+  const name = alt.trim() || "Picture";
+  if (useContext(InLink))
+    return (
+      <span className="inline-block max-w-full truncate rounded-sm border border-line-strong px-1.5 align-bottom">
+        {name}
+      </span>
+    );
+  return (
+    <ExternalLink
+      href={src}
+      className="my-3 block w-fit max-w-full truncate rounded-lg border border-line px-3 py-2 text-[13px] text-text-secondary underline underline-offset-2 hover:text-text"
+    >
+      {name} (image from the web, opens in your browser)
+    </ExternalLink>
+  );
+}
+
 const components: Components = {
   p: ({ children }) => <p className="my-3 first:mt-0 last:mb-0">{children}</p>,
   strong: ({ children }) => <strong className="font-semibold text-text">{children}</strong>,
@@ -52,15 +74,8 @@ const components: Components = {
     <blockquote className="my-3 border-l-2 border-line-strong pl-4 text-text-secondary">{children}</blockquote>
   ),
   img: ({ src, alt }) =>
-    // The app's content policy blocks pictures from the web, so one would show as a broken image.
-    // A named link in its place says what it is and opens in the browser.
     src && /^https?:/i.test(src) ? (
-      <ExternalLink
-        href={src}
-        className="my-3 block w-fit max-w-full truncate rounded-lg border border-line px-3 py-2 text-[13px] text-text-secondary underline underline-offset-2 hover:text-text"
-      >
-        {alt?.trim() || "Picture"} (image from the web, opens in your browser)
-      </ExternalLink>
+      <WebImage src={src} alt={alt ?? ""} />
     ) : src && !/^data:/i.test(src) ? (
       <LocalImage src={src} alt={alt ?? ""} />
     ) : (
@@ -99,7 +114,9 @@ function imageUrl(url: string, key: string): string {
   return defaultUrlTransform(url);
 }
 
-const IMAGE_CLASS = "my-3 max-h-80 max-w-full cursor-zoom-in rounded-lg border border-line object-contain";
+/** A click shows a picture large (ReadingLayer), or follows the link it is in. */
+const IMAGE_CLASS =
+  "my-3 max-h-80 max-w-full cursor-zoom-in in-[a]:cursor-pointer rounded-lg border border-line object-contain";
 const PICTURE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
 /**
