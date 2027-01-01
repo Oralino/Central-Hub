@@ -1,8 +1,8 @@
 # T-224: Line up every screen
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2027-01-01, **Closed:** -
+- **Status:** done
+- **Opened:** 2027-01-01, **Closed:** 2027-01-01
 - **GitHub Issue:** -
 
 ## Summary
@@ -57,9 +57,6 @@ The owner asked to close the gaps of the first pass: errors, empty data, one app
 
 Before and after: [phone settings](../img/T-224-phone-settings.png), [phone jobs](../img/T-224-phone-jobs.png), [phone roster, model menu and question](../img/T-224-phone-other.png), [file viewers and zoom buttons](../img/T-224-viewers.png), [valid PDF viewer and desktop fixes](../img/T-224-pdf-and-desktop.png).
 
-Still to do:
-- Owner approval, then push to `feat/T-222-alignment-checker` and update PR #191.
-
 ## Decision
 - Same approach as T-223: margins that take back a button's own padding. No new options or tokens.
 - The dialog's close button sits in a box as tall as the title's line, so it is level at any button size. This replaces T-223's fixed margin.
@@ -68,7 +65,7 @@ Still to do:
 - The checker got a rule for right edges, and no longer reports text that is hidden or shortened on purpose.
 
 ## Changes
-Branch `fix/T-224-align-every-screen`, on top of T-223.
+Branch `fix/T-224-align-every-screen`, on top of T-223, PR [#191](https://github.com/Oralino/Central-Hub/pull/191), merged as `dc7b215`. Commits: `c9af181`, `8e054fa`, `da84308`, `fdae57e`, `a750677`.
 
 ## Verification
 - The same exploration again after the fixes: desktop 81 findings before, 52 after. The 4 "off" left on desktop: the composer's icons (T-223), a round letter beside text, the space after an open group in the model menu, and 1 px from letter shapes.

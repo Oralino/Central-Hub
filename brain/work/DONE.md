@@ -3,10 +3,24 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2027-01-01: [T-225 Add overlap, squeeze, truncation and oval checks to the alignment checker](tickets/done/T-225-align-extra-checks.md), PR #191
+- 2027-01-01: [T-224 Line up every screen](tickets/done/T-224-align-every-screen.md), PR #191
+- 2027-01-01: [T-223 Small alignment faults in Extensions and the sidebar](tickets/done/T-223-alignment-faults.md), PR #191
+- 2027-01-01: [T-222 A checker that finds misaligned UI](tickets/done/T-222-alignment-checker.md), PR #191
+- 2027-01-01: [T-221 Old extension cards show in other chats while a message is sent](tickets/done/T-221-old-extension-cards.md), PR #191
 - 2027-01-01: [T-220 Color in chat replies](tickets/done/T-220-chat-color.md), PR #190
+- 2027-01-01: [T-219 A linked web image in Markdown puts a link inside a link](tickets/done/T-219-linked-image-nested-link.md), PR #188
+- 2027-01-01: [T-218 Text size changes the width instead of how much fits on a line](tickets/done/T-218-text-width.md), PR #188
+- 2026-12-31: [T-217 A reply's time moves to the next short reply](tickets/done/T-217-reply-time-moves.md), PR #186
+- 2026-12-31: [T-216 A steered message leaves the chat when the reply ends](tickets/done/T-216-steered-messages-stay.md), PR #186
+- 2026-12-31: [T-215 A chat forgets its model and thinking level](tickets/done/T-215-chat-keeps-model-and-level.md), PR #186
 - 2026-12-29: [T-214 A plugin that needs a sign-in is treated as ready](tickets/done/T-214-plugin-sign-in.md), PR #183
 - 2026-12-29: [T-212 Discover extensions in the Extensions tab](tickets/done/T-212-discover-extensions.md), PR #183
 - 2026-12-29: [T-211 Find and add extensions from any chat](tickets/done/T-211-find-extensions.md), PR #182
+- 2026-12-29: [T-210 Embedded Gemini web view in the sidebar](tickets/done/T-210-gemini-web.md), PR #181
+- 2026-12-29: [T-209 Auto permission mode, the default for every chat](tickets/done/T-209-auto-permission-mode.md), PR #180
+- 2026-12-28: [T-208 The phone's chat jumps to the top, scrolls sideways and forgets the task list](tickets/done/T-208-phone-chat-position.md), PR #179
+- 2026-12-28: [T-207 The agent's messages move into the steps while a reply runs](tickets/done/T-207-messages-stay-put.md), PR #179
 - 2026-12-28: [T-203 One unknown value resets all settings](tickets/done/T-203-settings-survive-unknown-values.md), PR #177
 - 2026-12-28: [T-191 The handoff text shows in the chat after a switch in Plan mode](tickets/done/T-191-handoff-text-after-plan-switch.md), PR #177
 - 2026-12-28: [T-166 A pull request stays "failed" when its folder is gone](tickets/done/T-166-pull-request-without-its-folder.md), PR #177

@@ -1,8 +1,8 @@
 # T-219: A linked web image in Markdown puts a link inside a link
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-31 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-31 · **Closed:** 2027-01-01
 - **GitHub Issue:** -
 
 ## Summary
@@ -21,7 +21,7 @@ A related fault in the chat: clicking a picture that is a link opened the link a
 - **Phone:** it uses the same Markdown component, so it gets the fix.
 
 ## Changes
-Branch `fix/T-218-text-width` (with T-218): `src/ui/Markdown.tsx`, `src/components/ReadingLayer.tsx`. Commits: `git log --grep=T-219`.
+Branch `fix/T-218-text-width` (with T-218), PR [#188](https://github.com/Oralino/Central-Hub/pull/188), merged as `be864a8`. Commit: `2313f9a`. Files: `src/ui/Markdown.tsx`, `src/components/ReadingLayer.tsx`.
 
 ## Verification
 - **Dev app:** this repo's `README.md` in the side panel has no nested links, logs no nesting error, and each badge keeps its own address.

@@ -1,8 +1,8 @@
 # T-218: Text size changes the width instead of how much fits on a line
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-31 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-31 · **Closed:** 2027-01-01
 - **GitHub Issue:** -
 
 ## Summary
@@ -29,7 +29,7 @@ Changing the text size in Settings, Appearance, Text made the chat column wider 
 Mockup: `brain/design/mockups/text-settings-documents.html`.
 
 ## Changes
-Branch `fix/T-218-text-width`: `src/styles.css`, `src/settings/chatWidth.ts` (new), `textStyle.ts`, `TextSettings.tsx`, `src/components/ChatView.tsx`, `chat/ChatTranscript.tsx`, `chat/ChatWaits.tsx`, `src/artifacts/DocumentArtifact.tsx`, `src/files/viewers/data.tsx`, `src/terminal/sessions.ts`, `tests/settings/chatWidth.test.ts` (new). Commits: `git log --grep=T-218`.
+Branch `fix/T-218-text-width`, PR [#188](https://github.com/Oralino/Central-Hub/pull/188), merged as `be864a8`. Commits: `0c3cdac`, `5199fb9`. Files: `src/styles.css`, `src/settings/chatWidth.ts` (new), `textStyle.ts`, `TextSettings.tsx`, `src/components/ChatView.tsx`, `chat/ChatTranscript.tsx`, `chat/ChatWaits.tsx`, `src/artifacts/DocumentArtifact.tsx`, `src/files/viewers/data.tsx`, `src/terminal/sessions.ts`, `tests/settings/chatWidth.test.ts` (new).
 
 ## Verification
 - **Dev app, chat** (debug port, an existing chat opened, nothing sent): at 12, 15 and 20 px the column stays 640, 760 and 960px for Narrow, Comfortable and Wide, and the same paragraph takes 3, 4 and 5 lines at Comfortable. The message box measures 720, 840 and 1040px with its side padding, and fills the area at Full. At 1280px with both side columns open nothing overflows. Home and its message box stay 792px at Wide.

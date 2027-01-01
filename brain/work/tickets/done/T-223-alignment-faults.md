@@ -1,8 +1,8 @@
 # T-223: Small alignment faults in Extensions and the sidebar
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2027-01-01, **Closed:** -
+- **Status:** done
+- **Opened:** 2027-01-01, **Closed:** 2027-01-01
 - **GitHub Issue:** -
 
 ## Summary
@@ -36,7 +36,7 @@ Fixed on the way in the checker: text shortened with "…" inside a box was repo
 Phone: it shares `Dialog`, so the close button moves there too. Its chat lists have their own buttons, not changed.
 
 ## Changes
-Branch `fix/T-223-alignment-faults`, on top of T-222: `DiscoverView`, `ReviewDialog`, `ExtensionsView`, `Dialog`, `ProjectsTree`, `RecentChats`, `TokensSection`, `JobList`, COMPONENTS.md, `scripts/cdp/align.mjs`.
+Branch `fix/T-223-alignment-faults`, on top of T-222, PR [#191](https://github.com/Oralino/Central-Hub/pull/191), merged as `dc7b215`. Commit: `d869334`. Files: `DiscoverView`, `ReviewDialog`, `ExtensionsView`, `Dialog`, `ProjectsTree`, `RecentChats`, `TokensSection`, `JobList`, COMPONENTS.md, `scripts/cdp/align.mjs`.
 
 ## Verification
 - Real app (1375 x 1122, 125%): `align` finds nothing in Usage, Jobs and Extensions (Installed). In the sidebar, "Show more" and the chat names both start at 64.8 px.

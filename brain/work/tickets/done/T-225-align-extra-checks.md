@@ -1,8 +1,8 @@
 # T-225: Add overlap, squeeze, truncation and oval checks to the alignment checker
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2027-01-01, **Closed:** -
+- **Status:** done
+- **Opened:** 2027-01-01, **Closed:** 2027-01-01
 - **GitHub Issue:** -
 
 ## Summary
@@ -16,7 +16,7 @@ During the second pass of [T-224](T-224-align-every-screen.md), four extra check
 - No phone version: this is a developer verification script, not an app screen.
 
 ## Changes
-Branch `fix/T-224-align-every-screen` (pushed to `feat/T-222-alignment-checker`, PR #191). Changed: `scripts/cdp/align.mjs`, `scripts/cdp/README.md`, `tests/scripts/align.test.ts`, `brain/work/TASKS.md`, `brain/work/tickets/in-progress/T-225-align-extra-checks.md`.
+Branch `fix/T-224-align-every-screen` (pushed to `feat/T-222-alignment-checker`), PR [#191](https://github.com/Oralino/Central-Hub/pull/191), merged as `dc7b215`. Commit: `b669a46`. Changed: `scripts/cdp/align.mjs`, `scripts/cdp/README.md`, `tests/scripts/align.test.ts`, `brain/work/TASKS.md`, `brain/work/tickets/done/T-225-align-extra-checks.md`.
 
 ## Verification
 - **Unit tests:** 4 new test groups in `tests/scripts/align.test.ts` (18 total in file, 310/310 across suite) covering positive cases and false-alarm guards for all four rules.

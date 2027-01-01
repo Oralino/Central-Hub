@@ -1,8 +1,8 @@
 # T-207: The agent's messages move into the steps while a reply runs
 
 - **Type:** change
-- **Status:** in progress
-- **Opened:** 2026-12-28, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-28, **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
@@ -28,7 +28,7 @@ Mockup `brain/design/mockups/chat-messages-redesign.html`, approved by the owner
 - Lesson: check a mockup of a list or a log with real data before asking for approval.
 
 ## Changes
-Branch `feat/T-207-messages-stay-put`.
+Branch `feat/T-207-messages-stay-put`, PR [#179](https://github.com/Oralino/Central-Hub/pull/179), merged as `6fc0121`. Commits: `4b28914`, `d05d8b4`, `6bc41e4`, `c07eee4`, `e5dc813`, `391be8a`, `125b042`, `3bedcb0`, `ca55add`, `b41cfc5`, `e082e65`.
 - New: `src/ui/WorkLine.tsx`, `src/chats/steps.ts` (the words for steps, from `ActivityTrail.tsx`), `src/chats/workView.ts`, `src/components/WorkingIndicator.tsx`, `src/components/chat/ChatViewControls.tsx`.
 - Rewritten: `replyGroups.ts` (a reply is a list of parts in order), `ReplyView` in `ChatTranscript.tsx`, `useFollowEnd.ts`.
 - Rust: `ProviderEvent::ToolFailed` and `Message.failed`, from the live output and the session files of Claude Code, Codex and Antigravity (`exit_failure` in `providers/mod.rs`; `codex.rs`, `agy_history.rs`, `codex_app_server.rs`, `antigravity_acp.rs`).

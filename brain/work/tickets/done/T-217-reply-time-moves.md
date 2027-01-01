@@ -1,8 +1,8 @@
 # T-217: A reply's time moves to the next short reply
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-31 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-31 · **Closed:** 2026-12-31
 - **GitHub Issue:** -
 
 ## Summary
@@ -24,7 +24,7 @@ Limit: replies from before this change have no time after a restart.
 **Phone:** the same view and history, no new command.
 
 ## Changes
-Branch `fix/T-215-keep-model-and-steers` (with T-215 and T-216): `src-tauri/src/chats/times.rs` (new), `mod.rs`, `model.rs`, `runs.rs`, `hub.rs`, `src-tauri/src/ram/mod.rs`, `src/chats/replyGroups.ts`, `liveRuns.ts`, `api.ts`, `tests/chats/replyGroups.test.ts`.
+Branch `fix/T-215-keep-model-and-steers` (with T-215 and T-216), PR [#186](https://github.com/Oralino/Central-Hub/pull/186), merged as `69062f1`. Commits: `1fa0dc3`, `b9bef3a`. Files: `src-tauri/src/chats/times.rs` (new), `mod.rs`, `model.rs`, `runs.rs`, `hub.rs`, `src-tauri/src/ram/mod.rs`, `src/chats/replyGroups.ts`, `liveRuns.ts`, `api.ts`, `tests/chats/replyGroups.test.ts`.
 
 ## Verification
 - Tests: `times.rs` (restart, limit, deleting, matching) and "a saved reply shows the time kept on the message it answered".

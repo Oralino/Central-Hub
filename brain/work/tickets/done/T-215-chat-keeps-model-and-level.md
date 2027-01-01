@@ -1,8 +1,8 @@
 # T-215: A chat forgets its model and thinking level after the first reply
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-31 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-31 · **Closed:** 2026-12-31
 - **GitHub Issue:** -
 
 ## Summary
@@ -31,7 +31,7 @@ Limit: a chat that already lost its level shows the level it really ran at last.
 **Phone:** no new command or screen; the phone uses the same chat view.
 
 ## Changes
-Branch `fix/T-215-keep-model-and-steers` (with T-216).
+Branch `fix/T-215-keep-model-and-steers` (with T-216 and T-217), PR [#186](https://github.com/Oralino/Central-Hub/pull/186), merged as `69062f1`. Commits: `dc8a885`, `1fa0dc3`.
 - `src-tauri/src/chats/picks.rs` (new), `mod.rs` (`effort_of`, `picked_model`), `claude.rs` and `codex.rs` (`last_effort`), `runs.rs`, `handoff.rs`, `providers/claude_cli.rs` (`keep_choice`), `providers/mod.rs` (`Effort::from_word`)
 - `src/components/ChatView.tsx`, `modelControlProps.ts`, `src/chats/liveRuns.ts`, `api.ts`
 

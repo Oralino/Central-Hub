@@ -1,8 +1,8 @@
 # T-210: Embedded Gemini web view in the sidebar
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-28 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-28 · **Closed:** 2026-12-29
 - **GitHub Issue:** -
 
 ## Summary
@@ -21,7 +21,7 @@ Add an embedded `gemini.google.com` view under a "From Google" section in the si
 - **Rejected**: reverse-engineered cookie-scraping / `batchexecute` clients (unsanctioned, breaks on Google changes, violates Central's isolated-session model); merging into a single "Web" sidebar box (owner picked Option B).
 
 ## Changes
-Branch `feat/T-210-gemini-web`.
+Branch `feat/T-210-gemini-web`, PR [#181](https://github.com/Oralino/Central-Hub/pull/181), merged as `4ba8474`. Commits: `b2089a6`, `8b9e9ce`, `30bd2ca`, `b037e39`, `79e935e`, `1e5aef6`, `682f19b`, `fdc5a6d`, `301e3c4`, `997cba8`.
 - Rust: `src-tauri/src/gemini_web/mod.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/phone/policy.rs`.
 - UI and tests: `src/geminiweb/{api.ts,urls.ts,GeminiWebView.tsx}`, `src/components/Sidebar.tsx`, `src/App.tsx`, `tests/geminiweb/urls.test.ts`.
 - Mockup and docs: `brain/design/mockups/gemini-web-proposal.{html,png}`, `brain/design/DESIGN.md`, `brain/engineering/ARCHITECTURE.md`, `brain/work/TASKS.md`.

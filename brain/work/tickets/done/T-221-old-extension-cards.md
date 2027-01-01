@@ -1,15 +1,15 @@
 # T-221: Old extension cards show in other chats while a message is sent
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2027-01-01, **Closed:** -
+- **Status:** done
+- **Opened:** 2027-01-01, **Closed:** 2027-01-01
 - **GitHub Issue:** -
 
 ## Summary
 The same extension suggestions kept appearing in chats that never asked for one, even with "Let agents suggest extensions" off, and then disappeared.
 
 ## Cause
-No agent suggested anything: these were saved cards from older chats, here the test chats of [T-211](../done/T-211-find-extensions.md) and [T-212](../done/T-212-discover-extensions.md).
+No agent suggested anything: these were saved cards from older chats, here the test chats of [T-211](T-211-find-extensions.md) and [T-212](T-212-discover-extensions.md).
 - At launch, `Suggestions::new` empties the run id of every saved card, because run ids start again.
 - A reply being sent has an empty run id too, until the backend answers with the real one (`liveRuns.ts`).
 - `Suggestions::of` compared the two, so every old card matched until the real run id arrived. Showing saved cards doesn't depend on the switch, which only stops new suggestions.
@@ -22,7 +22,7 @@ Why T-211 and T-212 missed it: it needs saved cards, a restart, and then a messa
 - Cards stay in the chat they were made in when the switch is off: they are part of its history.
 
 ## Changes
-Branch `fix/T-221-old-extension-cards`: `src-tauri/src/extensions/suggest.rs`, `suggest_tests.rs`, `src/extensions/SuggestionCard.tsx`.
+Branch `fix/T-221-old-extension-cards`, PR [#191](https://github.com/Oralino/Central-Hub/pull/191), merged as `dc7b215`. Commit: `0167074`. Files: `src-tauri/src/extensions/suggest.rs`, `suggest_tests.rs`, `src/extensions/SuggestionCard.tsx`.
 
 Phone: same commands and chat view, nothing separate to change.
 

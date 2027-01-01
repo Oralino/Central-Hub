@@ -1,8 +1,8 @@
 # T-209: Auto permission mode, the default for every chat
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2026-12-28 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-28 · **Closed:** 2026-12-29
 - **GitHub Issue:** -
 
 ## Summary
@@ -24,7 +24,7 @@ Without Full access, models ask for permission far too often, Gemini most of all
 - Rejected: a second model as Central's own checker (cost and delay on every command), and a list of dangerous commands (easy to get around).
 
 ## Changes
-Branch `feat/T-209-auto-permission-mode`, [PR #180](https://github.com/Oralino/Central-Hub/pull/180). Commits: `e26c0b0` feat: add Auto permission mode, `134da7c` fix: ask before cd home, named drives and wildcards.
+Branch `feat/T-209-auto-permission-mode`, [PR #180](https://github.com/Oralino/Central-Hub/pull/180), merged as `d20dba7`. Commits: `e26c0b0`, `134da7c`, `54d6162`, `b82a43f`, `607a5ef`.
 - `providers/`: `PermissionMode::Auto` and its flag or setting for each tool.
 - `approvals/safe.rs` (new): Central's list. `approvals/mod.rs`, `session.rs`: "Allow and switch to Auto", cards for Claude Code writers.
 - `chats/runs.rs`, `subagents/mod.rs`: Auto in chats, members follow the chat. `store/model.rs`: the Roster setting. `phone/policy.rs`.

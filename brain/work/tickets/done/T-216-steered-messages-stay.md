@@ -1,8 +1,8 @@
 # T-216: A steered message leaves the chat when the reply ends
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-31 · **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-31 · **Closed:** 2026-12-31
 - **GitHub Issue:** -
 
 ## Summary
@@ -23,7 +23,7 @@ This also brings back the steered messages of older chats. Codex saves a steer a
 **Phone:** the same reader and view, nothing to add.
 
 ## Changes
-Branch `fix/T-215-keep-model-and-steers` (with T-215): `src-tauri/src/chats/claude.rs`, `tests.rs`.
+Branch `fix/T-215-keep-model-and-steers` (with T-215 and T-217), PR [#186](https://github.com/Oralino/Central-Hub/pull/186), merged as `69062f1`. Commit: `dc8a885`. Files: `src-tauri/src/chats/claude.rs`, `tests.rs`.
 
 ## Verification
 - Dev app (same run as T-215): a message steered in during the first of three commands was followed, stayed in its place after the reply ended, after the next message, and after a reload.

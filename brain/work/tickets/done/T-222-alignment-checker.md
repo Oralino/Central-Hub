@@ -1,8 +1,8 @@
 # T-222: A checker that finds misaligned UI
 
 - **Type:** feature
-- **Status:** in progress
-- **Opened:** 2027-01-01, **Closed:** -
+- **Status:** done
+- **Opened:** 2027-01-01, **Closed:** 2027-01-01
 - **GitHub Issue:** -
 
 ## Summary
@@ -19,7 +19,7 @@ Only the owner noticed misaligned UI. Agents took screenshots that nobody had to
 Fixed on the way: on Windows, `cdp.mjs` crashed on exit every time (15 of 15 runs, also before this change), so its exit code was useless. It now ends by itself: 0 when it worked, 1 when a call or the `eval` code failed.
 
 ## Changes
-Branch `feat/T-222-alignment-checker`, in one pull request with [T-221](T-221-old-extension-cards.md) (owner, 2027-01-01). New: `scripts/cdp/align.mjs`, `tests/scripts/align.test.ts`. Changed: `scripts/cdp/cdp.mjs`, its README, `CLAUDE.md`, the UI review checklist.
+Branch `feat/T-222-alignment-checker`, PR [#191](https://github.com/Oralino/Central-Hub/pull/191) (with [T-221](T-221-old-extension-cards.md) to [T-225](T-225-align-extra-checks.md)), merged as `dc7b215`. Commits: `d7c6fa6`, `c148d3b`. New: `scripts/cdp/align.mjs`, `tests/scripts/align.test.ts`. Changed: `scripts/cdp/cdp.mjs`, its README, `CLAUDE.md`, the UI review checklist.
 
 ## Verification
 - Dev app, real window (1280 x 800), faults planted in Discover's list: a logo 2 px lower, a row 3 px down, a row 3 px to the right and text cut without dots were each found. A logo 0.6 px lower stayed quiet, and so did the list once they were undone.

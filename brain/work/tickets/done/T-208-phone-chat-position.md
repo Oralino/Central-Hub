@@ -1,8 +1,8 @@
 # T-208: The phone's chat jumps to the top, scrolls sideways and forgets the task list
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2026-12-28, **Closed:** -
+- **Status:** done
+- **Opened:** 2026-12-28, **Closed:** 2026-12-28
 - **GitHub Issue:** -
 
 ## Summary
@@ -33,7 +33,7 @@ The phone rebuilds the chat each time its tab is left, so everything kept only i
 - Rejected: keeping the chat alive in the background while another tab shows. It would keep drawing a streaming reply nobody sees.
 
 ## Changes
-Branch `feat/T-207-messages-stay-put`, together with T-207.
+Branch `feat/T-207-messages-stay-put`, together with T-207, PR [#179](https://github.com/Oralino/Central-Hub/pull/179), merged as `6fc0121`. Commits: `65f9831`, `9604d0c`.
 - `useFollowEnd.ts`, `ChatTasks.tsx`, `src/chats/tasksOpen.ts` (new), `ChatArtifacts.tsx` (`below`), `ChatTranscript.tsx`, `liveTranscript.ts`, `replyGroups.ts`, `PathChip.tsx`.
 - `onToggle` and `onToggleWork` are gone: the chat sees every click in the messages itself.
 
