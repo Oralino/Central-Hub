@@ -12,8 +12,10 @@ use std::thread::{self, JoinHandle};
 use serde_json::{Value, json};
 
 use super::Subagents;
+use super::ToolSets;
 use super::own_agents::{self, Asker};
 use super::parent::TOOLS;
+use crate::chats::moves;
 use crate::extensions::suggest;
 use crate::orchestrator::hub_mcp::{bearer_token, json_rpc_error, serve_json_rpc_streaming};
 
@@ -164,11 +166,12 @@ pub(crate) fn dispatch(
 
 const TEAM_INSTRUCTIONS: &str = "The user's team: other AI models (Claude, Gemini, GPT, local models) they set up in Central's Roster to work for you as writers, reviewers or QA. You lead. Do the work yourself unless a member clearly pays: each one starts without your context and adds its own cost. Good uses: an independent review of finished work, searches or test runs with long output you don't need to see, and separate parts that can be done at the same time. Not for small edits, files you have already read, or steps that depend on this conversation. One member per job is usually enough. What the user or their rules ask for comes first. When they name an agent of another tool, such as code-reviewer or qa-checker, start the nearest member here with that agent's instructions in the task. For a review, prefer a member from another provider than your own. Call hub_list_models first to see who is on the team, what each may do and how much quota each has — never pick one listed as unable to work. In git repos every writer works in its own isolated worktree; if a member fails or runs out of quota, hub_wait_subagent returns its handoff, worktree path, branch, changed files, and which members still have quota left so you can continue the work with continue_from on another member or finish it yourself. If the team's token budget runs out, follow what hub_wait_subagent says about the remaining work.";
 
-/// What the agent is told when it connects, for the tool sets (team, extensions) its reply has.
-fn instructions((team, extensions): (bool, bool)) -> String {
+/// What the agent is told when it connects, for the tool sets its reply has.
+fn instructions(has: ToolSets) -> String {
     [
-        team.then_some(TEAM_INSTRUCTIONS),
-        extensions.then_some(suggest::INSTRUCTIONS),
+        has.team.then_some(TEAM_INSTRUCTIONS),
+        has.extensions.then_some(suggest::INSTRUCTIONS),
+        has.branch.then(|| moves::instructions(has.own_folder)),
     ]
     .into_iter()
     .flatten()
@@ -176,24 +179,30 @@ fn instructions((team, extensions): (bool, bool)) -> String {
     .join("\n\n")
 }
 
-fn names_for((team, extensions): (bool, bool)) -> Vec<&'static str> {
+fn names_for(has: ToolSets) -> Vec<&'static str> {
     let mut names = Vec::new();
-    if team {
+    if has.team {
         names.extend(TOOLS);
     }
-    if extensions {
+    if has.extensions {
         names.extend(suggest::TOOLS);
+    }
+    if has.branch {
+        names.extend(moves::TOOLS);
     }
     names
 }
 
-fn tools_for((team, extensions): (bool, bool)) -> Vec<Value> {
+fn tools_for(has: ToolSets) -> Vec<Value> {
     let mut tools = Vec::new();
-    if team {
+    if has.team {
         tools.extend(tool_definitions().as_array().cloned().unwrap_or_default());
     }
-    if extensions {
+    if has.extensions {
         tools.extend(suggest::tool_definitions());
+    }
+    if has.branch {
+        tools.extend(moves::tool_definitions());
     }
     tools
 }

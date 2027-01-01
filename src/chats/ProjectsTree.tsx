@@ -5,7 +5,7 @@
 // T-050 adds row Archive / Delete actions (hover/focus `···` & right-click menu), a Delete
 // confirmation Dialog, and an Archived sidebar view to inspect and unarchive chats.
 // T-186 adds Rename to the same menus; the name is Central's own (`rename_chat`).
-import { refreshWorktrees, useWorktrees, worktreeFor } from "./worktrees";
+import { refreshWorktrees } from "./worktrees";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "./client";
 import { useRunningChatKeys } from "./liveRuns";
@@ -844,8 +844,6 @@ function ChatRow({
 }) {
   const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
   const deletable = canDeleteChat(chat.tool);
-  // T-101: a chat that works in its own worktree gets a small tag (not once it's removed).
-  const wt = worktreeFor(useWorktrees(), chat.folder);
   return (
     <li
       onContextMenu={(e) => {
@@ -870,11 +868,6 @@ function ChatRow({
         {chat.via && (
           <span className="min-w-0 flex-1 shrink-[4] basis-0 truncate text-[11px] text-text-muted">{chat.via}</span>
         )}
-        {wt && !wt.removed && (
-          <Badge icon="layers" title={`Works in its own worktree on ${wt.branch}`} className="shrink-0">
-            worktree
-          </Badge>
-        )}
         {blocked ? (
           <span className="ml-auto shrink-0" title="Waiting for you">
             <Badge tone="warning" dot="blocked">
@@ -887,6 +880,19 @@ function ChatRow({
               <StatusDot status="running" />
             </span>
           )
+        )}
+        {/* T-228: every chat has its own branch. */}
+        {chat.branch && (
+          <span
+            title={`Works on ${chat.branch}`}
+            className={`flex max-w-2/5 min-w-0 shrink-0 items-center gap-1 font-mono text-[11px] text-text-muted ${
+              blocked || running ? "" : "ml-auto"
+            }`}
+          >
+            <Icon name="branch" size={12} className="shrink-0" />
+            <span className="sr-only">Branch </span>
+            <span className="truncate">{chat.branch}</span>
+          </span>
         )}
       </button>
       <div className="pointer-events-none absolute right-0.5 flex items-center opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100">

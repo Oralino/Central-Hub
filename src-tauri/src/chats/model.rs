@@ -83,6 +83,8 @@ pub struct ChatIndex {
     pub archived_count: usize,
     /// `"tool:id"` keys of the chats the owner renamed (T-186).
     pub renamed: Vec<String>,
+    /// The git branch each chat folder is on now (T-228), by `ChatSummary::folder`.
+    pub branches: std::collections::HashMap<String, String>,
 }
 
 /// Archived chats list returned for the sidebar's Archived view (T-050).

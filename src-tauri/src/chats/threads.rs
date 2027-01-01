@@ -131,6 +131,20 @@ impl ThreadStore {
         out
     }
 
+    /// Keeps a switched chat's folder in step when it moves (T-228): the next model starts there.
+    /// Nothing to do for a chat that never switched. Called by `ChatsState::set_folder`.
+    pub fn set_folder(&self, tool: Tool, chat_id: &str, folder: &str) -> Result<(), String> {
+        let mut guard = self.lock();
+        let Some(idx) = find_thread_index(&guard, tool, chat_id) else {
+            return Ok(());
+        };
+        let mut next = guard.clone();
+        next[idx].folder = Some(folder.to_string());
+        self.save_vec(&next)?;
+        *guard = next;
+        Ok(())
+    }
+
     /// Removes the thread owning `(tool, chat_id)` when its chat(s) are deleted (T-050).
     pub fn remove_thread_for(&self, tool: Tool, chat_id: &str) -> Result<bool, String> {
         let mut guard = self.lock();

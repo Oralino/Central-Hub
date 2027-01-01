@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><title>Central: a separate branch for every chat (mockup, proposal)</title>
+<link rel="stylesheet" href="../brand/tokens.css">
+<style>
+@font-face{font-family:"Geist Variable";src:url("../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");font-weight:100 900}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:400 13px/20px "Geist Variable","Segoe UI",sans-serif;padding:28px;width:1160px}
+.mono{font:500 12px/18px "Geist Mono",Consolas,monospace}
+svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+h1{font-weight:600;font-size:17px;margin-bottom:4px}
+.lede{color:var(--text-secondary);margin-bottom:20px;max-width:860px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.panel{border:1px solid var(--line);border-radius:12px;padding:18px}
+.panel h2{font-weight:600;font-size:14px}
+.panel>p{color:var(--text-secondary);font-size:12px;line-height:18px;margin:2px 0 14px;min-height:36px}
+.box{background:var(--surface-card);border:1px solid var(--line-strong);border-radius:12px}
+.row{display:flex;align-items:center;gap:8px}
+.side{padding:8px}
+.proj{color:var(--text-muted);font-size:12px;padding:4px 8px}
+.chat{height:30px;padding:0 8px;border-radius:6px;color:var(--text-tertiary)}
+.chat.on{background:var(--surface-raised);color:var(--text)}
+.chat .t{white-space:nowrap}
+.chat .b{margin-left:auto;display:flex;align-items:center;gap:5px;color:var(--text-muted)}
+.chat .b svg{width:12px;height:12px}
+.logo{width:14px;height:14px}
+.run{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.menu{background:var(--surface-overlay);border:1px solid var(--line-strong);border-radius:12px;padding:5px;box-shadow:var(--shadow-overlay)}
+.find{height:28px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface-sunk);color:var(--text-muted);padding:3px 9px;margin:3px 3px 5px;font-size:12px}
+.mi{display:flex;align-items:center;gap:10px;padding:5px 9px;border-radius:6px}
+.mi.h{background:var(--surface-card)}
+.mi .x{flex:1;min-width:0}
+.mi small{display:block;font-size:11px;line-height:16px;color:var(--text-muted)}
+.mi>svg{color:var(--text-secondary)}
+.sep{height:1px;background:var(--line-strong);margin:5px 4px}
+.note{font-size:11px;color:var(--text-muted);padding:3px 9px}
+.comp{padding:8px 10px;margin-top:10px}
+.comp .top{border-bottom:1px solid var(--line);padding-bottom:8px;color:var(--text-secondary);gap:16px}
+.comp .ask{color:var(--text-muted);padding:10px 2px 6px}
+.sw{width:32px;height:18px;border-radius:9px;background:var(--primary);position:relative}
+.sw i{position:absolute;right:3px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--on-primary)}
+.dlg{padding:16px;background:var(--surface-overlay)}
+.dlg h3{font-size:14px;font-weight:600}
+.dlg p{font-size:12px;color:var(--text-secondary);margin:3px 0 12px}
+.fld{height:32px;border:1px solid var(--accent);border-radius:6px;background:var(--surface-sunk);padding:6px 10px;margin:4px 0 12px}
+.ck{width:16px;height:16px;border-radius:4px;background:var(--primary);color:var(--on-primary);display:grid;place-items:center;margin-top:2px}
+.ck svg{width:11px;height:11px;stroke-width:3}
+.opt{display:flex;gap:10px}
+.opt small{display:block;font-size:12px;line-height:17px;color:var(--text-muted)}
+.foot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.btn{height:30px;padding:5px 12px;border-radius:6px;font-weight:500}
+.btn.p{background:var(--primary);color:var(--on-primary)}
+.toast{display:flex;gap:9px;align-items:center;padding:9px 12px;margin-top:12px;background:var(--surface-overlay)}
+.toast svg{color:var(--success)}
+</style></head><body>
+<svg style="display:none"><defs>
+<symbol id="br" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 7.5v9M18 10.5c0 4-6 3-11 6"/></symbol>
+<symbol id="ok" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+<symbol id="pl" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="fo" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
+<symbol id="ch" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="mo" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+</defs></svg>
+<h1>A separate branch for every chat</h1>
+<div class="lede">Proposal, nothing is built yet. Changing the branch in one chat never changes it in another. Each branch that is in use gets its own folder, and the chat moves to that folder with its history.</div>
+<div class="grid">
+
+<section class="panel"><h2>1. Sidebar: each chat shows its own branch</h2>
+<p>The branch name replaces today's "worktree" tag. A chat working in the project folder itself shows that folder's branch.</p>
+<div class="box side">
+<div class="proj">my-app</div>
+<div class="row chat on"><img class="logo" src="../brand/providers/claude.svg" alt=""><span class="t">Fix the login page</span><span class="run"></span><span class="b mono"><svg><use href="#br"/></svg>fix/login</span></div>
+<div class="row chat"><img class="logo" src="../brand/providers/antigravity.svg" alt=""><span class="t">Add a dark theme</span><span class="run"></span><span class="b mono"><svg><use href="#br"/></svg>feat/dark-theme</span></div>
+<div class="row chat"><img class="logo" src="../brand/providers/claude.svg" alt=""><span class="t">Questions about the code</span><span class="b mono"><svg><use href="#br"/></svg>main</span></div>
+</div>
+<div class="box toast"><svg><use href="#ok"/></svg><span>This chat now works on <span class="mono">fix/login</span>. Other chats stay on their branches.</span></div>
+</section>
+
+<section class="panel"><h2>2. Branch menu in a chat you already have</h2>
+<p>Pick a branch and only this chat moves. You can see which chats use a branch before you pick it.</p>
+<div class="menu" style="width:350px">
+<div class="find">Find a branch</div>
+<div class="mi h"><div class="x"><span class="mono">fix/login</span><small>2 commits ahead of main, 3 uncommitted changes</small></div><svg><use href="#ok"/></svg></div>
+<div class="mi"><div class="x"><span class="mono">main</span><small>Default branch, in the project folder</small></div></div>
+<div class="mi"><div class="x"><span class="mono">feat/dark-theme</span><small>Used by "Add a dark theme": you would share its files</small></div></div>
+<div class="sep"></div>
+<div class="mi"><svg><use href="#pl"/></svg><div class="x">Create new branch…<small>For this chat only, from fix/login</small></div></div>
+<div class="mi"><svg><use href="#br"/></svg><div class="x">This branch<small>Create PR, merge, open folder, remove</small></div><svg><use href="#mo"/></svg></div>
+</div>
+</section>
+
+<section class="panel"><h2>3. Creating a branch when there are unsaved changes</h2>
+<p>The project folder may hold another chat's work, so Central asks instead of taking it along.</p>
+<div class="box dlg" style="width:400px">
+<h3>Create new branch</h3><p>Starts from main. Only this chat moves to it.</p>
+<span>Branch name</span><div class="fld mono">fix/login</div>
+<div class="opt"><span class="ck"><svg><use href="#ok"/></svg></span><div>Bring the 3 uncommitted changes<small>Off: they stay in the project folder.</small></div></div>
+<div class="foot"><span class="btn">Cancel</span><span class="btn p">Create branch</span></div>
+</div>
+</section>
+
+<section class="panel"><h2>4. New chat: its own branch from the start</h2>
+<p>Today's Worktree switch, renamed and on by default in git projects. Central remembers your choice for each project.</p>
+<div class="menu" style="width:350px">
+<div class="find">Find a branch</div>
+<div class="note">Start the new branch from</div>
+<div class="mi h"><div class="x"><span class="mono">main</span><small>Default branch</small></div><svg><use href="#ok"/></svg></div>
+<div class="mi"><div class="x"><span class="mono">feat/dark-theme</span><small>1 commit ahead of main</small></div></div>
+<div class="sep"></div>
+<div class="mi"><svg><use href="#br"/></svg><div class="x">Own branch<small>Off: this chat works in the project folder</small></div><span class="sw"><i></i></span></div>
+</div>
+<div class="box comp"><div class="row top"><span class="row"><svg><use href="#fo"/></svg>my-app</span><span class="row"><svg><use href="#br"/></svg><span class="mono">new branch from main</span><svg style="width:12px"><use href="#ch"/></svg></span></div><div class="ask">Ask anything</div></div>
+</section>
+</div></body></html>

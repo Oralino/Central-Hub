@@ -53,8 +53,7 @@ import { FollowUpList } from "./FollowUpList";
 import { FolderPicker, fitEffort, useNewChatPicks } from "./NewChatControls";
 import { matchModel } from "../chats/modelMatch";
 import { ChatFolderMenu } from "./ChatFolderMenu";
-import { BranchPicker } from "./BranchPicker";
-import { WorktreeMenu } from "./WorktreeMenu";
+import { BranchPicker, folderNote } from "./BranchPicker";
 import { refreshWorktrees, useWorktrees, worktreeFor } from "../chats/worktrees";
 import { FitRow } from "./composer/ToolbarRow";
 import { BOTTOM_ROW, TOP_ROW } from "./composer/fitRow";
@@ -114,6 +113,11 @@ import { JumpToLatest, WorkViewSwitch } from "./chat/ChatViewControls";
 import { QueuedMessage, TimedOutLines } from "./chat/ChatWaits";
 import { PermissionPicker } from "./chat/PermissionPicker";
 import { useFollowEnd } from "./chat/useFollowEnd";
+
+/** What a new chat starts on until the owner picks: the project folder, on the branch it is on. */
+const NO_CHOICE = { own: false, branch: null };
+/** A chat whose own folder was removed (T-101) goes on once it has a branch again (T-228). */
+const FOLDER_GONE = "This chat's folder was removed. Pick a branch for it to go on, or start a new chat.";
 
 /** The model leading a chat: its provider or local source, and its name. */
 export interface ChatLead {
@@ -242,20 +246,26 @@ export default function ChatView({
   const setNewPicks = newChat.setPicks;
   const live = useLiveChat(chat ?? pendingKey);
   const running = live.run !== null;
-  // T-101: the chat's worktree (if it runs in one), the new chat's Worktree choice, and the
+  // T-101, T-228: the chat's worktree (if it runs in one), what a new chat starts on, and the
   // next-message suggestion shown in the empty box after a clean reply.
   const worktrees = useWorktrees();
   const chatWt = chat ? worktreeFor(worktrees, chat.folder) : null;
-  const [wtChoice, setWtChoice] = useState<{ on: boolean; base: string | null }>({ on: false, base: null });
+  const [branchChoice, setBranchChoice] = useState<{ own: boolean; branch: string | null }>(NO_CHOICE);
   const [wtBusy, setWtBusy] = useState(false);
   const wtBusyRef = useRef(false);
+  // Chats being moved to another branch now: each blocks only its own messages.
+  const movingRef = useRef(new Set<string>());
+  // Set when /clear changes the new chat's folder: the branch to stay on.
+  const keepBranchRef = useRef<{ own: boolean; branch: string | null } | null>(null);
   const newFolderRef = useRef(newChat.picks.folder);
   newFolderRef.current = newChat.picks.folder;
   // A worktree made for this new chat whose first send didn't go through yet (T-101).
-  const wtReadyRef = useRef<{ repo: string; base: string; path: string } | null>(null);
+  const wtReadyRef = useRef<{ repo: string; base: string; own: boolean; path: string } | null>(null);
   useEffect(() => {
     wtReadyRef.current = null;
-    setWtChoice({ on: false, base: null });
+    const kept = keepBranchRef.current;
+    keepBranchRef.current = null;
+    setBranchChoice(kept ?? NO_CHOICE);
   }, [newChat.picks.folder]);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -724,7 +734,8 @@ export default function ChatView({
     }
   };
 
-  const folderName = chat?.folder?.split("\\").filter(Boolean).pop();
+  // The project a chat in its own worktree belongs to (T-228); the folder itself shows beside it.
+  const folderName = (chatWt?.repo ?? chat?.folder)?.split(/[\\/]/).filter(Boolean).pop();
   const toolName = chat ? TOOL_NAME[chat.tool] : "";
 
   /**
@@ -1007,7 +1018,9 @@ ${d}`
   const send = async (how: "steer" | "queue" = "steer", endWorkers = false) => {
     if (!chat || !draft.trim()) return;
     setSuggestion(null);
-    if (chatWt?.removed) return setNote("This chat's worktree was removed, so it can't continue. Start a new chat.");
+    if (chatWt?.removed) return setNote(FOLDER_GONE);
+    if (currentChatKey && movingRef.current.has(currentChatKey))
+      return setNote("This chat is moving to another branch. Send it in a moment.");
     if (composer.interceptSend()) return;
     if (running) return sendWhileRunning(how);
     if (waitingHere) return setNote("A message is already waiting for the model to load.");
@@ -1059,7 +1072,7 @@ ${d}`
   const retryBlocked: string | null = running
     ? "The agent is still replying. Retry once it has finished."
     : chatWt?.removed
-      ? "This chat's worktree was removed, so it can't continue. Start a new chat."
+      ? FOLDER_GONE
       : pendingSwitch
         ? "Finish or cancel the model switch first."
         : waitingHere
@@ -1086,7 +1099,7 @@ ${d}`
    * reply while it runs (queued when the tool can't take a steer), sent normally after it ends. */
   const answerQuestion = async (text: string) => {
     if (!chat || !currentChatKey) throw "This chat isn't open any more.";
-    if (chatWt?.removed) throw "This chat's worktree was removed, so it can't continue. Start a new chat.";
+    if (chatWt?.removed) throw FOLDER_GONE;
     if (running) {
       if (canSteer) await steerOrQueue(text);
       else queueFollowUp(currentChatKey, text);
@@ -1156,48 +1169,52 @@ ${d}`
     const { source, engine } = newChat;
     const local = source && engine ? { source: source.id, engine } : null;
     const pcLocal = source && ON_THIS_PC.includes(source.id) ? { source: source.id, model: picks.model } : null;
-    // T-101: with Worktree on, the chat starts in a new worktree on its own branch.
+    // T-228: a new chat works in the project folder, unless the owner picked another branch for it
+    // or asked for a new one. Its model can still take a branch of its own later.
     let folder = picks.folder;
-    if (wtChoice.on && picks.folder && engine !== "plain") {
+    const { own, branch: picked } = branchChoice;
+    if (picks.folder && engine !== "plain" && (own || picked)) {
       wtBusyRef.current = true;
       setWtBusy(true);
       try {
-        const base = wtChoice.base ?? (await api.listBranches(picks.folder)).current;
-        if (newFolderRef.current !== picks.folder) return;
-        if (!base) throw "This folder isn't on a branch. Open the branch button and pick the branch to start from.";
+        const project = picks.folder;
+        const list = await api.listBranches(project);
+        if (newFolderRef.current !== project) return;
+        const branch = picked ?? list.current ?? list.base;
         const ready = wtReadyRef.current;
-        if (ready?.repo === picks.folder && ready.base === base) {
-          // Made on an earlier Enter whose send didn't go through: reuse only when repo and base match.
+        if (!list.isRepo || !list.hasCommits || !branch) {
+          // No git, or nothing to branch from yet: the folder itself.
+        } else if (ready?.repo === project && ready.base === branch && ready.own === own) {
+          // Made on an earlier Enter whose send didn't go through.
           folder = ready.path;
-        } else {
-          setNote("Setting up the worktree…");
-          const r = await api.createChatWorktree(picks.folder, base, draft);
+        } else if (own) {
+          setNote("Making this chat's own branch…");
+          const made = await api.createChatWorktree(project, branch, draft);
           void refreshWorktrees();
-          if (newFolderRef.current !== picks.folder) return;
-          folder = r.worktree.path;
-          wtReadyRef.current = { repo: picks.folder, base, path: r.worktree.path };
-          const copied = r.copied.length
-            ? `, copied ${r.copied.length === 1 ? r.copied[0] : `${r.copied.length} files`}`
-            : "";
-          const skipped = r.skipped ? ` (${r.skipped} listed files skipped: over the copy limit)` : "";
-          const warn = r.copyWarning ? ` (warning: ${r.copyWarning})` : "";
+          if (newFolderRef.current !== project) return;
+          folder = made.worktree.path;
+          wtReadyRef.current = { repo: project, base: branch, own, path: folder };
+          const note = folderNote(made);
           setNote(null);
           // A toast, not the note: the view moves to the new chat, which starts with no note.
-          toast.show(
-            r.setup && !r.setup.ok
-              ? {
-                  tone: "danger",
-                  message: `Worktree ready on ${r.worktree.branch}${copied}${skipped}${warn}, but the setup command failed: ${r.setup.tail.slice(-300)}`,
-                }
-              : {
-                  tone: r.copyWarning ? "danger" : "success",
-                  message: `Worktree ready on ${r.worktree.branch}${copied}${skipped}${warn}${r.setup ? `, ran ${r.setup.command} (${r.setup.seconds} s)` : ""}`,
-                },
-          );
+          toast.show({
+            tone: note.failed ? "danger" : "success",
+            message: `This chat works on its own branch, ${made.worktree.branch}.${note.text}`,
+          });
+        } else if (branch !== list.current) {
+          setNote(`Opening ${branch}…`);
+          const to = await api.openChatBranch(project, branch);
+          void refreshWorktrees();
+          if (newFolderRef.current !== project) return;
+          folder = to.folder;
+          wtReadyRef.current = { repo: project, base: branch, own, path: folder };
+          setNote(null);
+          const note = folderNote(to.created);
+          if (note.text) toast.show({ tone: note.failed ? "danger" : "success", message: note.text.trim() });
         }
       } catch (e) {
         setNote(
-          `Couldn't set up the worktree: ${typeof e === "string" ? e : e instanceof Error ? e.message : "unknown error"}`,
+          `Couldn't set up the branch: ${typeof e === "string" ? e : e instanceof Error ? e.message : "unknown error"}`,
         );
         return;
       } finally {
@@ -1208,9 +1225,9 @@ ${d}`
     await sendChecked(
       pcLocal,
       (text) => {
-        // The chat really starts now: only from here may the Worktree choice reset (T-101).
+        // The chat really starts now: only from here may the picked branch reset (T-101).
         wtReadyRef.current = null;
-        setWtChoice({ on: false, base: null });
+        setBranchChoice(NO_CHOICE);
         const key = startNewChat(
           picks.tool,
           picks.model,
@@ -1388,7 +1405,7 @@ ${d}`
   };
 
   // A chat whose worktree was removed is read-only (T-101).
-  const readOnlyReason = chatWt?.removed ? "This chat's worktree was removed, so it can't continue." : null;
+  const readOnlyReason = chatWt?.removed ? FOLDER_GONE : null;
 
   const onChatContextRef = useRef(onChatContextChange);
   onChatContextRef.current = onChatContextChange;
@@ -1450,7 +1467,7 @@ ${d}`
           blocked: running
             ? "Wait for the reply to finish, then try again."
             : chatWt?.removed
-              ? "This chat's worktree was removed, so it can't continue."
+              ? FOLDER_GONE
               : !contextInfo?.canCompact
                 ? "This chat can't be compacted from here."
                 : null,
@@ -1460,7 +1477,7 @@ ${d}`
           blocked: running
             ? "Wait for the reply to finish, then try again."
             : chatWt?.removed
-              ? "This chat's worktree was removed, so it can't continue."
+              ? FOLDER_GONE
               : !contextInfo?.canReset
                 ? "This chat can't be carried over from here."
                 : null,
@@ -2063,25 +2080,26 @@ ${d}`
                       {chat.folder && (
                         <ChatFolderMenu
                           folder={chatWt?.repo ?? chat.folder}
-                          label={
-                            chatWt ? "Worktree of" : chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"
-                          }
+                          label={chatWt ? "Project" : chat.tool === "hub" && !pendingSwitch ? "Filed under" : "Runs in"}
                         />
                       )}
                       {/* Only where the chat really runs in the folder: a Hub chat is just filed under it, and
                       switching its branch would change files the chat never touches. */}
-                      {chat.folder &&
-                        (pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") &&
-                        (chatWt ? (
-                          <WorktreeMenu
-                            key={chatWt.path}
-                            worktree={chatWt}
-                            disabled={running || workers > 0}
-                            refreshKey={live.doneCount}
-                          />
-                        ) : (
-                          <BranchPicker folder={chat.folder} disabled={running} refreshKey={live.doneCount} />
-                        ))}
+                      {chat.folder && (pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
+                        <BranchPicker
+                          key={currentChatKey}
+                          folder={chat.folder}
+                          chat={chat}
+                          worktree={chatWt}
+                          disabled={running || workers > 0}
+                          refreshKey={live.doneCount}
+                          onMoving={(moving) => {
+                            const key = chatKey(chat);
+                            if (moving) movingRef.current.add(key);
+                            else movingRef.current.delete(key);
+                          }}
+                        />
+                      )}
                       {/* A Hub chat is plain text, so there is nothing to permit (T-035). */}
                       {(pendingSwitch ? pendingEngine !== "plain" : chat.tool !== "hub") && (
                         <PermissionPicker
@@ -2102,23 +2120,16 @@ ${d}`
                           newChat.setPicks((p) => ({ ...p, folder: f }));
                         }}
                       />
-                      {newChat.picks.folder && (
+                      {/* Plain chat never touches the folder's files, so it has no branch. */}
+                      {newChat.picks.folder && newChat.engine !== "plain" && (
                         <BranchPicker
                           folder={newChat.picks.folder}
                           disabled={running || wtBusy}
-                          worktree={
-                            newChat.engine === "plain"
-                              ? undefined
-                              : {
-                                  on: wtChoice.on,
-                                  base: wtChoice.base,
-                                  onToggle: () => setWtChoice((c) => ({ ...c, on: !c.on })),
-                                  onBase: (b) => {
-                                    if (wtReadyRef.current && wtReadyRef.current.base !== b) wtReadyRef.current = null;
-                                    setWtChoice({ on: true, base: b });
-                                  },
-                                }
-                          }
+                          newChat={{
+                            ...branchChoice,
+                            onOwn: (own) => setBranchChoice((c) => ({ ...c, own })),
+                            onBranch: (branch) => setBranchChoice((c) => ({ ...c, branch })),
+                          }}
                         />
                       )}
                       {/* Plain chat has no tools, so nothing to permit (T-033). */}
@@ -2191,7 +2202,7 @@ ${d}`
                       ghost
                         ? ""
                         : chatWt?.removed
-                          ? "This chat's worktree was removed, so it can't continue"
+                          ? "Pick a branch for this chat to go on"
                           : asked
                             ? "Waiting for your answer…"
                             : chat && running
@@ -2413,9 +2424,14 @@ ${d}`
                     // Stay in an empty chat window with the same folder and model, so the next
                     // message starts a new conversation here.
                     const model = activeModel;
+                    // Same branch too (T-228): a new one would leave the open changes behind.
+                    const folder = chatWt?.repo ?? chat.folder ?? newChat.picks.folder;
+                    const stay = { own: false, branch: chatWt?.branch ?? null };
+                    if (folder !== newChat.picks.folder) keepBranchRef.current = stay;
+                    setBranchChoice(stay);
                     newChat.setPicks((p) => ({
                       ...p,
-                      folder: chat.folder ?? p.folder,
+                      folder,
                       ...(chat.tool === "claudeCode" && !activeSource && model ? { tool: chat.tool, model } : {}),
                     }));
                     onCleared?.();

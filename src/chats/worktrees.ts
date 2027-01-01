@@ -6,6 +6,7 @@ import type { ChatWorktree } from "./api";
 
 let list: ChatWorktree[] = [];
 let loaded = false;
+let following = false;
 const listeners = new Set<() => void>();
 
 const key = (p: string) => p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
@@ -25,6 +26,11 @@ export function refreshWorktrees(): Promise<void> {
 function subscribe(f: () => void) {
   listeners.add(f);
   if (!loaded) void refreshWorktrees();
+  if (!following) {
+    following = true;
+    // An agent can give its chat a new folder in the middle of a reply (T-228).
+    void api.onChatMoved(() => void refreshWorktrees()).catch(() => (following = false));
+  }
   return () => listeners.delete(f);
 }
 

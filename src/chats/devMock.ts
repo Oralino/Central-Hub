@@ -12,6 +12,7 @@ import type {
   WorktreeStatus,
   ArchiveResult,
   ArchivedChats,
+  BranchFolder,
   BranchInfo,
   BranchList,
   ChatChanges,
@@ -1059,21 +1060,54 @@ const mockRepo = {
   current: "fix/T-095-wrap-long-message-lines",
   dirty: ["M src/components/ChatView.tsx", "M src/styles.css", "?? brain/work/tickets/T-096.md"],
   branches: [
-    { name: "fix/T-095-wrap-long-message-lines", relation: "ahead", ahead: 2, lockedBy: null },
-    { name: "main", relation: "base", ahead: 0, lockedBy: null },
-    { name: "feat/T-089-part-5-charts", relation: "merged", ahead: 0, lockedBy: null },
-    { name: "feat/T-096-branch-picker", relation: "ahead", ahead: 1, lockedBy: null },
-    { name: "hub/job-142", relation: "ahead", ahead: 6, lockedBy: "job-142" },
+    {
+      name: "fix/T-095-wrap-long-message-lines",
+      relation: "ahead",
+      ahead: 2,
+      lockedBy: null,
+      inProject: false,
+      inWorktree: false,
+      usedBy: [],
+    },
+    { name: "main", relation: "base", ahead: 0, lockedBy: null, inProject: false, inWorktree: false, usedBy: [] },
+    {
+      name: "feat/T-089-part-5-charts",
+      relation: "merged",
+      ahead: 0,
+      lockedBy: null,
+      inProject: false,
+      inWorktree: false,
+      usedBy: [],
+    },
+    {
+      name: "feat/T-096-branch-picker",
+      relation: "ahead",
+      ahead: 1,
+      lockedBy: null,
+      inProject: false,
+      inWorktree: false,
+      usedBy: [],
+    },
+    {
+      name: "hub/job-142",
+      relation: "ahead",
+      ahead: 6,
+      lockedBy: "job-142",
+      inProject: false,
+      inWorktree: false,
+      usedBy: [],
+    },
   ] as Omit<BranchInfo, "current">[],
 };
 const mockBranchList = (folder: string): BranchList =>
   folder.toLowerCase().includes("notes")
-    ? { isRepo: false, current: null, base: null, branches: [], dirtyCount: 0, dirtyFiles: [] }
+    ? { isRepo: false, current: null, base: null, branches: [], hasCommits: false, dirtyCount: 0, dirtyFiles: [] }
     : {
         isRepo: true,
         current: mockRepo.current,
         base: "main",
         branches: mockRepo.branches.map((b) => ({ ...b, current: b.name === mockRepo.current })),
+        hasCommits: true,
         dirtyCount: mockRepo.dirty.length,
         dirtyFiles: mockRepo.dirty.slice(0, 8),
       };
@@ -1084,13 +1118,6 @@ export const switchBranch = (folder: string, branch: string, stash: boolean): Pr
   mockRepo.current = branch;
   return pause({ list: mockBranchList(folder), stashed });
 };
-export const createBranch = (folder: string, name: string): Promise<BranchList> => {
-  if (mockRepo.branches.some((b) => b.name === name)) return Promise.reject(`A branch named "${name}" already exists.`);
-  mockRepo.branches.unshift({ name, relation: "same", ahead: 0, lockedBy: null });
-  mockRepo.current = name;
-  return pause(mockBranchList(folder));
-};
-
 // ---- Chat worktrees and suggestions (T-101) ----
 const mockWorktrees: ChatWorktree[] = [];
 const mockSetup: Record<string, string> = {};
@@ -1124,6 +1151,51 @@ export const createChatWorktree = (folder: string, base: string, title: string):
     copyWarning: null,
     setup: command ? { command, ok: true, seconds: 38, tail: "" } : null,
   });
+};
+type Moved = { tool: ChatTool; id: string; folder: string };
+const movedListeners = new Set<(moved: Moved) => void>();
+export const onChatMoved = (handler: (moved: Moved) => void) => {
+  movedListeners.add(handler);
+  return Promise.resolve(() => void movedListeners.delete(handler));
+};
+const mockFolder = (project: string, branch: string): BranchFolder => {
+  const slug = branch.replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+  const folder = `C:\\Users\\you\\AppData\\Roaming\\com.oralino.centralhub\\worktrees\\chats\\${slug}`;
+  if (!mockWorktrees.some((w) => w.path === folder))
+    mockWorktrees.push({
+      path: folder,
+      repo: project,
+      branch,
+      base: "main",
+      createdMs: Date.now(),
+      pr: null,
+      removed: false,
+      branchDeleted: false,
+      note: null,
+    });
+  return { folder, branch, created: null, brought: 0 };
+};
+export const openChatBranch = (folder: string, branch: string) => pause(mockFolder(folder, branch));
+export const moveChatToBranch = (tool: ChatTool, id: string, branch: string) => {
+  const to =
+    branch === mockRepo.current
+      ? { folder: "C:\\Code\\acme-shop", branch, created: null, brought: 0 }
+      : mockFolder("C:\\Code\\acme-shop", branch);
+  movedListeners.forEach((f) => f({ tool, id, folder: to.folder }));
+  return pause(to);
+};
+export const createChatBranch = (tool: ChatTool, id: string, name: string, _bring: boolean) => {
+  if (mockRepo.branches.some((b) => b.name === name)) return Promise.reject(`A branch named "${name}" already exists.`);
+  mockRepo.branches.unshift({
+    name,
+    relation: "same",
+    ahead: 0,
+    lockedBy: null,
+    inProject: false,
+    inWorktree: true,
+    usedBy: [],
+  });
+  return moveChatToBranch(tool, id, name);
 };
 const findWt = (path: string) => mockWorktrees.find((w) => w.path === path);
 const mockSizeMeasured = new Set<string>();

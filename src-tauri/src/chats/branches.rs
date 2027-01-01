@@ -1,7 +1,8 @@
-//! The branch picker in the chat box (T-096): list a folder's local branches, switch to one,
-//! create one. These are the only commands here that change the owner's repository, so they are
-//! deliberately small and never destructive: `git switch` without `--force` or
-//! `--discard-changes`, `git switch -c`, and `git stash` (which keeps everything). Nothing here
+//! The branch picker in the chat box (T-096): list a folder's local branches, and switch the
+//! project folder itself to one. Picking a branch for one chat is not done here: that moves the
+//! chat to the branch's own folder (`moves.rs`, T-228). What changes the owner's repository here
+//! is deliberately small and never destructive: `git switch` without `--force` or
+//! `--discard-changes`, and `git stash` (which keeps everything). Nothing here
 //! deletes a branch, resets, or touches a remote.
 //!
 //! The folder comes from the page (like `artifacts::repo_url`); it must be an existing directory
@@ -13,7 +14,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
+use tauri::State;
 
+use super::ChatsState;
+use super::runs::ChatRuns;
+use super::worktrees::{Place, WorktreeStore, place_of};
 use crate::workspace::git::run_git_with_timeout;
 
 /// Longest a read may wait for git.
@@ -54,9 +59,18 @@ pub struct BranchInfo {
     pub relation: Relation,
     /// Commits ahead of the default branch (for `Ahead`).
     pub ahead: u32,
-    /// The other worktree this branch is checked out in (a job's, say). Git refuses to check it
-    /// out here, so it can't be picked.
+    /// The other worktree this branch is checked out in (a job's, say), when a chat can't join
+    /// it there. Git refuses to check it out twice, so it can't be picked.
     pub locked_by: Option<String>,
+    /// True when it is the branch the project folder is on, seen from a chat elsewhere (T-228).
+    pub in_project: bool,
+    /// Titles of other chats working on it in their own folder (T-228): picking it shares that.
+    pub used_by: Vec<String>,
+    /// True when it is checked out in a chat's own folder, whether or not a chat is there now.
+    pub in_worktree: bool,
+    /// The folder behind `locked_by`, for `for_chats`.
+    #[serde(skip)]
+    pub held_in: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -69,6 +83,8 @@ pub struct BranchList {
     /// The default branch the notes compare against.
     pub base: Option<String>,
     pub branches: Vec<BranchInfo>,
+    /// False before the first commit: there is nothing to start a branch from.
+    pub has_commits: bool,
     /// Uncommitted files, counting untracked ones.
     pub dirty_count: u32,
     /// The first few, as `M path` lines, for the confirm dialog.
@@ -89,6 +105,7 @@ fn not_a_repo() -> BranchList {
         current: None,
         base: None,
         branches: Vec::new(),
+        has_commits: false,
         dirty_count: 0,
         dirty_files: Vec::new(),
     }
@@ -205,7 +222,7 @@ pub(crate) fn unfinished_operation(dir: &Path) -> Option<&'static str> {
 
 /// True when some local branch contains HEAD. Switching away from a commit no branch contains
 /// would leave it reachable only through the reflog. An unborn HEAD counts as contained.
-fn head_is_on_a_branch(dir: &Path) -> bool {
+pub(crate) fn head_is_on_a_branch(dir: &Path) -> bool {
     run_git_with_timeout(
         dir,
         [
@@ -219,6 +236,75 @@ fn head_is_on_a_branch(dir: &Path) -> bool {
     )
     .map(|o| !o.success() || !o.stdout.trim().is_empty())
     .unwrap_or(true)
+}
+
+/// Stashes everything uncommitted in `dir`, untracked files too, and returns the entry's commit id;
+/// `None` when nothing was saved. Called by `switch_to` and `move_changes`, under `WRITE_LOCK`.
+fn stash_all(dir: &Path, message: &str) -> Result<Option<String>, String> {
+    let before = stash_tip(dir);
+    let pushed = run_git_with_timeout(
+        dir,
+        ["stash", "push", "--include-untracked", "-m", message],
+        WRITE_WAIT,
+    );
+    // Judge by the stash itself, not the exit code: a timeout can come after the entry
+    // exists, and a push that saved nothing (a submodule-only change) still exits 0.
+    let after = stash_tip(dir);
+    let saved = after.filter(|a| Some(a) != before.as_ref());
+    match pushed {
+        Ok(o) if o.success() => Ok(saved),
+        Ok(o) => Err(format!(
+            "Couldn't stash your changes: {}.{}",
+            o.combined_error(),
+            if saved.is_some() {
+                " Some of them may be in `git stash`; check the folder."
+            } else {
+                ""
+            }
+        )),
+        Err(e) => Err(if saved.is_some() {
+            format!("{e}. Your changes are in `git stash`; check the folder before going on.")
+        } else {
+            e
+        }),
+    }
+}
+
+/// Moves the uncommitted changes of `from` to `to`, a clean worktree of the same repo on the same
+/// commit, and returns how many files. Through `git stash`, which both folders share: should
+/// anything fail, the changes go back to `from` or stay in the stash, and the error says which.
+/// Called by `worktrees::new_branch`.
+pub(crate) fn move_changes(from: &Path, to: &Path) -> Result<usize, String> {
+    let _one_at_a_time = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let n = dirty_status(from)?.len();
+    if n == 0 {
+        return Ok(0);
+    }
+    let Some(id) = stash_all(from, "Central: moving changes to a new branch")? else {
+        return Ok(0);
+    };
+    let applied = run_git_with_timeout(to, ["stash", "apply", "--index", id.as_str()], WRITE_WAIT);
+    match applied {
+        Ok(o) if o.success() => {
+            drop_stash(from, &id);
+            Ok(n)
+        }
+        failed => {
+            let why = match failed {
+                Ok(o) => o.combined_error(),
+                Err(e) => e,
+            };
+            Err(if pop_stash(from, &id) {
+                format!(
+                    "Couldn't bring the uncommitted changes: {why}. They are still where they were."
+                )
+            } else {
+                format!(
+                    "Couldn't bring the uncommitted changes: {why}. They are safe in `git stash`."
+                )
+            })
+        }
+    }
 }
 
 /// The commit id of the newest stash entry, if there is one.
@@ -237,29 +323,37 @@ fn stash_tip(dir: &Path) -> Option<String> {
 /// Puts back exactly the stash entry with this commit id (not whatever is on top: another
 /// process may have pushed one since). False when it could not be found or applied.
 fn pop_stash(dir: &Path, id: &str) -> bool {
-    let Some(list) = run_git_with_timeout(dir, ["stash", "list", "--format=%H"], READ_WAIT)
-        .ok()
-        .filter(|o| o.success())
-    else {
-        return false;
-    };
-    let Some(index) = list.stdout.lines().position(|l| l.trim() == id) else {
-        return false;
-    };
-    let entry = format!("stash@{{{index}}}");
-    run_git_with_timeout(dir, ["stash", "pop", entry.as_str()], WRITE_WAIT)
-        .map(|o| o.success())
-        .unwrap_or(false)
+    stash_entry(dir, id).is_some_and(|entry| {
+        run_git_with_timeout(dir, ["stash", "pop", entry.as_str()], WRITE_WAIT)
+            .map(|o| o.success())
+            .unwrap_or(false)
+    })
 }
 
-fn current_of(dir: &Path) -> Option<String> {
+/// Drops exactly this stash entry. Left behind when that fails: an extra copy does no harm.
+fn drop_stash(dir: &Path, id: &str) {
+    if let Some(entry) = stash_entry(dir, id) {
+        let _ = run_git_with_timeout(dir, ["stash", "drop", entry.as_str()], READ_WAIT);
+    }
+}
+
+/// The `stash@{n}` name this commit id has right now.
+fn stash_entry(dir: &Path, id: &str) -> Option<String> {
+    let list = run_git_with_timeout(dir, ["stash", "list", "--format=%H"], READ_WAIT)
+        .ok()
+        .filter(|o| o.success())?;
+    let index = list.stdout.lines().position(|l| l.trim() == id)?;
+    Some(format!("stash@{{{index}}}"))
+}
+
+pub(crate) fn current_of(dir: &Path) -> Option<String> {
     let out = run_git_with_timeout(dir, ["branch", "--show-current"], READ_WAIT).ok()?;
     let name = out.stdout.trim();
     (out.success() && !name.is_empty()).then(|| name.to_string())
 }
 
 /// The default branch: what `origin/HEAD` points at, else `main` or `master`, when it exists here.
-fn base_of(dir: &Path) -> Option<String> {
+pub(crate) fn base_of(dir: &Path) -> Option<String> {
     let from_origin = run_git_with_timeout(
         dir,
         ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
@@ -274,8 +368,8 @@ fn base_of(dir: &Path) -> Option<String> {
         .find(|name| branch_exists(dir, name))
 }
 
-/// Branch to the other worktree it is checked out in, from `git worktree list --porcelain`.
-fn locked_branches(dir: &Path) -> Vec<(String, String)> {
+/// Branch, the other worktree it is checked out in and that folder's own name, from `git worktree list --porcelain`.
+fn locked_branches(dir: &Path) -> Vec<(String, String, String)> {
     let here = run_git_with_timeout(dir, ["rev-parse", "--show-toplevel"], READ_WAIT)
         .ok()
         .filter(|o| o.success())
@@ -307,7 +401,7 @@ fn locked_branches(dir: &Path) -> Vec<(String, String)> {
                 .next()
                 .unwrap_or(&path)
                 .to_string();
-            out.push((branch, label));
+            out.push((branch, path, label));
         }
     }
     out
@@ -394,15 +488,17 @@ pub fn list_of(folder: &str) -> BranchList {
                 }
                 _ => (Relation::Unknown, 0),
             };
+            let lock = locks.iter().find(|(b, _, _)| b == name);
             BranchInfo {
                 name: name.clone(),
                 current: current.as_deref() == Some(name.as_str()),
                 relation,
                 ahead,
-                locked_by: locks
-                    .iter()
-                    .find(|(b, _)| b == name)
-                    .map(|(_, w)| w.clone()),
+                locked_by: lock.map(|(_, _, label)| label.clone()),
+                in_project: false,
+                in_worktree: false,
+                used_by: Vec::new(),
+                held_in: lock.map(|(_, path, _)| path.clone()),
             }
         })
         .collect();
@@ -418,6 +514,10 @@ pub fn list_of(folder: &str) -> BranchList {
                 relation: Relation::Unknown,
                 ahead: 0,
                 locked_by: None,
+                in_project: false,
+                in_worktree: false,
+                used_by: Vec::new(),
+                held_in: None,
             },
         );
     }
@@ -427,6 +527,7 @@ pub fn list_of(folder: &str) -> BranchList {
         current,
         base,
         branches,
+        has_commits: !rows.is_empty(),
         dirty_count: dirty.len() as u32,
         dirty_files: dirty.into_iter().take(MAX_DIRTY_LISTED).collect(),
     }
@@ -453,51 +554,11 @@ pub fn switch_to(folder: &str, branch: &str, stash: bool) -> Result<SwitchResult
     let _one_at_a_time = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dirty = dirty_status(&dir)?;
     // The stash entry this call created, by commit id; none when nothing was saved.
-    let mut saved: Option<String> = None;
-    if stash && !dirty.is_empty() {
-        let before = stash_tip(&dir);
-        let message = format!("Central: before switching to {branch}");
-        let pushed = run_git_with_timeout(
-            &dir,
-            [
-                "stash",
-                "push",
-                "--include-untracked",
-                "-m",
-                message.as_str(),
-            ],
-            WRITE_WAIT,
-        );
-        // Judge by the stash itself, not the exit code: a timeout can come after the entry
-        // exists, and a push that saved nothing (a submodule-only change) still exits 0.
-        let after = stash_tip(&dir);
-        if after.is_some() && after != before {
-            saved = after;
-        }
-        match pushed {
-            Ok(o) if o.success() => {}
-            Ok(o) => {
-                return Err(format!(
-                    "Couldn't stash your changes: {}.{}",
-                    o.combined_error(),
-                    if saved.is_some() {
-                        " Some of them may be in `git stash`; check the folder."
-                    } else {
-                        ""
-                    }
-                ));
-            }
-            Err(e) => {
-                return Err(if saved.is_some() {
-                    format!(
-                        "{e}. Your changes are in `git stash`; check the folder before going on."
-                    )
-                } else {
-                    e
-                });
-            }
-        }
-    }
+    let saved = if stash && !dirty.is_empty() {
+        stash_all(&dir, &format!("Central: before switching to {branch}"))?
+    } else {
+        None
+    };
     match run_git_with_timeout(&dir, ["switch", branch], WRITE_WAIT) {
         Ok(o) if o.success() => {}
         Ok(o) => {
@@ -529,42 +590,57 @@ pub fn switch_to(folder: &str, branch: &str, stash: bool) -> Result<SwitchResult
     })
 }
 
-/// Creates a branch at the current commit and switches to it. Uncommitted changes come along,
-/// as with `git switch -c`.
-pub fn create(folder: &str, name: &str) -> Result<BranchList, String> {
-    let dir = repo_dir(folder)?;
-    let name = name.trim();
-    check_name(&dir, name)?;
-    if branch_exists(&dir, name) {
-        return Err(format!("A branch named \"{name}\" already exists."));
+/// `list_of` as one chat sees it (T-228): a branch in the project folder or in another chat's
+/// worktree can be picked, because the chat then works there too. `titles` names the chats in a
+/// folder. Called by `list_branches`.
+pub fn for_chats(
+    store: &WorktreeStore,
+    folder: &str,
+    titles: impl Fn(&str) -> Vec<String>,
+) -> BranchList {
+    let mut list = list_of(folder);
+    let home = store.home_of(folder);
+    for b in &mut list.branches {
+        let Some(held) = &b.held_in else { continue };
+        match place_of(store, &home, held) {
+            Place::Project => (b.locked_by, b.in_project) = (None, true),
+            Place::Chat(path) => {
+                (b.locked_by, b.in_worktree, b.used_by) = (None, true, titles(&path));
+            }
+            Place::Elsewhere => {}
+        }
     }
-    if let Some(what) = unfinished_operation(&dir) {
-        return Err(format!("Finish or abort the {what} in this folder first."));
-    }
-    let _one_at_a_time = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let out = run_git_with_timeout(&dir, ["switch", "-c", name], WRITE_WAIT)?;
-    if !out.success() {
-        return Err(format!("Couldn't create {name}: {}", out.combined_error()));
-    }
-    Ok(list_of(folder))
+    list
 }
 
-/// The folder's local branches and uncommitted files (T-096).
+/// The folder's local branches and uncommitted files (T-096), and who works on each (T-228).
 #[tauri::command]
-pub fn list_branches(folder: String) -> BranchList {
-    list_of(&folder)
+pub fn list_branches(chats: State<'_, ChatsState>, folder: String) -> BranchList {
+    for_chats(&chats.worktrees, &folder, |path| chats.titles_in(path))
 }
 
-/// Switches the folder to a local branch; `stash` stashes uncommitted changes first (T-096).
+/// Switches the project folder itself to a local branch, which every chat working in it follows;
+/// `stash` stashes uncommitted changes first (T-096). Refused while one of them is replying.
 #[tauri::command]
-pub fn switch_branch(folder: String, branch: String, stash: bool) -> Result<SwitchResult, String> {
-    switch_to(&folder, &branch, stash)
-}
-
-/// Creates a branch from the current commit and switches to it (T-096).
-#[tauri::command]
-pub fn create_branch(folder: String, name: String) -> Result<BranchList, String> {
-    create(&folder, &name)
+pub fn switch_branch(
+    app: tauri::AppHandle,
+    chats: State<'_, ChatsState>,
+    runs: State<'_, ChatRuns>,
+    folder: String,
+    branch: String,
+    stash: bool,
+) -> Result<SwitchResult, String> {
+    if let Some(title) = super::moves::replying_in(&chats, &runs, &folder, None) {
+        return Err(format!(
+            "\"{title}\" is working in this folder. Wait for its reply to finish."
+        ));
+    }
+    let done = switch_to(&folder, &branch, stash)?;
+    super::moves::refresh_chats(&app);
+    Ok(SwitchResult {
+        list: for_chats(&chats.worktrees, &folder, |path| chats.titles_in(path)),
+        ..done
+    })
 }
 
 #[cfg(test)]
@@ -766,7 +842,6 @@ mod tests {
         git(&dir, &["merge", "-q", "--no-commit", "--no-ff", "other"]);
         let err = switch_to(&s(&dir), "other", true).unwrap_err();
         assert!(err.contains("merge"), "{err}");
-        assert!(create(&s(&dir), "nope").is_err());
         let stashes = run_git_with_timeout(&dir, ["stash", "list"], READ_WAIT)
             .unwrap()
             .stdout;
@@ -811,10 +886,9 @@ mod tests {
     }
 
     #[test]
-    fn creates_a_branch_and_refuses_bad_or_taken_names() {
-        let dir = repo("create");
-        let list = create(&s(&dir), "feat/new-thing").unwrap();
-        assert_eq!(list.current.as_deref(), Some("feat/new-thing"));
+    fn bad_branch_names_are_refused() {
+        let dir = repo("names");
+        assert!(check_name(&dir, "feat/new-thing").is_ok());
         for bad in [
             "",
             "-D",
@@ -826,13 +900,8 @@ mod tests {
             "end.lock",
             "/lead",
         ] {
-            assert!(create(&s(&dir), bad).is_err(), "{bad:?} should be refused");
+            assert!(check_name(&dir, bad).is_err(), "{bad:?} should be refused");
         }
-        assert!(
-            create(&s(&dir), "main")
-                .unwrap_err()
-                .contains("already exists")
-        );
         assert!(switch_to(&s(&dir), "-f", false).is_err());
         let _ = fs::remove_dir_all(&dir);
     }

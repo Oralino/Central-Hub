@@ -647,6 +647,70 @@ impl ChatRuns {
             .any(|r| r.tool == tool && r.chat_id == chat_id)
     }
 
+    /// Marks a chat busy while it moves to another branch's folder (T-228), as a model switch does:
+    /// a message sent meanwhile, from the phone say, would start in the old folder. Refused while
+    /// the chat replies or has background tasks. Called by `moves`.
+    pub(crate) fn reserve_move(
+        &self,
+        chats: &ChatsState,
+        tool: Tool,
+        id: &str,
+    ) -> Result<PendingRunGuard<'_>, String> {
+        let own = chats.threads.thread_segments(tool, id);
+        let waits = self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|b| !b.tasks.is_empty() && own.contains(&(b.tool, b.chat_id.clone())));
+        let mut map = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        if waits
+            || map
+                .values()
+                .any(|r| own.contains(&(r.tool, r.chat_id.clone())))
+        {
+            return Err("Wait for this chat's reply and background work to finish.".into());
+        }
+        let reserve_id = format!("move-{}", self.next.fetch_add(1, Ordering::SeqCst) + 1);
+        map.insert(
+            reserve_id.clone(),
+            Run {
+                tool,
+                chat_id: id.to_string(),
+                ollama_model: None,
+                cancel: None,
+                cancel_requested: false,
+            },
+        );
+        Ok(PendingRunGuard {
+            runs: self,
+            run_id: Some(reserve_id),
+        })
+    }
+
+    /// Every chat replying now, or whose process still has background tasks. Their folders must
+    /// not change under them (T-228). Called by `moves`.
+    pub fn busy_chats(&self) -> Vec<(Tool, String)> {
+        // One lock at a time, in the order `active_run_count` takes them.
+        let mut busy: Vec<(Tool, String)> = self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|b| !b.tasks.is_empty())
+            .map(|b| (b.tool, b.chat_id.clone()))
+            .collect();
+        busy.extend(
+            self.runs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .map(|r| (r.tool, r.chat_id.clone())),
+        );
+        busy.retain(|(_, id)| !id.is_empty());
+        busy
+    }
+
     /// Number of chat turns or switches currently in flight.
     /// Used by `updater::get_active_work_counts` to warn before restarting for an update (T-054).
     pub fn active_run_count(&self) -> usize {
@@ -1014,7 +1078,7 @@ pub fn plan_run(
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity_acp::command(exe, cwd, mode),
+                agy_command(exe, cwd, mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -1070,6 +1134,19 @@ pub fn plan_run(
             other.label()
         )),
     }
+}
+
+/// `agy acp` for a chat. In Auto and Accept edits `agy` only reaches its own folder, and a worktree
+/// keeps its git data in the project's `.git`: without that folder every git command fails there
+/// (T-228, found by test). A chat in the project folder has `.git` inside it, so this gives a
+/// worktree chat no more than that. Job workers don't get it.
+fn agy_command(exe: PathBuf, cwd: PathBuf, mode: PermissionMode) -> CliCommand {
+    let git_dir = super::worktrees::shared_git_dir(&cwd);
+    let mut cmd = antigravity_acp::command(exe, cwd, mode);
+    if let Some(dir) = git_dir {
+        cmd.args.extend(["--add-dir".into(), dir.into_os_string()]);
+    }
+    cmd
 }
 
 /// `claude.exe` on PATH, else the native installer's `~\.local\bin`. A `claude.cmd`
@@ -1433,7 +1510,7 @@ fn add_budget(app: &AppHandle, cmd: &mut CliCommand, tool: Tool, chat_id: &str) 
     }
 }
 
-struct PendingRunGuard<'a> {
+pub(crate) struct PendingRunGuard<'a> {
     runs: &'a ChatRuns,
     run_id: Option<String>,
 }
@@ -2212,6 +2289,8 @@ impl RunForwarder {
         self.app
             .state::<crate::subagents::Subagents>()
             .parent_ended(&self.run_id);
+        // Its process is gone, so the folder of a branch it is done with can go now (T-228).
+        super::moves::reply_ended(&self.app, &self.run_id, self.tool, self.active());
         self.release_held();
     }
 }
@@ -3130,7 +3209,7 @@ pub fn plan_new(
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity_acp::command(roots.agy_exe(), cwd, mode),
+                agy_command(roots.agy_exe(), cwd, mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
@@ -5127,7 +5206,7 @@ fn build_resume_switch_cmd(
             // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
             let browser_guard = crate::browser::agy::guard(&cwd);
             Ok((
-                antigravity_acp::command(exe, cwd, mode),
+                agy_command(exe, cwd, mode),
                 Box::new(move |l: &str| {
                     let _ = &browser_guard;
                     parser.line(l)
