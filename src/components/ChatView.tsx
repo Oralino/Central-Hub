@@ -1722,7 +1722,7 @@ ${d}`
         />
       )}
       <ReadingLayer rootRef={feedRef} resetKey={currentChatKey} />
-      <header className="@container flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
+      <header className="@container flex h-14 shrink-0 items-center gap-3 border-b border-line px-4 sm:px-6">
         <div data-phone="title" className="flex min-w-0 flex-col">
           <span className="truncate text-title text-text">
             {chat ? chat.title : blank ? "Cleared chat" : "New chat"}
@@ -1753,7 +1753,7 @@ ${d}`
 
       {chat ? (
         <div
-          className="hub-chat-text min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 pt-6 pb-6"
+          className="hub-chat-text min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-6 pb-6 sm:px-6"
           // Room for the changed-files bar, so it never covers the end of the transcript.
           style={trayRoom ? { paddingBottom: trayRoom + 24 } : undefined}
         >
@@ -1833,7 +1833,7 @@ ${d}`
           </FolderColumn>
         </div>
       ) : pendingKey || queuedHere ? (
-        <div className="hub-chat-text min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-6">
+        <div className="hub-chat-text min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-6 sm:px-6">
           <div className="hub-chat-column mx-auto flex flex-col gap-4" aria-live="polite">
             <TranscriptBlocks
               blocks={blocks}
@@ -1892,7 +1892,7 @@ ${d}`
 
       {/* As wide as the chat's column, or as Home's (T-218). */}
       <div
-        className={`mx-auto w-full px-6 pb-5 ${chat || pendingKey || queuedHere || blank ? "hub-chat-box" : "max-w-[840px]"}`}
+        className={`mx-auto w-full px-4 pb-5 sm:px-6 ${chat || pendingKey || queuedHere || blank ? "hub-chat-box" : "max-w-[840px]"}`}
       >
         {tasksPinned && shownTasks && (
           <ChatTasks key={currentChatKey} tasks={shownTasks} running={running} chatKey={currentChatKey} />

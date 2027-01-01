@@ -525,16 +525,22 @@ function LocalTab({
 
   return (
     <>
-      <div className="relative px-1 pb-1.5">
-        <Icon name="search" size={14} className="pointer-events-none absolute top-[9px] left-3.5 text-text-muted" />
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === "Escape" && query && (e.stopPropagation(), setQuery(""))}
-          placeholder={order === API_ORDER ? "Search API models" : "Search local models"}
-          aria-label={order === API_ORDER ? "Search API models" : "Search local models"}
-          className={`${inputClass({ size: "sm" })} pl-8`}
-        />
+      <div className="px-1 pb-1.5">
+        <div className="relative">
+          <Icon
+            name="search"
+            size={14}
+            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-text-muted"
+          />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && query && (e.stopPropagation(), setQuery(""))}
+            placeholder={order === API_ORDER ? "Search API models" : "Search local models"}
+            aria-label={order === API_ORDER ? "Search API models" : "Search local models"}
+            className={`${inputClass({ size: "sm" })} pl-8`}
+          />
+        </div>
       </div>
       {q ? (
         hits.length === 0 ? (
@@ -740,7 +746,7 @@ function OptionRow({ label, stacked, children }: { label: string; stacked?: bool
     );
   return (
     <div className="flex items-center gap-2 px-2 py-1">
-      <span className="w-36 shrink-0 text-[13px] font-medium text-text">{label}</span>
+      <span className="shrink-0 text-[13px] font-medium text-text">{label}</span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1">{children}</div>
     </div>
   );

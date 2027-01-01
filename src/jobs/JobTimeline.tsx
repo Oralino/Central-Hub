@@ -9,6 +9,9 @@ import { placeBars, taskEndMs } from "./timelineBars";
 const TICK_STEPS_MIN = [1, 2, 5, 10, 15, 30, 60, 120, 240];
 const TARGET_TICKS = 5;
 const MIN_BAR_PCT = 1.5;
+/** A tick this close to "now" gives way to it so their labels never collide: 8% on wide axes, 13% on narrow ones. */
+const NOW_ROOM_PCT = 8;
+const NOW_ROOM_NARROW_PCT = 13;
 
 type Bar = { task: Task; leftPct: number; widthPct: number; durationMs: number };
 
@@ -57,7 +60,7 @@ export function JobTimeline({
     <section className="@container flex shrink-0 flex-col gap-3" aria-label="When each agent worked">
       <SectionHeader
         title="When each agent worked"
-        meta={agentId === null ? "Pick an agent to see only its output" : undefined}
+        meta={agentId === null ? "Pick an agent to see its output" : undefined}
         action={
           agentId !== null ? (
             <Button variant="ghost" size="sm" onClick={() => onAgent(null)}>
@@ -71,19 +74,25 @@ export function JobTimeline({
         <div className="grid grid-cols-[116px_minmax(0,1fr)] gap-x-3 @xl:grid-cols-[170px_minmax(0,1fr)]">
           <div />
           <div className="relative h-5" aria-hidden="true">
-            {ticks.map((t, i) => (
-              <span
-                key={t}
-                className="absolute top-0 -translate-x-1/2 font-mono text-[11px] text-text-muted first:translate-x-0 last:-translate-x-full"
-                style={{ left: `${tickPcts[i]}%` }}
-              >
-                {Math.round(t / 60_000)}m
-              </span>
-            ))}
+            {ticks.map((t, i) => {
+              const gap = nowPct === null ? Infinity : Math.abs(tickPcts[i] - nowPct);
+              if (gap < NOW_ROOM_PCT) return null;
+              return (
+                <span
+                  key={t}
+                  className={`absolute top-0 font-mono text-[11px] text-text-muted ${
+                    i === 0 ? "" : i === ticks.length - 1 ? "-translate-x-full" : "-translate-x-1/2"
+                  } ${gap < NOW_ROOM_NARROW_PCT ? "@max-xl:hidden" : ""}`}
+                  style={{ left: `${tickPcts[i]}%` }}
+                >
+                  {Math.round(t / 60_000)}m
+                </span>
+              );
+            })}
             {nowPct !== null && (
               <span
                 className={`absolute top-0 bg-bg px-1 font-mono text-[11px] text-text ${
-                  nowPct > 92 ? "-translate-x-full" : "-translate-x-1/2"
+                  nowPct < 6 ? "" : nowPct > 92 ? "-translate-x-full" : "-translate-x-1/2"
                 }`}
                 style={{ left: `${nowPct}%` }}
               >

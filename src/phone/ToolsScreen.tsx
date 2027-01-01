@@ -152,7 +152,7 @@ export default function ToolsScreen({ chat, jobs, teams, teamInChats }: Props) {
         {active ? (
           host
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 *:shrink-0">
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-4 py-3 *:shrink-0">
             <ChatOverview
               chat={chat}
               hidden={hidden}
@@ -249,7 +249,7 @@ function KeyboardRoom({
   const overlap = useKeyboardOverlap(ref);
   return (
     <div ref={ref} className="flex min-h-0 flex-col" style={{ paddingBottom: overlap }}>
-      <div className="shrink-0 overflow-x-auto border-b border-line px-2 py-1.5">
+      <div className="shrink-0 overflow-x-auto border-b border-line px-4 py-1.5">
         <Segmented aria-label="Tool" options={TOOLS} value={tool} onChange={onTool} />
       </div>
       {body}

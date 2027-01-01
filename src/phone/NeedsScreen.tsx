@@ -116,7 +116,7 @@ function QuestionApprovalCard({ request, onDone }: { request: ApprovalRequest; o
                 >
                   <span
                     aria-hidden="true"
-                    className={`mt-1 flex size-4 shrink-0 items-center justify-center border ${
+                    className={`mt-0.5 flex size-4 shrink-0 items-center justify-center border ${
                       q.multiSelect ? "rounded-xs" : "rounded-full"
                     } ${selected ? "border-text bg-text" : "border-text-muted"}`}
                   >

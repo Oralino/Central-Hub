@@ -82,7 +82,13 @@ export function GateBanner({
   );
 
   const openTab = !inReview && (
-    <Button size="sm" variant="ghost" icon="external" onClick={onOpenReviewTab}>
+    <Button
+      size="sm"
+      variant="ghost"
+      icon="external"
+      className="max-sm:-ml-2.75 max-sm:w-full"
+      onClick={onOpenReviewTab}
+    >
       Open Review tab
     </Button>
   );
@@ -350,7 +356,7 @@ export function GateBanner({
           ))}
         </ul>
       );
-      actions = openTab;
+      actions = openTab && <span className="max-sm:w-full sm:-ml-2.75">{openTab}</span>;
       break;
     }
   }

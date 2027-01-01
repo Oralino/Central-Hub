@@ -48,11 +48,17 @@ export function useSentResult(repoPath: string) {
       <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-surface-sunk p-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary">
         {leftover.message}
       </pre>
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-2 flex flex-wrap gap-2 max-sm:flex-col max-sm:items-start">
         <Button size="sm" icon="chat" onClick={() => openChatWith({ text: leftover.message, folder: repoPath })}>
           Open in a new chat
         </Button>
-        <Button size="sm" variant="ghost" icon="copy" onClick={() => void copy(leftover.message)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="copy"
+          className="max-sm:-ml-2.75"
+          onClick={() => void copy(leftover.message)}
+        >
           Copy message
         </Button>
       </div>

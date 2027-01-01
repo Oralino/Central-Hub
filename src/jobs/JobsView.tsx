@@ -249,7 +249,7 @@ function Jobs({
   if (!job) {
     return (
       <main ref={root} data-area="chat" className="flex min-h-0 flex-col bg-bg">
-        <header className="flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-6 py-2">
+        <header className="flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 sm:px-6">
           <h1 className="text-title text-text">Jobs</h1>
           {jobs.length > 0 && (
             <Button size="sm" icon="plus" onClick={() => openStartDialog()}>
@@ -258,7 +258,7 @@ function Jobs({
           )}
         </header>
         {jobs.length > 0 ? (
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-7">
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-7 sm:px-6">
             <div className="@container mx-auto flex max-w-400 flex-col gap-5">
               {liveError && <Callout tone="danger">{liveError}</Callout>}
               <JobsAnswer jobs={jobs} onOpen={(j) => openJob(j.id, taskInNeed(j))} />
@@ -324,13 +324,13 @@ function Jobs({
         closeTask();
       }}
     >
-      <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1.5 border-b border-line px-6 py-2">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1.5 border-b border-line px-4 py-2 sm:px-6">
         <div className="flex max-w-full min-w-0 items-center gap-1.5">
           <Button
             variant="ghost"
             size="sm"
             icon="arrow-left"
-            className="-ml-2"
+            className="-ml-2.75"
             aria-label="All jobs"
             title="All jobs"
             onClick={backToList}
@@ -372,7 +372,7 @@ function Jobs({
         </span>
       </header>
 
-      <div key={`${job.id}:${tab}`} className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-7">
+      <div key={`${job.id}:${tab}`} className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-7 sm:px-6">
         <div className="@container mx-auto flex max-w-400 flex-col gap-4">
           {failedCancel && (
             <div ref={(el) => el?.scrollIntoView({ block: "nearest" })}>

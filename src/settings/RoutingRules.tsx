@@ -433,7 +433,7 @@ function TestRouting({ workers }: { workers: AgentOption[] }) {
           onChange={(e) => setFiles(e.target.value)}
           placeholder="src/auth/login.ts, docs/guide.md"
         />
-        <Button size="sm" className="mb-[3px]" icon="play" busy={busy} onClick={run}>
+        <Button size="sm" className="mb-[3px] max-sm:mb-0" icon="play" busy={busy} onClick={run}>
           Test
         </Button>
       </div>
@@ -532,16 +532,18 @@ export function RoutingRules({
             wins, so order matters. A rule can also pick the reviewer and QA agent.
           </div>
         </div>
-        <Button
-          size="sm"
-          icon="plus"
-          className="-mt-1"
-          disabled={rules.length >= MAX_RULES}
-          tooltip={rules.length >= MAX_RULES ? `At most ${MAX_RULES} rules` : undefined}
-          onClick={() => setEditing({ rule: emptyRule(), isNew: true })}
-        >
-          Add rule
-        </Button>
+        {/* As tall as the title's line, so the button stays level with it at the phone's larger size too. */}
+        <span className="flex h-4.5 shrink-0 items-center">
+          <Button
+            size="sm"
+            icon="plus"
+            disabled={rules.length >= MAX_RULES}
+            tooltip={rules.length >= MAX_RULES ? `At most ${MAX_RULES} rules` : undefined}
+            onClick={() => setEditing({ rule: emptyRule(), isNew: true })}
+          >
+            Add rule
+          </Button>
+        </span>
       </div>
 
       {rosters.length > 1 && (
@@ -651,7 +653,7 @@ export function RoutingRules({
         </ol>
       )}
 
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3">
+      <div className="grid items-start gap-3 sm:grid-cols-2">
         <FormField
           label="When no rule matches"
           hint="The agent a task goes to when no rule matches. The first idle writer is the default."

@@ -318,35 +318,39 @@ function DoneRow({
           {facts.join(", ")}
         </span>
       )}
-      {onAnswerOnly && (
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={answerOnly ? "chev-d" : "chev-u"}
-          aria-expanded={!answerOnly}
-          onClick={() => onAnswerOnly(!answerOnly)}
-        >
-          {answerOnly ? "Show the work" : "Show only the answer"}
-        </Button>
-      )}
-      {answer !== null && (
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={copied ? "check" : "copy"}
-          onClick={() =>
-            void navigator.clipboard.writeText(stripNextPrompt(answer).trim()).then(
-              () => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              },
-              () => toast.show({ tone: "danger", message: "Couldn't copy: Windows didn't allow the clipboard write." }),
-            )
-          }
-        >
-          {copied ? "Copied" : "Copy answer"}
-        </Button>
-      )}
+      {/* On a phone these often start a line of their own. */}
+      <span className="flex flex-wrap items-center gap-x-1 max-sm:-ml-2.75">
+        {onAnswerOnly && (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={answerOnly ? "chev-d" : "chev-u"}
+            aria-expanded={!answerOnly}
+            onClick={() => onAnswerOnly(!answerOnly)}
+          >
+            {answerOnly ? "Show the work" : "Show only the answer"}
+          </Button>
+        )}
+        {answer !== null && (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={copied ? "check" : "copy"}
+            onClick={() =>
+              void navigator.clipboard.writeText(stripNextPrompt(answer).trim()).then(
+                () => {
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                },
+                () =>
+                  toast.show({ tone: "danger", message: "Couldn't copy: Windows didn't allow the clipboard write." }),
+              )
+            }
+          >
+            {copied ? "Copied" : "Copy answer"}
+          </Button>
+        )}
+      </span>
     </div>
   );
 }

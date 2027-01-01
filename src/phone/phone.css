@@ -61,10 +61,22 @@ body {
   padding: 4px 16px;
 }
 
+/* With the title gone, a header that held nothing else would be an empty strip. */
+.phone-desk [data-area="chat"] > header:has(> h1:only-child) {
+  display: none;
+}
+
 /* Fingers need more room than a mouse. */
 .phone-shell :is(button, [role="tab"], select):not([role="switch"], [data-phone="small"]),
 [role="dialog"] :is(button, [role="tab"], select):not([role="switch"], [data-phone="small"]),
 [role="menu"] :is(button, [role^="menuitem"]):not([role="switch"]) {
+  min-height: 40px;
+}
+
+/* Text fields too, so they stay level with the button or list beside them. */
+.phone-shell input:not([type="checkbox"], [type="radio"], [type="range"], [data-phone="small"]),
+[role="dialog"] input:not([type="checkbox"], [type="radio"], [type="range"], [data-phone="small"]),
+[role="menu"] input:not([type="checkbox"], [type="radio"], [type="range"], [data-phone="small"]) {
   min-height: 40px;
 }
 

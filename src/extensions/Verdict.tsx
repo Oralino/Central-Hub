@@ -30,7 +30,7 @@ export default function Verdict({
   const title =
     skipped === 0 ? count : skipped === 1 ? "A file could not be read" : `${skipped} files could not be read`;
   const link = (label: string, onClick: () => void) => (
-    <Button variant="ghost" size="sm" className="-mx-1" onClick={onClick}>
+    <Button variant="ghost" size="sm" className="-mx-1 max-sm:-ml-2.75" onClick={onClick}>
       {label}
     </Button>
   );

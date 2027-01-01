@@ -250,7 +250,7 @@ function PhoneShell() {
   return (
     <div className="flex h-full justify-center bg-surface-sunk">
       <div className="phone-shell relative flex w-full flex-col overflow-hidden bg-bg sm:border-x sm:border-line-strong">
-        <header className="phone-header flex min-h-13 shrink-0 items-center gap-1 border-b border-line px-2 pb-1">
+        <header className="phone-header flex min-h-13 shrink-0 items-center gap-1 border-b border-line px-0.75 pb-1">
           {!isTab && (
             <Button
               size="touch"
@@ -264,7 +264,7 @@ function PhoneShell() {
               }}
             />
           )}
-          <h1 className={`min-w-0 flex-1 truncate text-base font-semibold text-text ${isTab ? "pl-2" : ""}`}>
+          <h1 className={`min-w-0 flex-1 truncate text-base font-semibold text-text ${isTab ? "pl-3.25" : ""}`}>
             {title}
           </h1>
           {route.screen === "chat" && chat && (

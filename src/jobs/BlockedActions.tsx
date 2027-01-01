@@ -186,21 +186,23 @@ export function BlockedActions({
             Allow and retry
           </Button>
         )}
-        {permission && onOpenWorkerSettings && (
-          <Button size="sm" variant="ghost" icon="settings" disabled={disabled} onClick={onOpenWorkerSettings}>
-            Worker settings
+        <span className="flex flex-wrap items-center gap-1.5 max-sm:-ml-2.75 max-sm:w-full">
+          {permission && onOpenWorkerSettings && (
+            <Button size="sm" variant="ghost" icon="settings" disabled={disabled} onClick={onOpenWorkerSettings}>
+              Worker settings
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            icon="x"
+            busy={busy === "dismiss"}
+            disabled={disabled}
+            onClick={() => void run("dismiss")}
+          >
+            Dismiss block
           </Button>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          icon="x"
-          busy={busy === "dismiss"}
-          disabled={disabled}
-          onClick={() => void run("dismiss")}
-        >
-          Dismiss block
-        </Button>
+        </span>
       </div>
       {error && !confirmAllow && (
         <Callout tone="danger" className="shrink-0">

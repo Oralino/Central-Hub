@@ -1151,13 +1151,15 @@ export default function SettingsView({
                             themes below.
                           </div>
                         </div>
-                        <Segmented
-                          size="sm"
-                          aria-label="Theme"
-                          options={THEME_OPTIONS}
-                          value={settings.theme}
-                          onChange={handleThemeSelect}
-                        />
+                        <div className="max-w-full overflow-x-auto">
+                          <Segmented
+                            size="sm"
+                            aria-label="Theme"
+                            options={THEME_OPTIONS}
+                            value={settings.theme}
+                            onChange={handleThemeSelect}
+                          />
+                        </div>
                       </div>
                       <CustomThemes
                         settings={settings}
@@ -1439,8 +1441,8 @@ export default function SettingsView({
                   </div>
 
                   <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
-                    <div className="flex items-center justify-between gap-4 p-3.5 max-sm:flex-wrap">
-                      <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-4 p-3.5 max-sm:flex-wrap max-sm:gap-y-2.5">
+                      <div className="min-w-0 flex-1 max-sm:basis-48">
                         <div className="text-[13px] text-text">Carry a chat over as</div>
                         <div className="text-[11px] text-text-muted">
                           What the new model gets when you switch. You can still pick the other one each time.
@@ -1455,78 +1457,82 @@ export default function SettingsView({
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-4 p-3.5">
-                      <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-4 p-3.5 max-sm:flex-wrap max-sm:gap-y-1">
+                      <div className="min-w-0 flex-1 max-sm:basis-48">
                         <div className="text-[13px] text-text">Who writes the handoff</div>
                         <div className="text-[11px] text-text-muted">
                           Kept up to date in the background after replies. A local model costs no plan tokens.
                         </div>
                       </div>
-                      <Menu
-                        label="Who writes the handoff"
-                        placement="bottom-end"
-                        width={268}
-                        trigger={(trigger) => (
-                          <MenuButton trigger={trigger} icon="sparkle">
-                            {HANDOFF_WRITER_OPTIONS.find((o) => o.value === settings.handoffWriter)?.label ??
-                              "Local model (Ollama), else Haiku"}
-                          </MenuButton>
-                        )}
-                      >
-                        {HANDOFF_WRITER_OPTIONS.map((opt) => (
-                          <MenuItem
-                            key={opt.value}
-                            checked={settings.handoffWriter === opt.value}
-                            onSelect={() => void persistSettings({ ...settings, handoffWriter: opt.value })}
-                          >
-                            {opt.label}
-                          </MenuItem>
-                        ))}
-                      </Menu>
+                      <span className="max-sm:-ml-2.75">
+                        <Menu
+                          label="Who writes the handoff"
+                          placement="bottom-end"
+                          width={268}
+                          trigger={(trigger) => (
+                            <MenuButton trigger={trigger} icon="sparkle">
+                              {HANDOFF_WRITER_OPTIONS.find((o) => o.value === settings.handoffWriter)?.label ??
+                                "Local model (Ollama), else Haiku"}
+                            </MenuButton>
+                          )}
+                        >
+                          {HANDOFF_WRITER_OPTIONS.map((opt) => (
+                            <MenuItem
+                              key={opt.value}
+                              checked={settings.handoffWriter === opt.value}
+                              onSelect={() => void persistSettings({ ...settings, handoffWriter: opt.value })}
+                            >
+                              {opt.label}
+                            </MenuItem>
+                          ))}
+                        </Menu>
+                      </span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-4 p-3.5">
-                      <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-4 p-3.5 max-sm:flex-wrap max-sm:gap-y-1">
+                      <div className="min-w-0 flex-1 max-sm:basis-48">
                         <div className="text-[13px] text-text">Local model for handoffs</div>
                         <div className="text-[11px] text-text-muted">Used when the setting above is a local model.</div>
                       </div>
                       {(() => {
                         const ollamaModels = providers.find((p) => canonicalId(p.id) === "ollama")?.models ?? [];
                         return (
-                          <Menu
-                            label="Local model for handoffs"
-                            placement="bottom-end"
-                            width={256}
-                            trigger={(trigger) => (
-                              <MenuButton trigger={trigger} icon="cpu">
-                                {settings.handoffLocalModel ? (
-                                  <span className="font-mono">{settings.handoffLocalModel}</span>
-                                ) : (
-                                  "Auto (first Ollama model)"
-                                )}
-                              </MenuButton>
-                            )}
-                          >
-                            <MenuItem
-                              checked={settings.handoffLocalModel === null}
-                              onSelect={() => void persistSettings({ ...settings, handoffLocalModel: null })}
+                          <span className="max-sm:-ml-2.75">
+                            <Menu
+                              label="Local model for handoffs"
+                              placement="bottom-end"
+                              width={256}
+                              trigger={(trigger) => (
+                                <MenuButton trigger={trigger} icon="cpu">
+                                  {settings.handoffLocalModel ? (
+                                    <span className="font-mono">{settings.handoffLocalModel}</span>
+                                  ) : (
+                                    "Auto (first Ollama model)"
+                                  )}
+                                </MenuButton>
+                              )}
                             >
-                              Auto (first Ollama model)
-                            </MenuItem>
-                            {ollamaModels.length > 0 ? (
-                              ollamaModels.map((model) => (
-                                <MenuItem
-                                  key={model}
-                                  checked={settings.handoffLocalModel === model}
-                                  onSelect={() => void persistSettings({ ...settings, handoffLocalModel: model })}
-                                >
-                                  <span className="font-mono">{model}</span>
-                                </MenuItem>
-                              ))
-                            ) : (
-                              <MenuNote>No Ollama models available right now.</MenuNote>
-                            )}
-                          </Menu>
+                              <MenuItem
+                                checked={settings.handoffLocalModel === null}
+                                onSelect={() => void persistSettings({ ...settings, handoffLocalModel: null })}
+                              >
+                                Auto (first Ollama model)
+                              </MenuItem>
+                              {ollamaModels.length > 0 ? (
+                                ollamaModels.map((model) => (
+                                  <MenuItem
+                                    key={model}
+                                    checked={settings.handoffLocalModel === model}
+                                    onSelect={() => void persistSettings({ ...settings, handoffLocalModel: model })}
+                                  >
+                                    <span className="font-mono">{model}</span>
+                                  </MenuItem>
+                                ))
+                              ) : (
+                                <MenuNote>No Ollama models available right now.</MenuNote>
+                              )}
+                            </Menu>
+                          </span>
                         );
                       })()}
                     </div>
@@ -1593,22 +1599,27 @@ export default function SettingsView({
                         via process env vars, never written to global configs.
                       </p>
                     </div>
-                    <Button
-                      size="sm"
-                      icon="refresh"
-                      className="-mt-1.5"
-                      busy={checkingProviders}
-                      onClick={() => loadProviders("Checked local CLI paths, Credential Manager, and endpoints.")}
-                    >
-                      Check status
-                    </Button>
+                    {/* As tall as the heading's line, so the button stays level with it at the phone's larger size too. */}
+                    <span className="flex h-3.5 shrink-0 items-center">
+                      <Button
+                        size="sm"
+                        icon="refresh"
+                        busy={checkingProviders}
+                        onClick={() => loadProviders("Checked local CLI paths, Credential Manager, and endpoints.")}
+                      >
+                        Check status
+                      </Button>
+                    </span>
                   </div>
 
                   <div className="divide-y divide-line rounded-lg border border-line bg-surface-card">
                     {orderedProviders.core.map(({ canon, status }) => {
                       if (canon === "claude") {
                         return (
-                          <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
+                          <div
+                            key={canon}
+                            className="flex items-start justify-between gap-4 p-3.5 max-sm:flex-col max-sm:gap-1"
+                          >
                             <div className="space-y-1">
                               <div className="flex items-center gap-2">
                                 <ProviderChip provider="claudeCode">Claude Code</ProviderChip>
@@ -1616,7 +1627,7 @@ export default function SettingsView({
                                   className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
                                 >
                                   <span
-                                    className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                                    className={`size-[7px] shrink-0 rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
                                   />
                                   {status.available ? "Installed (Plan login)" : "Not installed"}
                                 </span>
@@ -1625,7 +1636,7 @@ export default function SettingsView({
                                 {status.detail ?? "Install Claude Code CLI to run plan workers"}
                               </div>
                             </div>
-                            <span className="shrink-0 text-[11px] leading-6.5 text-text-muted">
+                            <span className="shrink-0 text-[11px] leading-6.5 text-text-muted max-sm:leading-normal">
                               Uses local CLI login
                             </span>
                           </div>
@@ -1634,7 +1645,10 @@ export default function SettingsView({
 
                       if (canon === "antigravity") {
                         return (
-                          <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
+                          <div
+                            key={canon}
+                            className="flex items-start justify-between gap-4 p-3.5 max-sm:flex-col max-sm:gap-1"
+                          >
                             <div className="space-y-1">
                               <div className="flex items-center gap-2">
                                 <ProviderChip provider="antigravity">Antigravity</ProviderChip>
@@ -1642,7 +1656,7 @@ export default function SettingsView({
                                   className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
                                 >
                                   <span
-                                    className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                                    className={`size-[7px] shrink-0 rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
                                   />
                                   {status.available ? "Installed (agy CLI)" : "Not installed"}
                                 </span>
@@ -1651,7 +1665,7 @@ export default function SettingsView({
                                 {status.detail ?? "Install Antigravity CLI (agy) to run quota workers"}
                               </div>
                             </div>
-                            <span className="shrink-0 text-[11px] leading-6.5 text-text-muted">
+                            <span className="shrink-0 text-[11px] leading-6.5 text-text-muted max-sm:leading-normal">
                               Uses local CLI login
                             </span>
                           </div>
@@ -1667,7 +1681,7 @@ export default function SettingsView({
 
                         return (
                           <div key={canon} className="space-y-2.5 p-3.5">
-                            <div className="flex items-start justify-between gap-4 max-sm:flex-wrap">
+                            <div className="flex items-start justify-between gap-4 max-sm:flex-col max-sm:gap-3">
                               <div className="space-y-1">
                                 <div className="flex items-center gap-2">
                                   <ProviderChip provider={isAnthropic ? "anthropicApi" : "openAi"}>
@@ -1679,7 +1693,7 @@ export default function SettingsView({
                                     }`}
                                   >
                                     <span
-                                      className={`size-[7px] rounded-full ${
+                                      className={`size-[7px] shrink-0 rounded-full ${
                                         status.configured ? "bg-success" : "bg-text-muted"
                                       }`}
                                     />
@@ -1701,7 +1715,7 @@ export default function SettingsView({
                                   Windows Credential Manager target: <span className="font-mono">{targetName}</span>
                                 </div>
                               </div>
-                              <div className="-mt-0.5 flex shrink-0 items-center gap-1.5">
+                              <div className="flex shrink-0 items-center gap-1.5 sm:-mt-0.5">
                                 <Button size="sm" onClick={() => setOpenKeyForm(isOpen ? null : canon)}>
                                   {status.configured ? "Update key" : "Add key"}
                                 </Button>
@@ -1732,7 +1746,10 @@ export default function SettingsView({
 
                       if (canon === "ollama") {
                         return (
-                          <div key={canon} className="flex items-start justify-between gap-4 p-3.5">
+                          <div
+                            key={canon}
+                            className="flex items-start justify-between gap-4 p-3.5 max-sm:flex-col max-sm:gap-1"
+                          >
                             <div className="space-y-1">
                               <div className="flex items-center gap-2">
                                 <ProviderChip provider="ollama">Ollama</ProviderChip>
@@ -1740,7 +1757,7 @@ export default function SettingsView({
                                   className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
                                 >
                                   <span
-                                    className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                                    className={`size-[7px] shrink-0 rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
                                   />
                                   {status.available ? "Running" : "Server stopped"}
                                 </span>
@@ -1757,7 +1774,7 @@ export default function SettingsView({
                                 )}
                               </div>
                             </div>
-                            <span className="shrink-0 text-[11px] leading-6.5 text-text-muted">
+                            <span className="shrink-0 text-[11px] leading-6.5 text-text-muted max-sm:leading-normal">
                               Local (Harness A or B)
                             </span>
                           </div>
@@ -1767,7 +1784,7 @@ export default function SettingsView({
                       if (canon === "strata") {
                         return (
                           <div key={canon} className="space-y-3 p-3.5">
-                            <div className="flex items-start justify-between gap-4">
+                            <div className="flex items-start justify-between gap-4 max-sm:flex-col max-sm:gap-3">
                               <div className="space-y-1">
                                 <div className="flex items-center gap-2">
                                   <ProviderChip provider="strata">Strata</ProviderChip>
@@ -1775,7 +1792,7 @@ export default function SettingsView({
                                     className={`inline-flex items-center gap-1.5 text-[12px] ${status.available ? "text-text-secondary" : "text-text-muted"}`}
                                   >
                                     <span
-                                      className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                                      className={`size-[7px] shrink-0 rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
                                     />
                                     {status.available ? "Running" : "Server stopped"}
                                   </span>
@@ -1794,7 +1811,7 @@ export default function SettingsView({
                                   )}
                                 </div>
                               </div>
-                              <Button size="sm" className="-mt-0.5" onClick={handleProbeStrata}>
+                              <Button size="sm" className="sm:-mt-0.5" onClick={handleProbeStrata}>
                                 Probe Strata
                               </Button>
                             </div>
@@ -1831,7 +1848,7 @@ export default function SettingsView({
                       return (
                         <div
                           key={canon}
-                          className={`flex items-start justify-between gap-4 p-3.5 ${status.available ? "" : "opacity-70"}`}
+                          className={`flex items-start justify-between gap-4 p-3.5 max-sm:flex-col max-sm:gap-1 ${status.available ? "" : "opacity-70"}`}
                         >
                           <div className="space-y-1">
                             <div className="flex items-center gap-2">
@@ -1842,7 +1859,7 @@ export default function SettingsView({
                                 }`}
                               >
                                 <span
-                                  className={`size-[7px] rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
+                                  className={`size-[7px] shrink-0 rounded-full ${status.available ? "bg-success" : "bg-text-muted"}`}
                                 />
                                 {status.available ? "Installed" : "Not installed"}
                               </span>
@@ -1858,13 +1875,18 @@ export default function SettingsView({
                               )}
                             </div>
                           </div>
-                          <span className="shrink-0 text-[11px] leading-6.5 text-text-muted">Optional</span>
+                          <span className="shrink-0 text-[11px] leading-6.5 text-text-muted max-sm:leading-normal">
+                            Optional
+                          </span>
                         </div>
                       );
                     })}
 
                     {orderedProviders.extras.map((extra) => (
-                      <div key={extra.id} className="flex items-start justify-between gap-4 p-3.5">
+                      <div
+                        key={extra.id}
+                        className="flex items-start justify-between gap-4 p-3.5 max-sm:flex-col max-sm:gap-1"
+                      >
                         <div className="space-y-1">
                           <div className="flex items-center gap-2">
                             <ProviderChip provider={extra.label}>{extra.label}</ProviderChip>
@@ -1874,14 +1896,16 @@ export default function SettingsView({
                               }`}
                             >
                               <span
-                                className={`size-[7px] rounded-full ${extra.available ? "bg-success" : "bg-text-muted"}`}
+                                className={`size-[7px] shrink-0 rounded-full ${extra.available ? "bg-success" : "bg-text-muted"}`}
                               />
                               {extra.available ? "Available" : "Unavailable"}
                             </span>
                           </div>
                           {extra.detail && <div className="font-mono text-[11px] text-text-muted">{extra.detail}</div>}
                         </div>
-                        <span className="shrink-0 text-[11px] leading-6.5 text-text-muted">{extra.kind}</span>
+                        <span className="shrink-0 text-[11px] leading-6.5 text-text-muted max-sm:leading-normal">
+                          {extra.kind}
+                        </span>
                       </div>
                     ))}
                   </div>

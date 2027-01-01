@@ -37,7 +37,7 @@ export function CheckRow({
           {command && <span className="truncate font-mono text-[11px] text-text-muted">{command}</span>}
         </span>
         {duration && <span className="font-mono text-[11px] text-text-muted tabular-nums">{duration}</span>}
-        <span className="w-16 text-[12px] text-text-secondary">{mark.word}</span>
+        <span className="w-16 shrink-0 text-[12px] text-text-secondary max-sm:w-auto">{mark.word}</span>
       </div>
       {showLog && (
         <pre className="mx-4 mb-3 max-h-60 overflow-auto rounded-md border border-line bg-surface-sunk px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary">

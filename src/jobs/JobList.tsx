@@ -87,7 +87,11 @@ export function JobList({ jobs, now, onOpen }: { jobs: Job[]; now: number; onOpe
       {hasTools && (
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative max-w-105 min-w-0 flex-1 basis-50">
-            <Icon name="search" size={16} className="pointer-events-none absolute top-2 left-2 text-text-muted" />
+            <Icon
+              name="search"
+              size={16}
+              className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-text-muted"
+            />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
