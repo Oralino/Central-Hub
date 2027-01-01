@@ -70,14 +70,16 @@
   .send { border-radius: 8px; padding: 5px 12px; background: var(--primary); color: var(--on-primary); }
   [data-in][hidden] { display: none !important; }
   .docfeed { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable both-edges; background: var(--surface-sunk); zoom: var(--scale, 1); }
-  .page { margin: 20px auto; padding: 40px 48px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-card); color: var(--text-secondary); font: 16px/1.7 N, Georgia, serif; }
+  .page { margin: 20px auto; padding: 40px 48px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-card); color: var(--text-secondary); font-size: 16px; line-height: 1.7; font-family: N, Georgia, serif; }
+  body[data-mode="new"] .page { line-height: var(--lead); font-family: var(--voice); }
   body[data-mode="now"] .page { max-width: 46rem; }
   body[data-mode="new"] .page { max-width: calc(46rem / var(--scale, 1)); }
-  .page h1 { margin: 0 0 12px; font: 600 22px/1.3 G, sans-serif; color: var(--text); } .page p { margin: 0 0 12px; }
+  .page h1 { margin: 0 0 12px; font: 600 22px/1.3 G, sans-serif; color: var(--text); }
+  body[data-mode="new"][data-picked="on"] .page h1 { font-family: var(--voice); } .page p { margin: 0 0 12px; }
   .pad { flex: 1; min-height: 0; overflow: auto; padding: 32px; }
   .term { max-width: 760px; margin: 0 auto; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; background: var(--surface-sunk); }
   .term h3 { margin: 0; padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 400; color: var(--text-secondary); }
-  .term pre { margin: 0; padding: 14px; font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
+  .term pre { zoom: var(--scale, 1); margin: 0; padding: 14px; overflow-x: auto; font-size: 12px; line-height: 1.55; color: var(--text-secondary); }
   .prev { width: 610px; max-width: 100%; margin: 0 auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); padding: 16px; }
   .sketch { display: flex; justify-content: center; height: 40px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-sunk); }
   .sketch i { border: solid var(--line-strong); border-width: 0 1px; background: var(--surface-raised); }
@@ -104,29 +106,29 @@
   <section class="side" aria-label="Text settings">
     <div class="card">
       <div class="set">
-        <div class="line"><span>Text size</span><span class="mono" id="sizeOut"></span></div>
+        <div class="line"><span>Text size<br /><span class="mut" data-hint="Chat, side panel and code scale together|Chat, and what you open in the side panel"></span></span><span class="mono" id="sizeOut"></span></div>
         <input id="size" type="range" min="12" max="20" step="1" aria-label="Text size" />
       </div>
       <div class="set">
-        <span>Chat width</span>
+        <span>Chat width<br /><span class="mut" data-hint="How wide the message column grows|Messages and the message box"></span></span>
         <div><div class="seg" role="group" aria-label="Chat width" data-seg="width">
           <button data-v="narrow">Narrow</button><button data-v="comfortable">Comfortable</button><button data-v="wide">Wide</button><button data-v="full">Full</button>
         </div></div>
       </div>
       <div class="set">
-        <span>Line spacing</span>
+        <span>Line spacing<br /><span class="mut" data-hint="|Messages and documents"></span></span>
         <div><div class="seg" role="group" aria-label="Line spacing" data-seg="lead">
           <button data-v="1.45">Tight</button><button data-v="1.65">Normal</button><button data-v="1.9">Roomy</button>
         </div></div>
       </div>
       <div class="set">
-        <span>Chat font</span>
+        <span>Chat font<br /><span class="mut" data-hint="Messages and tables|Messages, tables and documents"></span></span>
         <div><div class="seg" role="group" aria-label="Chat font" data-seg="font">
-          <button data-v="N">Default (Newsreader)</button><button data-v="G">Geist</button>
+          <button data-v="N">Default (Newsreader)</button><button data-v="G">Geist</button><button data-v="V">Verdana</button>
         </div></div>
       </div>
       <div class="set">
-        <span>Code font</span>
+        <span>Code font<br /><span class="mut" data-hint="Code, terminal and diffs|Code, terminal and diffs"></span></span>
         <div><div class="seg" role="group" aria-label="Code font" data-seg="code">
           <button data-v="GM">Geist Mono</button><button data-v="Consolas">Consolas</button><button data-v="Courier New">Courier New</button>
         </div></div>
@@ -199,8 +201,8 @@ PS C:\shop&gt; _</pre></div></div>
   const PX = { narrow: 640, comfortable: 760, wide: 960, full: null };
   const NOTE = {
     chat: "Change the text size and watch the ruler above the chat.",
-    doc: "A Markdown or Word file open in the side panel. The page has one width of its own (736 px); chat width does not change it.",
-    term: "Pick another code font. Before, a terminal that was already open kept the old one until you closed it.",
+    doc: "A Markdown or Word file open in the side panel. Text size, line spacing and chat font now change it, like the replies. Its width stays 736 px, because chat width is for the chat.",
+    term: "Pick another code font. Before, a terminal that was already open kept the old one until you closed it. Text size changes it too. Line spacing, chat font and chat width leave it alone.",
     prev: "The preview in Settings, Appearance, Text. The Settings window is narrower than most chat widths, so the width is drawn to scale above the sample.",
   };
   const NAME = { narrow: "Narrow", comfortable: "Comfortable", wide: "Wide", full: "Full" };
@@ -231,12 +233,14 @@ PS C:\shop&gt; _</pre></div></div>
     b.dataset.mode = state.mode; b.dataset.box = state.box ? "on" : "off"; b.dataset.mine = state.mine ? "on" : "off";
     root.style.setProperty("--code", state.code === "GM" ? "GM" : `"${state.code}"`);
     document.querySelectorAll("[data-in]").forEach((x) => { x.hidden = !x.dataset.in.split(" ").includes(state.scene); });
+    b.dataset.picked = state.font === "N" ? "off" : "on";
+    document.querySelectorAll("[data-hint]").forEach((x) => { x.textContent = x.dataset.hint.split("|")[state.mode === "now" ? 0 : 1]; });
     $("note").textContent = NOTE[state.scene];
     $("termText").style.fontFamily = (state.mode === "new" ? "var(--code)" : "GM") + ", monospace";
     root.style.setProperty("--w", px ? px + "px" : "100%");
     root.style.setProperty("--w-new", px ? px + "px" : "99999px");
     root.style.setProperty("--lead", state.lead);
-    root.style.setProperty("--voice", state.font === "N" ? "N, Georgia, serif" : 'G, "Segoe UI", sans-serif');
+    root.style.setProperty("--voice", state.font === "N" ? "N, Georgia, serif" : state.font === "V" ? "Verdana, sans-serif" : 'G, "Segoe UI", sans-serif');
     document.querySelectorAll("[data-seg]").forEach((s) => s.querySelectorAll("button").forEach((x) =>
       x.setAttribute("aria-pressed", String(state[s.dataset.seg] === x.dataset.v))));
     document.querySelectorAll("[data-sw]").forEach((x) => {
@@ -253,7 +257,7 @@ PS C:\shop&gt; _</pre></div></div>
       return `<tr class="${s === state.size ? "on" : ""}"><td>${s} px</td><td>${m.w} px</td><td>${m.n}</td></tr>`; }).join("");
     root.style.setProperty("--scale", state.size / 15);
     $("sk").style.width = px ? (px / 1200) * 100 + "%" : "100%";
-    const ctx = document.createElement("canvas").getContext("2d"); ctx.font = "16px " + (state.font === "N" ? "N" : "G");
+    const ctx = document.createElement("canvas").getContext("2d"); ctx.font = "16px " + ({ N: "N", G: "G", V: "Verdana" })[state.font];
     const probe = "The signature check now reads the raw body first, so a changed header can no longer break it.";
     $("cap").textContent = px ? `Up to ${px} px wide, about ${Math.round(px / (ctx.measureText(probe).width / probe.length * state.size / 15))} characters per line` : "As wide as the chat area";
     if (state.scene !== "chat" && state.scene !== "doc") return;

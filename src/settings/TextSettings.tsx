@@ -163,7 +163,7 @@ export function TextSettingsPage({
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-line bg-surface-card px-3.5 py-3">
-        <Row title="Text size" hint="Chat, side panel and code scale together">
+        <Row title="Text size" hint="Chat, and what you open in the side panel">
           <div className="flex w-64 items-center gap-3">
             <Slider
               aria-label="Text size"
@@ -178,7 +178,7 @@ export function TextSettingsPage({
             </span>
           </div>
         </Row>
-        <Row title="Chat font" hint="Messages and tables">
+        <Row title="Chat font" hint="Messages, tables and documents">
           <FontPicker kind="chat" value={text.chatFont} fonts={fonts} onChange={(chatFont) => onCommit({ chatFont })} />
         </Row>
         <Row title="Code font" hint="Code, terminal and diffs">
@@ -210,7 +210,7 @@ export function TextSettingsPage({
             </span>
           </div>
         </Row>
-        <Row title="Line spacing">
+        <Row title="Line spacing" hint="Messages and documents">
           <Segmented<LineSpacing>
             size="sm"
             aria-label="Line spacing"
@@ -223,7 +223,7 @@ export function TextSettingsPage({
             ]}
           />
         </Row>
-        <Row title="Chat width" hint="How wide the message column grows">
+        <Row title="Chat width" hint="Messages and the message box">
           <Segmented<ChatWidth>
             size="sm"
             aria-label="Chat width"

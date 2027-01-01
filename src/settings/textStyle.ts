@@ -1,5 +1,6 @@
 // Applies Appearance > Text (T-089) to the page as CSS variables on <html>. Chat, side panel and code
-// read them (styles.css: .hub-chat-text, .hub-side-text, .hub-chat-column, .hub-chat-box, .hub-doc-page, .hub-leading, --font-mono),
+// read them (styles.css: .hub-chat-text, .hub-side-text, .hub-chat-column, .hub-chat-box, .hub-doc-page,
+// .hub-doc-text, .hub-leading, --font-mono),
 // so they scale together. A value left at its default removes the variable, so nothing changes.
 import { chatTextColors } from "./chatColor";
 export { MAX_CHAT_BRIGHTNESS, MIN_CHAT_BRIGHTNESS, TEXT_TINTS, isHexColor } from "./chatColor";
