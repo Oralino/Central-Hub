@@ -22,7 +22,7 @@ export interface NewChatPicks {
   engine: Engine;
 }
 
-const LOCAL_IDS: LocalSourceId[] = ["ollama", "strata", "freellm", "anthropic", "openai"];
+const LOCAL_IDS: LocalSourceId[] = ["ollama", "strata", "freellm", "anthropic", "openai", "xai"];
 /** Sources that are servers on this PC: an empty list may fill once the owner starts one. */
 const LOCAL_SERVERS: LocalSourceId[] = ["ollama", "strata", "freellm"];
 export const ENGINE_LABEL: Record<Engine, string> = { claudeCode: "Claude Code tools", plain: "Plain chat" };
@@ -127,7 +127,7 @@ export function useNewChatPicks(defaultFolder: string | null) {
           ? (s.effort as Effort)
           : "medium";
     return {
-      tool: s.tool === "antigravity" || s.tool === "codex" ? s.tool : "claudeCode",
+      tool: s.tool === "antigravity" || s.tool === "codex" || s.tool === "grok" ? s.tool : "claudeCode",
       model: typeof s.model === "string" ? s.model : "opus",
       effort,
       folder: "folder" in s ? (typeof s.folder === "string" ? s.folder : null) : (defaultFolder ?? null),
@@ -175,7 +175,10 @@ export function useNewChatPicks(defaultFolder: string | null) {
       ? (catalog.local.find((s) => s.id === saved.source)?.models ?? []).find((f) => f.id === saved.model)
       : saved.tool === "claudeCode"
         ? matchModel(catalog.claudeInstalled ? catalog.claude : [], saved.model)
-        : matchModel(saved.tool === "codex" ? catalog.codex : catalog.antigravity, saved.model);
+        : matchModel(
+            saved.tool === "codex" ? catalog.codex : saved.tool === "grok" ? catalog.grok : catalog.antigravity,
+            saved.model,
+          );
   const picks = family && family.id !== saved.model ? { ...saved, model: family.id } : saved;
   const source = (picks.source && catalog?.local.find((s) => s.id === picks.source)) || null;
   const effort = family ? fitEffort(family, picks.effort) : picks.effort;

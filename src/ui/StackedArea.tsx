@@ -3,7 +3,7 @@
 // under the pointer while it hovers the chart.
 import { useState, type PointerEvent } from "react";
 
-export type AreaTone = "neutral" | "claude" | "ollama" | "antigravity" | "freellm" | "strata" | "codex";
+export type AreaTone = "neutral" | "claude" | "ollama" | "antigravity" | "freellm" | "strata" | "codex" | "grok";
 
 const FILL: Record<AreaTone, string> = {
   neutral: "fill-text-tertiary",
@@ -13,6 +13,7 @@ const FILL: Record<AreaTone, string> = {
   freellm: "fill-provider-freellm",
   strata: "fill-provider-strata",
   codex: "fill-provider-codex",
+  grok: "fill-provider-grok",
 };
 
 const SWATCH: Record<AreaTone, string> = {
@@ -23,6 +24,7 @@ const SWATCH: Record<AreaTone, string> = {
   freellm: "bg-provider-freellm",
   strata: "bg-provider-strata",
   codex: "bg-provider-codex",
+  grok: "bg-provider-grok",
 };
 
 export interface AreaSeries {

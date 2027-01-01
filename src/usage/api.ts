@@ -52,13 +52,21 @@ export interface QuotaPool {
   weeklyRemainingPct: number | null;
   fiveHourResets: string | null;
   weeklyResets: string | null;
-  /** "monthly" when the long window is 30 days (Codex's free plan); absent or null means weekly. */
+  /** "monthly" when the long window is 30 days (Codex's free plan); Grok sends its period's word, or
+   * "plan" when it names none (T-230); absent or null means weekly. */
   longWindow?: string | null;
 }
 
-/** What the long window is called: "weekly" or "monthly". */
-export const longWindowName = (pool: Pick<QuotaPool, "longWindow">): "weekly" | "monthly" =>
-  pool.longWindow === "monthly" ? "monthly" : "weekly";
+/** What the long window is called: "weekly", "monthly", "plan", or Grok's own word for its period. */
+export const longWindowName = (pool: Pick<QuotaPool, "longWindow">): string => pool.longWindow || "weekly";
+
+/** The long window in a few letters, where there is no room for the word. */
+export const longWindowShort = (pool: Pick<QuotaPool, "longWindow">): string => {
+  const name = longWindowName(pool);
+  return name === "weekly" ? "wk" : name === "monthly" ? "mo" : name;
+};
+
+export const capitalized = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 export interface ProviderQuota {
   provider: string;
@@ -114,9 +122,9 @@ export const getUsageSeries = (period: UsagePeriod, by: UsageGroupBy) =>
 export const getProviderQuotas = (refresh: QuotaRefresh[] = []) =>
   invoke<ProviderQuota[]>("get_provider_quotas", { refresh });
 /** Providers whose quota is read by running their CLI (Claude Code's comes from its runs). */
-export type QuotaRefresh = "antigravity" | "codex";
+export type QuotaRefresh = "antigravity" | "codex" | "grok";
 /** Every provider `getProviderQuotas` can refresh: the Usage tab's set. */
-export const ALL_QUOTA_REFRESH: QuotaRefresh[] = ["antigravity", "codex"];
+export const ALL_QUOTA_REFRESH: QuotaRefresh[] = ["antigravity", "codex", "grok"];
 
 /** Calls `cb` when the launch-time Claude Code reading lands (src-tauri usage::quota); returns the unlisten. */
 export const onClaudeQuotaUpdated = (cb: () => void) => {

@@ -19,6 +19,7 @@ import type {
 import { DEFAULT_RULES, DEFAULT_SUBAGENTS, DEFAULT_TEXT, errorText } from "./api";
 import { api } from "./client";
 import {
+  Badge,
   Button,
   Callout,
   Icon,
@@ -50,7 +51,7 @@ import { WorktreeFolderCard } from "./WorktreeFolderCard";
 import { GithubAccountsCard } from "./GithubAccountsCard";
 import { CentralApiSection } from "./CentralApiSection";
 import { RoutingRules } from "./RoutingRules";
-import { ToolsSection } from "./ToolsSection";
+import { pickProgram, ToolsSection } from "./ToolsSection";
 import { RulesSettingsPage } from "./RulesSettings";
 import { PhonesSettings } from "../phones/PhonesSettings";
 
@@ -144,16 +145,20 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: "custom", label: "Custom" },
 ];
 
-type CanonicalProviderId = "claude" | "antigravity" | "anthropic" | "openai" | "ollama" | "strata" | "codex";
+type CanonicalProviderId =
+  "claude" | "antigravity" | "anthropic" | "openai" | "xai" | "ollama" | "strata" | "codex" | "grok";
+type KeyProviderId = "anthropic" | "openai" | "xai";
 
 const PROVIDER_ORDER: CanonicalProviderId[] = [
   "claude",
   "antigravity",
   "anthropic",
   "openai",
+  "xai",
   "ollama",
   "strata",
   "codex",
+  "grok",
 ];
 
 function canonicalId(raw: string): CanonicalProviderId | null {
@@ -171,6 +176,12 @@ function canonicalId(raw: string): CanonicalProviderId | null {
     case "openai":
     case "openaiapi":
       return "openai";
+    case "xai":
+    case "grokapi":
+      return "xai";
+    case "grok":
+    case "grokcli":
+      return "grok";
     case "ollama":
       return "ollama";
     case "strata":
@@ -229,6 +240,28 @@ function defaultProviderFallback(id: CanonicalProviderId): ProviderStatus {
         detail: null,
         models: [],
       };
+    case "xai":
+      return {
+        id: "xai",
+        label: "Grok API",
+        kind: "api",
+        available: false,
+        configured: false,
+        maskedKey: null,
+        detail: null,
+        models: [],
+      };
+    case "grok":
+      return {
+        id: "grok",
+        label: "Grok",
+        kind: "cli",
+        available: false,
+        configured: false,
+        maskedKey: null,
+        detail: null,
+        models: [],
+      };
     case "ollama":
       return {
         id: "ollama",
@@ -264,6 +297,13 @@ function defaultProviderFallback(id: CanonicalProviderId): ProviderStatus {
       };
   }
 }
+
+/** The rows that take an API key: each saved as `CentralHub:<id>` in Windows Credential Manager. */
+const KEY_ROWS = {
+  anthropic: { label: "Anthropic API", mark: "anthropicApi", placeholder: "sk-ant-..." },
+  openai: { label: "OpenAI API", mark: "openAi", placeholder: "sk-..." },
+  xai: { label: "Grok API", mark: "grokApi", placeholder: "xai-..." },
+} as const;
 
 interface CredentialFormProps {
   placeholder: string;
@@ -414,7 +454,9 @@ export default function SettingsView({
 
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [checkingProviders, setCheckingProviders] = useState(false);
-  const [openKeyForm, setOpenKeyForm] = useState<"anthropic" | "openai" | null>(null);
+  // "grok" is the xAI key form opened from the Grok CLI row; it saves the same key as "xai".
+  const [openKeyForm, setOpenKeyForm] = useState<KeyProviderId | "grok" | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
   const [savingKeyFor, setSavingKeyFor] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
@@ -688,7 +730,33 @@ export default function SettingsView({
     }
   }
 
-  async function handleSaveKey(providerId: "anthropic" | "openai", label: string, rawKey: string) {
+  /** The Grok row's Sign in: the core opens the browser; the statuses are read again after. */
+  async function handleGrokSignIn() {
+    setSigningIn(true);
+    setError(null);
+    try {
+      await api.signInGrok();
+      await loadProviders("Signed in to Grok.");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSigningIn(false);
+    }
+  }
+
+  async function handleLocateGrok() {
+    setError(null);
+    try {
+      const path = await pickProgram();
+      if (!path) return;
+      await api.toolSetPath("grok", path);
+      await loadProviders("Tool path saved.");
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  async function handleSaveKey(providerId: KeyProviderId, label: string, rawKey: string) {
     setSavingKeyFor(providerId);
     setError(null);
     try {
@@ -720,6 +788,8 @@ export default function SettingsView({
       });
       setOpenKeyForm(null);
       notify(`${label} saved to Windows Credential Manager.`);
+      // A saved xAI key also changes what the Grok CLI row says.
+      if (providerId === "xai") void loadProviders();
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -727,7 +797,7 @@ export default function SettingsView({
     }
   }
 
-  async function handleRemoveKey(providerId: "anthropic" | "openai", label: string) {
+  async function handleRemoveKey(providerId: KeyProviderId, label: string) {
     setSavingKeyFor(providerId);
     setError(null);
     try {
@@ -746,6 +816,7 @@ export default function SettingsView({
       );
       if (openKeyForm === providerId) setOpenKeyForm(null);
       notify(`${label} removed from Windows Credential Manager.`);
+      if (providerId === "xai") void loadProviders();
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -1672,11 +1743,9 @@ export default function SettingsView({
                         );
                       }
 
-                      if (canon === "anthropic" || canon === "openai") {
-                        const isAnthropic = canon === "anthropic";
-                        const label = isAnthropic ? "Anthropic API" : "OpenAI API";
-                        const targetName = isAnthropic ? "CentralHub:anthropic" : "CentralHub:openai";
-                        const placeholder = isAnthropic ? "sk-ant-..." : "sk-...";
+                      if (canon === "anthropic" || canon === "openai" || canon === "xai") {
+                        const { label, mark, placeholder } = KEY_ROWS[canon];
+                        const targetName = `CentralHub:${canon}`;
                         const isOpen = openKeyForm === canon;
 
                         return (
@@ -1684,7 +1753,7 @@ export default function SettingsView({
                             <div className="flex items-start justify-between gap-4 max-sm:flex-col max-sm:gap-3">
                               <div className="space-y-1">
                                 <div className="flex items-center gap-2">
-                                  <ProviderChip provider={isAnthropic ? "anthropicApi" : "openAi"}>
+                                  <ProviderChip provider={mark}>
                                     {label} <span className="font-mono">$</span>
                                   </ProviderChip>
                                   <span
@@ -1840,6 +1909,86 @@ export default function SettingsView({
                                 <option value="never">Never</option>
                               </select>
                             </div>
+                          </div>
+                        );
+                      }
+
+                      if (canon === "grok") {
+                        const ready = status.available && status.configured;
+                        const signedOut = status.available && !status.configured;
+                        const count = status.models.length;
+                        return (
+                          <div key={canon} className="space-y-2.5 p-3.5">
+                            <div className="flex items-start justify-between gap-4 max-sm:flex-col max-sm:gap-3">
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-2">
+                                  <ProviderChip provider="grok">Grok</ProviderChip>
+                                  <span role="status">
+                                    {ready ? (
+                                      <Badge tone="success" icon="check">
+                                        Ready
+                                      </Badge>
+                                    ) : signedOut ? (
+                                      <Badge tone="warning" icon="alert">
+                                        Sign in needed
+                                      </Badge>
+                                    ) : (
+                                      <Badge>Not installed</Badge>
+                                    )}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-text-muted" aria-live="polite">
+                                  {ready
+                                    ? `${status.maskedKey ? "Using your saved xAI API key." : "Signed in with your Grok plan."}${count > 0 ? ` ${count} ${count === 1 ? "model" : "models"}.` : ""}`
+                                    : signingIn
+                                      ? "Waiting for you to finish signing in in your browser…"
+                                      : signedOut
+                                        ? "Opens your browser. Uses your Grok plan, or save an xAI API key and pay per use."
+                                        : "Installs xAI's command line tool for your Windows account."}
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5 sm:-mt-0.5">
+                                {signedOut ? (
+                                  <>
+                                    <Button
+                                      size="sm"
+                                      onClick={() => setOpenKeyForm((f) => (f === "grok" ? null : "grok"))}
+                                    >
+                                      Use API key
+                                    </Button>
+                                    <Button
+                                      variant="primary"
+                                      size="sm"
+                                      busy={signingIn}
+                                      onClick={() => void handleGrokSignIn()}
+                                    >
+                                      Sign in
+                                    </Button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Button size="sm" aria-label="Locate Grok" onClick={() => void handleLocateGrok()}>
+                                      Locate…
+                                    </Button>
+                                    {!status.available && (
+                                      // Settings > Tools asks before it runs the installer and shows its output.
+                                      <Button variant="primary" size="sm" onClick={() => setSection("tools")}>
+                                        Install
+                                      </Button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            {signedOut && openKeyForm === "grok" && (
+                              <CredentialForm
+                                placeholder={KEY_ROWS.xai.placeholder}
+                                saveLabel="Save key"
+                                saving={savingKeyFor === "xai"}
+                                onSave={(raw) => handleSaveKey("xai", "Grok API key", raw)}
+                                onCancel={() => setOpenKeyForm(null)}
+                              />
+                            )}
                           </div>
                         );
                       }

@@ -72,6 +72,20 @@ let mockTools: ToolSetupStatus[] = [
     update: mockUpdate({}),
   },
   {
+    id: "grok",
+    label: "Grok",
+    installed: true,
+    path: "C:\\Users\\you\\.grok\\bin\\grok.exe",
+    source: "detected",
+    version: "1.0.0",
+    install: {
+      kind: "command",
+      display: 'powershell.exe -NoProfile -Command "irm https://x.ai/cli/install.ps1 | iex"',
+    },
+    installing: false,
+    update: mockUpdate({}, "1.0.0"),
+  },
+  {
     id: "ollama",
     label: "Ollama",
     installed: true,
@@ -256,7 +270,39 @@ let mockProviders: ProviderStatus[] = [
     detail: null,
     models: [],
   },
+  // `?grok=missing` or `?grok=ready` shows the other states of the Grok row; Sign in also makes it ready.
+  {
+    id: "grok",
+    label: "Grok",
+    kind: "cli",
+    available: mockGrokState() !== "missing",
+    configured: mockGrokState() === "ready",
+    maskedKey: null,
+    detail: null,
+    models: mockGrokState() === "ready" ? ["grok-4.7", "grok-4.6"] : [],
+  },
+  {
+    id: "xai",
+    label: "Grok API",
+    kind: "api",
+    available: false,
+    configured: false,
+    maskedKey: null,
+    detail: null,
+    models: [],
+  },
 ];
+
+function mockGrokState(): string {
+  return typeof window === "undefined" ? "" : (new URLSearchParams(window.location.search).get("grok") ?? "");
+}
+
+export async function signInGrok(): Promise<void> {
+  await new Promise((r) => setTimeout(r, 1200));
+  mockProviders = mockProviders.map((p) =>
+    p.id === "grok" ? { ...p, configured: true, models: ["grok-4.7", "grok-4.6"] } : p,
+  );
+}
 
 function maskSecret(raw: string): string {
   const trimmed = raw.trim();

@@ -200,6 +200,26 @@ const mockStatuses: ProviderStatus[] = [
     detail: "Not installed",
     models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
   },
+  {
+    id: "grok",
+    label: "Grok",
+    kind: "cli",
+    available: true,
+    configured: true,
+    maskedKey: null,
+    detail: null,
+    models: ["grok-4.7", "grok-4.6"],
+  },
+  {
+    id: "xai",
+    label: "Grok API",
+    kind: "api",
+    available: false,
+    configured: false,
+    maskedKey: null,
+    detail: "No API key saved",
+    models: ["grok-4.7", "grok-4.6", "grok-4.3"],
+  },
 ];
 
 function clone<T>(value: T): T {
@@ -253,7 +273,7 @@ export async function checkTeam(team: RosterPreset): Promise<MemberStatus[]> {
               ? `Strata doesn't list "${a.model}".`
               : "Codex isn't set up, or its model list couldn't be read.",
         inChats: true,
-        paid: a.provider === "anthropicApi" || a.provider === "openAi",
+        paid: a.provider === "anthropicApi" || a.provider === "openAi" || a.provider === "grokApi",
         quotaLeft: quota[a.provider] ?? null,
         exhausted: false,
       };

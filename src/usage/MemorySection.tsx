@@ -28,6 +28,7 @@ function toneOf(provider: string): { tone: AreaTone; family: string; name: strin
   if (key === "ollama") return { tone: "ollama", family: "ollama", name: "Ollama" };
   if (key === "strata") return { tone: "strata", family: "strata", name: "Strata" };
   if (key.startsWith("freellm") || key === "gateway") return { tone: "freellm", family: "freellm", name: "FreeLLM" };
+  if (key.startsWith("grok") || key === "xai") return { tone: "grok", family: "grok", name: "Grok" };
   if (key === "codex" || key.startsWith("openai")) return { tone: "codex", family: "codex", name: "Codex" };
   return { tone: "neutral", family: key, name: provider };
 }

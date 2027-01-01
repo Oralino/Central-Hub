@@ -44,11 +44,12 @@ export const TOOL_NAME: Record<ChatTool, string> = {
   claudeCode: "Claude Code",
   antigravity: "Antigravity",
   codex: "Codex",
+  grok: "Grok",
   hub: "Hub",
 };
 
 const canDeleteChat = (tool: ChatTool) =>
-  tool === "hub" || tool === "claudeCode" || tool === "antigravity" || tool === "codex";
+  tool === "hub" || tool === "claudeCode" || tool === "antigravity" || tool === "codex" || tool === "grok";
 
 /** Ids of the chats waiting for the owner (T-090): a pending approval or a blocked linked job. */
 const NO_CHATS: ReadonlySet<string> = new Set();
@@ -545,7 +546,7 @@ function ProjectsTreeBody({
               )}
               {deletePreview.archivedSegments > 0 && (
                 <p className="text-[11px] text-text-muted">
-                  {deletePreview.archivedSegments} linked Antigravity/Codex segment
+                  {deletePreview.archivedSegments} linked Antigravity, Codex or Grok segment
                   {deletePreview.archivedSegments === 1 ? "" : "s"} in this thread will be archived instead of deleted.
                 </p>
               )}

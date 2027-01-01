@@ -15,7 +15,7 @@ export type RequestKind = "command" | "file" | "plan" | "question" | "other";
 export interface ApprovalRequest {
   id: string;
   source: ApprovalSource;
-  /** The tool that asks: "Claude Code" or "Antigravity" (T-140). */
+  /** The tool that asks: "Claude Code", "Antigravity" (T-140) or "Grok" (T-230). */
   agent: string;
   /** Who asks when it isn't the chat's own agent: "Subagent · Gemini Neon". */
   asker: string | null;

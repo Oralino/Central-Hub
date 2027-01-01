@@ -2,6 +2,7 @@
 //! (Windows Job Object, no window, timeout) and parses 5-hour and weekly remaining %
 //! for Gemini and Claude/GPT pools. Claude Code's and Codex's plan quotas are read for free
 //! from what their own runs report (T-114: Codex's session files and app-server updates).
+//! Grok's comes from `grok usage --json`, throttled and cached like `agy usage` (T-230).
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -16,7 +17,7 @@ use crate::providers::process::{self, CliCommand, Limits, LineParser};
 
 use super::model::{ProviderQuota, QuotaPool, QuotaStatus};
 
-/// The shortest gap between two `agy usage` runs or two Codex probes, even when a refresh is
+/// The shortest gap between two `agy usage` (or `grok usage`) runs or two Codex probes, even when a refresh is
 /// asked for: a view that asks twice in a row (React effects in dev) starts one, not two.
 const REFRESH_MIN_GAP: Duration = Duration::from_secs(5);
 /// The shortest gap between two re-reads because a reset time passed, so a reading whose reset
@@ -24,9 +25,10 @@ const REFRESH_MIN_GAP: Duration = Duration::from_secs(5);
 const RESET_RECHECK_GAP: Duration = Duration::from_secs(300);
 
 /// Reads quotas for all supported plan/quota providers (T-124: only when they can have changed).
-/// Programs run only for the providers named in `refresh` ("antigravity", "codex"), for one
-/// never read yet (the app's first request, at startup), after an Antigravity run ended
-/// anywhere (`note_agy_used`), and for an Antigravity reading whose reset time has passed.
+/// Programs run only for the providers named in `refresh` ("antigravity", "codex", "grok"), for
+/// one never read yet (the app's first request, at startup), after an Antigravity or Grok run
+/// ended anywhere (`note_agy_used`, `note_grok_used`), and for an Antigravity or Grok reading
+/// whose reset time has passed.
 /// Everything else is the last reading, so switching chats or a Claude Code reply starts
 /// neither `agy` (with its MCP servers) nor `codex app-server`. Claude Code's
 /// entry never runs anything: it is the latest reading its runs reported. Missing or
@@ -38,6 +40,7 @@ pub fn read_provider_quotas(roots: &Roots, refresh: &[String]) -> Vec<ProviderQu
         agy_quota(roots, wants("antigravity")),
         read_claude_quota(&roots.home),
         read_codex_quota(roots, wants("codex")),
+        grok_quota(roots, wants("grok")),
     ]
 }
 
@@ -78,25 +81,60 @@ pub(super) fn agy_stale(
         || (age >= RESET_RECHECK_GAP && agy_reset_passed(quota, now_s))
 }
 
-/// Antigravity's card for `read_provider_quotas`. The cache lock is held only to decide, so a
-/// request that needs no run answers at once while `agy usage` runs for another; a second lock
-/// lets only one run go at a time, and a caller that waited on it reuses that run's reading.
+/// Antigravity's card for `read_provider_quotas`, through `cached_cli_quota`.
 fn agy_quota(roots: &Roots, wants: bool) -> ProviderQuota {
     static RUN: Mutex<()> = Mutex::new(());
     let exe = roots.agy_exe();
+    cached_cli_quota(&AGY_CACHE, &RUN, &AGY_USED, exe, wants, |exe| {
+        read_agy_quota(exe, &roots.home)
+    })
+}
+
+/// The last `grok usage` reading, the same shape as Antigravity's.
+static GROK_CACHE: Mutex<Option<AgyReading>> = Mutex::new(None);
+/// Set when a Grok run ended, so the next quota request reads `grok usage` again.
+static GROK_USED: AtomicBool = AtomicBool::new(false);
+
+/// Records that a Grok run just ended, so its plan use may have changed. For the Grok parsers to
+/// call as a reply ends, like `note_agy_used`; cheap.
+pub fn note_grok_used() {
+    GROK_USED.store(true, Ordering::SeqCst);
+}
+
+/// Grok's card for `read_provider_quotas`, through `cached_cli_quota` (T-230).
+fn grok_quota(roots: &Roots, wants: bool) -> ProviderQuota {
+    static RUN: Mutex<()> = Mutex::new(());
+    let exe = roots.grok_exe();
+    cached_cli_quota(&GROK_CACHE, &RUN, &GROK_USED, exe, wants, |exe| {
+        read_grok_quota(exe, &roots.home)
+    })
+}
+
+/// One CLI's cached quota card, read again with `read` when `agy_stale` says so. The cache lock is
+/// held only to decide, so a request that needs no run answers at once while the CLI runs for
+/// another; `run` lets only one run go at a time, and a caller that waited on it reuses that run's
+/// reading. Called by `agy_quota` and `grok_quota`.
+fn cached_cli_quota(
+    cache: &Mutex<Option<AgyReading>>,
+    run: &Mutex<()>,
+    used: &AtomicBool,
+    exe: std::path::PathBuf,
+    wants: bool,
+    read: impl FnOnce(&Path) -> ProviderQuota,
+) -> ProviderQuota {
     let now_s = (super::now_ms() / 1000) as i64;
     {
-        let cache = AGY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = cache.as_ref()
-            && !agy_stale(Some(c), &exe, wants, AGY_USED.load(Ordering::SeqCst), now_s)
+            && !agy_stale(Some(c), &exe, wants, used.load(Ordering::SeqCst), now_s)
         {
             return c.2.clone();
         }
     }
-    let _run = RUN.lock().unwrap_or_else(|e| e.into_inner());
-    // Another caller may have read it while this one waited for `RUN`.
+    let _run = run.lock().unwrap_or_else(|e| e.into_inner());
+    // Another caller may have read it while this one waited for `run`.
     {
-        let cache = AGY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((for_exe, at, quota)) = cache.as_ref()
             && *for_exe == exe
             && at.elapsed() < REFRESH_MIN_GAP
@@ -105,10 +143,9 @@ fn agy_quota(roots: &Roots, wants: bool) -> ProviderQuota {
         }
     }
     // Cleared before the run, so a run that ends while this one reads still counts next time.
-    AGY_USED.store(false, Ordering::SeqCst);
-    let quota = read_agy_quota(&exe, &roots.home);
-    *AGY_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some((exe, Instant::now(), quota.clone()));
+    used.store(false, Ordering::SeqCst);
+    let quota = read(&exe);
+    *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((exe, Instant::now(), quota.clone()));
     quota
 }
 
@@ -786,6 +823,126 @@ pub fn read_agy_quota(agy_exe: &Path, cwd: &Path) -> ProviderQuota {
     }
 
     parse_agy_usage(&text, failed.as_deref())
+}
+
+/// A Grok card with no reading, and why.
+fn grok_without(status: QuotaStatus, why: impl Into<String>) -> ProviderQuota {
+    ProviderQuota {
+        provider: "grok".into(),
+        status,
+        pools: Vec::new(),
+        message: Some(why.into()),
+        as_of_ms: None,
+    }
+}
+
+/// Runs `grok usage --json` with a 15 s idle timeout and parses its output. Called by
+/// `grok_quota`.
+pub fn read_grok_quota(grok_exe: &Path, cwd: &Path) -> ProviderQuota {
+    if !grok_exe.is_file() {
+        return grok_without(QuotaStatus::NotInstalled, "Grok CLI isn't installed.");
+    }
+    let cmd = CliCommand {
+        program: grok_exe.to_path_buf(),
+        args: vec!["usage".into(), "--json".into()],
+        cwd: cwd.to_path_buf(),
+        stdin: Vec::new(),
+        env_remove: Vec::new(),
+        env: Vec::new(),
+    };
+    let parser: LineParser = Box::new(|line: &str| {
+        vec![ProviderEvent::TextDelta {
+            text: line.to_string(),
+        }]
+    });
+    let limits = Limits {
+        idle: Duration::from_secs(15),
+        grace: Duration::from_secs(5),
+        raw_lines: false,
+        stderr_lines: false,
+    };
+    let task = match process::start(cmd, parser, limits) {
+        Ok(t) => t,
+        Err(e) => {
+            return grok_without(
+                QuotaStatus::Unavailable,
+                format!("Couldn't run grok usage: {e}."),
+            );
+        }
+    };
+    let mut text = String::new();
+    let mut failed: Option<String> = None;
+    for event in task.events.iter() {
+        match event {
+            ProviderEvent::TextDelta { text: line } => {
+                text.push_str(&line);
+                text.push('\n');
+            }
+            ProviderEvent::Failed { error } => failed = Some(error),
+            _ => {}
+        }
+    }
+    parse_grok_usage(&text, failed.as_deref())
+}
+
+/// Pure parser for `grok usage --json`: one window, named by `period` ("weekly") or "plan" when
+/// it is null, kept in the pool's long window. Anything but status "ok" with a readable
+/// `usedPercent` gives a card without numbers, never one that says 0% used.
+pub fn parse_grok_usage(text: &str, exit_error: Option<&str>) -> ProviderQuota {
+    let value = serde_json::from_str::<serde_json::Value>(text.trim()).ok();
+    let ok = value.as_ref().filter(|v| v["status"] == "ok");
+    let Some(v) = ok else {
+        if looks_unauthenticated(text) || exit_error.is_some_and(looks_unauthenticated) {
+            return grok_without(
+                QuotaStatus::NotSignedIn,
+                "Sign in to Grok to see its plan use.",
+            );
+        }
+        let why = value
+            .as_ref()
+            .and_then(|v| v["status"].as_str())
+            .map(|s| format!("Grok reported its plan use as \"{s}\"."))
+            .or_else(|| {
+                exit_error
+                    .filter(|e| !e.contains("exit code 0"))
+                    .map(|e| format!("Grok's plan use couldn't be read: {e}"))
+            })
+            .unwrap_or_else(|| "Couldn't read Grok's plan use from its output.".into());
+        return grok_without(QuotaStatus::Unavailable, why);
+    };
+    let Some(used) = v["usedPercent"].as_f64().filter(|p| *p >= 0.0) else {
+        return grok_without(
+            QuotaStatus::Unavailable,
+            "Grok didn't report how much of the plan is used.",
+        );
+    };
+    let period = match &v["period"] {
+        serde_json::Value::Null => "plan".into(),
+        serde_json::Value::String(p)
+            if !p.is_empty() && p.chars().all(|c| c.is_ascii_alphabetic()) =>
+        {
+            p.to_ascii_lowercase()
+        }
+        _ => {
+            return grok_without(
+                QuotaStatus::Unavailable,
+                "Grok named its plan period in a way Central can't read.",
+            );
+        }
+    };
+    ProviderQuota {
+        provider: "grok".into(),
+        status: QuotaStatus::Available,
+        pools: vec![QuotaPool {
+            name: "Grok".into(),
+            weekly_remaining_pct: Some((100.0 - used).max(0.0)),
+            weekly_resets: v["resetsAt"].as_str().map(str::to_string),
+            long_window: Some(period),
+            ..Default::default()
+        }],
+        message: None,
+        as_of_ms: None,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

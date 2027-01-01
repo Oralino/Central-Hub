@@ -185,7 +185,9 @@ function PlansSection() {
                         const at = resetShort(w.resets, now);
                         return (
                           <li key={w.kind} className="flex items-center gap-2">
-                            <span className="w-9 shrink-0 font-mono text-[11px] text-text-muted">{w.kind}</span>
+                            <span className="w-9 shrink-0 font-mono text-[11px] text-text-muted">
+                              {w.word ?? w.kind}
+                            </span>
                             <UsedBar used={w.used} className="h-1 min-w-0 flex-1" />
                             <span className="shrink-0 text-[11px] text-text-muted tabular-nums">
                               {w.used}% used{at ? `, resets ${at}` : ""}

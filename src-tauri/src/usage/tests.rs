@@ -11,7 +11,8 @@ use super::model::{
 };
 use super::names::ChatNames;
 use super::quota::{
-    agy_reset_passed, agy_stale, parse_agy_usage, read_agy_quota, read_provider_quotas,
+    agy_reset_passed, agy_stale, parse_agy_usage, parse_grok_usage, read_agy_quota,
+    read_provider_quotas,
 };
 
 const DAY_MS: u64 = 86_400_000;
@@ -304,11 +305,13 @@ fn parse_agy_usage_handles_not_signed_in_and_missing_cli() {
     assert_eq!(agy.status, QuotaStatus::NotInstalled);
 
     let all = read_provider_quotas(&roots, &[]);
-    assert_eq!(all.len(), 3);
+    assert_eq!(all.len(), 4);
     assert_eq!(all[0].provider, "antigravity");
     assert_eq!(all[0].status, QuotaStatus::NotInstalled);
     assert_eq!(all[1].provider, "claude_code");
     assert_eq!(all[2].provider, "codex");
+    assert_eq!(all[3].provider, "grok");
+    assert_eq!(all[3].status, QuotaStatus::NotInstalled);
 }
 
 #[test]
@@ -1388,4 +1391,50 @@ fn an_agy_reading_is_reread_only_when_it_can_have_changed() {
         false,
         now_s
     ));
+}
+
+/// Real `grok usage --json` output on the free plan (T-230), and a period word.
+#[test]
+fn parse_grok_usage_reads_one_window_named_by_its_period() {
+    let text = r#"{"status":"ok","plan":"Free","period":null,"usedPercent":23.5,"resetsAt":"2027-02-01T22:41:07Z","payAsYouGo":{"mode":"disabled"},"partialFailure":null}"#;
+    let q = parse_grok_usage(text, None);
+    assert_eq!(q.provider, "grok");
+    assert_eq!(q.status, QuotaStatus::Available);
+    assert_eq!(q.pools.len(), 1);
+    assert_eq!(q.pools[0].weekly_remaining_pct, Some(76.5));
+    assert_eq!(q.pools[0].five_hour_remaining_pct, None);
+    assert_eq!(
+        q.pools[0].weekly_resets.as_deref(),
+        Some("2027-02-01T22:41:07Z")
+    );
+    assert_eq!(q.pools[0].long_window.as_deref(), Some("plan"));
+
+    let weekly = parse_grok_usage(
+        r#"{"status":"ok","period":"Weekly","usedPercent":120,"resetsAt":null}"#,
+        None,
+    );
+    assert_eq!(weekly.pools[0].long_window.as_deref(), Some("weekly"));
+    assert_eq!(weekly.pools[0].weekly_remaining_pct, Some(0.0));
+    assert_eq!(weekly.pools[0].weekly_resets, None);
+}
+
+/// Anything unreadable is "not available" with a reason, never 0% used.
+#[test]
+fn parse_grok_usage_never_invents_a_number() {
+    for text in [
+        "",
+        "Usage: grok <command>",
+        r#"{"status":"error","usedPercent":0}"#,
+        r#"{"status":"ok","period":null}"#,
+        r#"{"status":"ok","usedPercent":"23.5"}"#,
+        r#"{"status":"ok","usedPercent":-1}"#,
+        r#"{"status":"ok","period":7,"usedPercent":10}"#,
+    ] {
+        let q = parse_grok_usage(text, None);
+        assert_eq!(q.status, QuotaStatus::Unavailable, "{text}");
+        assert!(q.pools.is_empty(), "{text}");
+        assert!(q.message.is_some(), "{text}");
+    }
+    let signed_out = parse_grok_usage("Not signed in. Run `grok login`.", Some("exit code 1"));
+    assert_eq!(signed_out.status, QuotaStatus::NotSignedIn);
 }

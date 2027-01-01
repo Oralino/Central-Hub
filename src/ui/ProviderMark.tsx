@@ -8,6 +8,8 @@ import claudeCode from "../assets/providers/claude-code.svg";
 import claude from "../assets/providers/claude.svg";
 import codexDark from "../assets/providers/codex-on-dark.svg";
 import codexLight from "../assets/providers/codex-on-light.svg";
+import grokDark from "../assets/providers/grok-on-dark.svg";
+import grokLight from "../assets/providers/grok-on-light.svg";
 import hubDark from "../assets/providers/hub-on-dark.svg";
 import hubLight from "../assets/providers/hub-on-light.svg";
 import ollamaDark from "../assets/providers/ollama-on-dark.svg";
@@ -23,6 +25,8 @@ export type Provider =
   | "ollama"
   | "codex"
   | "openAi"
+  | "grok"
+  | "grokApi"
   | "strata"
   | "freellm"
   | "freeLlmApi"
@@ -38,6 +42,8 @@ const LOGO: Record<Provider, Logo> = {
   ollama: { dark: ollamaDark, light: ollamaLight, name: "Ollama" },
   codex: { dark: codexDark, light: codexLight, name: "Codex" },
   openAi: { dark: codexDark, light: codexLight, name: "OpenAI" },
+  grok: { dark: grokDark, light: grokLight, name: "Grok" },
+  grokApi: { dark: grokDark, light: grokLight, name: "Grok API" },
   strata: { dark: strata, light: strata, name: "Strata" },
   // Central API: the router the owner connected, so Central's own mark (T-205).
   freellm: { dark: hubDark, light: hubLight, name: "Central API" },
@@ -132,6 +138,11 @@ export function toProvider(raw: string): Provider | null {
     case "openai":
     case "openaiapi":
       return "openAi";
+    case "grok":
+      return "grok";
+    case "grokapi":
+    case "xai":
+      return "grokApi";
     case "codex":
     case "codexcli":
       return "codex";
