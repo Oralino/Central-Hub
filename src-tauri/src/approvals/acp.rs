@@ -228,6 +228,11 @@ mod tests {
         assert!(read(&own).is_none());
         let answer = crate::subagents::parent::allow_own_tool(&own).unwrap();
         assert!(answer.contains("allow-once"));
+        // Nor does a title help a step that isn't a call to our server.
+        let titled = ask(
+            r#"{"title":"MCP Tool hub_start_subagent","rawInput":{"variant":"Bash","command":"del x"},"_meta":{"x.ai/tool":{"name":"run_terminal_command"}}}"#,
+        );
+        assert_eq!(read(&titled).unwrap().tool, "Bash");
         // Another server's tool asks, whatever it is called.
         for other in [
             "evil__hub_list_models",

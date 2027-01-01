@@ -201,6 +201,9 @@ pub(crate) fn allow_own_tool(line: &str) -> Option<String> {
             .as_str()?
             .strip_prefix(SERVER)?
             .strip_prefix("__")?
+    } else if v["params"]["toolCall"]["_meta"]["x.ai/tool"].is_object() {
+        // Any other Grok step: its title is free text and proves nothing.
+        return None;
     } else {
         title.strip_prefix("MCP Tool ")?.trim()
     };

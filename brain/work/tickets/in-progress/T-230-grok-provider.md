@@ -58,6 +58,8 @@ Branch `feat/T-230-grok-provider`.
 - Rules changed later don't reach a chat that is already open.
 - Sign-in to online MCP servers is done in Grok (`/mcps`).
 - Grok can't lead a build job.
+- On the free plan Grok stopped agent use while its own figure said 52.5% used, so the share on the Usage tab isn't a promise. The reply then shows Grok's reason.
+- With an API key, a run of many requests counts as one long prompt for the price, so its cost can be shown too high, never too low.
 
 ## Verification
 TBD

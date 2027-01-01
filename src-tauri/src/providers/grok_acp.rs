@@ -264,6 +264,7 @@ impl Parser {
             // The reason is in `data` when the message is only the code's name.
             let msg = err["data"]
                 .as_str()
+                .or_else(|| err["data"]["message"].as_str())
                 .or_else(|| err["message"].as_str())
                 .unwrap_or("unknown error");
             if let Some(sid) = steer_id {
@@ -284,10 +285,6 @@ impl Parser {
                 let mut out = vec![ProviderEvent::Notice { text: note }];
                 out.extend(self.next_request());
                 return out;
-            }
-            // A short limit on how often the plan may be used, not its allowance (found by test).
-            if msg.to_ascii_lowercase().contains("rate limited") {
-                return self.fail("Grok is limiting how often you can use it right now (rate limited). Try again in a few minutes, or use another model.".into());
             }
             return self.fail(format!("Grok: {}", shorten(msg, 300)));
         }
@@ -1166,15 +1163,9 @@ mod tests {
         assert!(
             matches!(out.last(), Some(ProviderEvent::Failed { error }) if error.contains("max_tokens"))
         );
-        let mut p = running("g-rate", ASK);
-        let out = p
-            .line(r#"{"jsonrpc":"2.0","id":100,"error":{"code":-32603,"message":"Rate limited"}}"#);
-        assert!(
-            matches!(&out[..], [ProviderEvent::Failed { error }] if error.contains("few minutes"))
-        );
         // Grok's own error text, such as a used-up plan.
         let mut p = running("g-err", ASK);
-        let out = p.line(r#"{"jsonrpc":"2.0","id":100,"error":{"code":-32603,"message":"Internal error","data":"You've reached your usage limit"}}"#);
+        let out = p.line(r#"{"jsonrpc":"2.0","id":100,"error":{"code":-32003,"message":"Rate limited","data":{"message":"You've hit your usage limit: Premium gives you more","failure":"rate_limited_changeable"}}}"#);
         assert!(
             matches!(&out[..], [ProviderEvent::Failed { error }] if error.contains("usage limit"))
         );

@@ -179,7 +179,8 @@ impl Provider for OpenAiProvider {
             }
 
             let mut sse = SseFeed::default();
-            let mut parser = OpenAiStreamParser::with_label(config.api_mode, &config.label);
+            let mut parser = OpenAiStreamParser::with_label(config.api_mode, &config.label)
+                .uncached_input(config.credential_id == "xai");
             let mut ended = false;
 
             let outcome = stream_lines(
@@ -288,6 +289,14 @@ impl OpenAiStreamParser {
         }
     }
 
+    /// Has the parser count cached input apart from the rest, as `usage::pricing` expects for Grok.
+    fn uncached_input(mut self, on: bool) -> Self {
+        if let Self::ChatCompletions(p) = &mut self {
+            p.uncached_input = on;
+        }
+        self
+    }
+
     pub fn feed(&mut self, event_name: &str, data: &str) -> Vec<ProviderEvent> {
         match self {
             Self::Responses(p) => p.feed(event_name, data),
@@ -313,6 +322,8 @@ struct PendingChatTool {
 #[derive(Debug, Default)]
 pub struct ChatCompletionsParser {
     label: Option<String>,
+    /// Report the input without its cached part (the Grok API, T-230).
+    uncached_input: bool,
     started: bool,
     response: String,
     usage: Option<Usage>,
@@ -423,6 +434,15 @@ impl ChatCompletionsParser {
                     .or_else(|| u["input_tokens_details"]["cached_tokens"].as_u64())
                     .unwrap_or(0),
                 cache_write_tokens: 0,
+            };
+            // Grok's usage leaves the cached part out of the input, as from its CLI (T-230).
+            let usage = if self.uncached_input {
+                Usage {
+                    input_tokens: usage.input_tokens.saturating_sub(usage.cache_read_tokens),
+                    ..usage
+                }
+            } else {
+                usage
             };
             self.usage = Some(usage);
             out.push(ProviderEvent::Usage(usage));
@@ -2240,6 +2260,15 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
                 error: "Grok API error".into()
             }]
         );
+        // Cached input is counted once: 20 prompt tokens, 4 of them cached.
+        let line = r#"{"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":8,"prompt_tokens_details":{"cached_tokens":4}}}"#;
+        for (grok, input) in [(true, 16), (false, 20)] {
+            let mut p = OpenAiStreamParser::with_label(OpenAiApiMode::ChatCompletions, "x")
+                .uncached_input(grok);
+            assert!(p.feed("message", line).iter().any(
+                |e| matches!(e, ProviderEvent::Usage(u) if u.input_tokens == input && u.cache_read_tokens == 4)
+            ));
+        }
         let mut p2 = OpenAiStreamParser::with_label(OpenAiApiMode::ChatCompletions, "Grok API");
         assert_eq!(
             p2.finish(),

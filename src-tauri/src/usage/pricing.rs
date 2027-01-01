@@ -107,8 +107,10 @@ fn is_grok_model(m: &str) -> bool {
 
 /// Estimated USD cost of `usage` on `model` when billed through an API key. Anthropic's
 /// `input_tokens` leave cache reads out and count cache writes (which get their premium
-/// here); OpenAI's and xAI's include the cached tokens, which are billed at the cached
-/// rate instead, and xAI doubles all rates at its long-context threshold.
+/// here); OpenAI's include the cached tokens, which are billed at the cached rate instead. Grok's
+/// leave them out, from its CLI and its API alike, and all its rates double once the whole prompt
+/// reaches the long-context threshold. A run of many requests counts as one prompt there, so the
+/// estimate can be too high, never too low.
 /// Used for every API-billed run whose tool doesn't report its own cost (T-073).
 pub fn api_cost_usd(model: &str, usage: Usage) -> f64 {
     let m = model.trim().to_ascii_lowercase();
@@ -119,13 +121,9 @@ pub fn api_cost_usd(model: &str, usage: Usage) -> f64 {
             .find(|(prefix, ..)| m.starts_with(prefix))
             .map(|&(_, i, c, o, d)| (i, c, o, d))
             .unwrap_or(GROK_FALLBACK_PRICE);
-        let mult = if usage.input_tokens >= double_at {
-            2.0
-        } else {
-            1.0
-        };
-        let uncached = usage.input_tokens.saturating_sub(usage.cache_read_tokens);
-        return (per(uncached, input)
+        let prompt = usage.input_tokens.saturating_add(usage.cache_read_tokens);
+        let mult = if prompt >= double_at { 2.0 } else { 1.0 };
+        return (per(usage.input_tokens, input)
             + per(usage.cache_read_tokens, cached)
             + per(usage.output_tokens, output))
             * mult;
@@ -212,7 +210,7 @@ mod tests {
     fn grok_models_use_grok_prices_and_double_at_long_context() {
         // Under 200k prompt tokens: 60k uncached + 40k cached + 10k output.
         let short = Usage {
-            input_tokens: 100_000,
+            input_tokens: 60_000,
             output_tokens: 10_000,
             cache_read_tokens: 40_000,
             ..Usage::default()
@@ -228,7 +226,7 @@ mod tests {
 
         // At 199,999 prompt tokens, rates are still 1x; at 200,000, all three rates double.
         let just_under = Usage {
-            input_tokens: 199_999,
+            input_tokens: 149_999,
             output_tokens: 100_000,
             cache_read_tokens: 50_000,
             ..Usage::default()
@@ -237,7 +235,7 @@ mod tests {
         assert!((api_cost_usd("grok-4.7", just_under) - want_under).abs() < 1e-9);
 
         let at_200k = Usage {
-            input_tokens: 200_000,
+            input_tokens: 150_000,
             output_tokens: 100_000,
             cache_read_tokens: 50_000,
             ..Usage::default()
@@ -249,7 +247,7 @@ mod tests {
         let want_5_at_200k = 0.15 * 2.00 + 0.05 * 0.20 + 0.1 * 6.00;
         assert!((api_cost_usd("grok-5-beta", at_200k) - want_5_at_200k).abs() < 1e-9);
         let at_256k = Usage {
-            input_tokens: 256_000,
+            input_tokens: 200_000,
             output_tokens: 100_000,
             cache_read_tokens: 56_000,
             ..Usage::default()
