@@ -430,6 +430,8 @@ impl StrataProvider {
             system,
             require_auth: false,
             idle_timeout: Duration::from_secs(30 * 60),
+            credential_id: "strata".to_string(),
+            label: "Strata".to_string(),
         };
         Self {
             inner: OpenAiProvider::with_config(store, config),

@@ -717,8 +717,10 @@ impl Subagents {
             branch: branch.is_some(),
             own_folder: branch == Some(true),
         };
-        if !matches!(tool, Tool::ClaudeCode | Tool::Codex | Tool::Antigravity)
-            || has == ToolSets::default()
+        if !matches!(
+            tool,
+            Tool::ClaudeCode | Tool::Codex | Tool::Antigravity | Tool::Grok
+        ) || has == ToolSets::default()
         {
             return parser;
         }
@@ -1758,7 +1760,7 @@ impl Subagents {
             .state()
             .parents
             .get(token)
-            .is_some_and(|p| p.tool == Tool::Antigravity);
+            .is_some_and(|p| matches!(p.tool, Tool::Antigravity | Tool::Grok));
         let secs = args["timeout_seconds"]
             .as_u64()
             .unwrap_or(if antigravity {
@@ -3697,7 +3699,7 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
     use crate::chats::runs;
     use crate::providers::credentials::WindowsCredentialStore;
     use crate::providers::process::{self, Limits};
-    use crate::providers::{claude_cli, ollama};
+    use crate::providers::{claude_cli, grok, grok_acp, ollama};
 
     let LaunchSpec {
         model,
@@ -3820,6 +3822,7 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
                 };
                 let asker = Some(format!("Subagent ({})", model.label));
                 let session = app.state::<crate::approvals::Approvals>().open_acp(
+                    Tool::Antigravity.label(),
                     source,
                     &cmd.cwd.clone(),
                     asker,
@@ -3832,6 +3835,62 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
                 process::start_interactive_plain(cmd, parser, Limits::default())
             };
             (task.map_err(failed)?, Tool::Antigravity, None)
+        }
+        "grok" => {
+            let families = runs::grok_models(roots, &chat_runs, false)?;
+            let family = families
+                .iter()
+                .find(|f| f.id == rest)
+                .ok_or("That Grok model isn't offered any more.")?;
+            let open = match resume {
+                Some(session) => {
+                    if chat_runs.is_chat_running(Tool::Grok, session) {
+                        return Err("The owner is using that subagent's chat right now. Try again later, or start a new subagent without continue_from.".into());
+                    }
+                    grok_acp::Open::Resume {
+                        session_id: session.to_string(),
+                    }
+                }
+                None => grok_acp::Open::New,
+            };
+            let (mut cmd, parser) = grok::run(
+                roots,
+                &WindowsCredentialStore,
+                grok::Start {
+                    open,
+                    cwd: cwd.clone(),
+                    model: Some(family.id.clone()),
+                    effort: catalog::nearest_effort(*effort, &family.efforts),
+                    // Plan mode alone still lets commands be asked for: a reader gets Grok's deny
+                    // rules, which hold whatever the model tries.
+                    access: if job == Job::Write {
+                        grok_acp::Access::Mode(mode)
+                    } else {
+                        grok_acp::Access::ReadOnly
+                    },
+                    prompt,
+                },
+            )?;
+            let parser = arm(Tool::Grok, &mut cmd, parser, None)?;
+            let task = if job == Job::Write && mode != PermissionMode::FullAccess {
+                let source = crate::approvals::ApprovalSource::Chat {
+                    chat_id: resume.map(str::to_string),
+                    model: Some(model.label.clone()),
+                };
+                let session = app.state::<crate::approvals::Approvals>().open_acp(
+                    Tool::Grok.label(),
+                    source,
+                    &cmd.cwd.clone(),
+                    Some(format!("Subagent ({})", model.label)),
+                )?;
+                if mode == PermissionMode::AcceptEdits {
+                    session.offer_auto();
+                }
+                session.start_acp(cmd, parser, Limits::default())
+            } else {
+                process::start_interactive_plain(cmd, parser, Limits::default())
+            };
+            (task.map_err(failed)?, Tool::Grok, None)
         }
         "codex" => {
             let (mut cmd, parser) = match resume {
@@ -3960,12 +4019,12 @@ fn launch_real(app: &AppHandle, spec: &LaunchSpec) -> Result<Launched, String> {
 
 /// How a message reaches a running subagent, as `ChatRuns::steer` does for a chat's reply.
 fn steer_for(tool: Tool, control: Arc<crate::providers::process::Control>) -> SteerFn {
-    use crate::providers::{antigravity_acp, claude_cli, codex_app_server};
+    use crate::providers::{acp, claude_cli, codex_app_server};
     Arc::new(move |session, text| {
         let id = crate::chats::runs::new_uuid();
         let write = |line: &str| control.send_line(line);
         match tool {
-            Tool::Antigravity => antigravity_acp::steer(session, &id, text, write),
+            Tool::Antigravity | Tool::Grok => acp::steer(session, &id, text, write),
             Tool::Codex => codex_app_server::steer(session, &id, text, write),
             _ => write(&claude_cli::steer_line(&id, text)).is_ok(),
         }
@@ -4198,7 +4257,7 @@ fn member_statuses(
                 in_chats: a.in_chats(),
                 paid: matches!(
                     a.provider,
-                    ProviderKind::AnthropicApi | ProviderKind::OpenAi
+                    ProviderKind::AnthropicApi | ProviderKind::OpenAi | ProviderKind::GrokApi
                 ),
                 quota_left: q.as_ref().and_then(|q| q.remaining_pct),
                 exhausted: q.is_some_and(|q| q.exhausted),

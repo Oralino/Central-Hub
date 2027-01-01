@@ -69,6 +69,8 @@ fn provider_label(p: ProviderKind) -> &'static str {
         ProviderKind::AnthropicApi => "The Anthropic API",
         ProviderKind::OpenAi => "The OpenAI API",
         ProviderKind::Codex => "Codex",
+        ProviderKind::Grok => "Grok",
+        ProviderKind::GrokApi => "The Grok API",
         ProviderKind::Ollama => "Ollama",
         ProviderKind::Strata => "Strata",
         ProviderKind::Antigravity => "Antigravity",
@@ -82,6 +84,8 @@ fn catalog_place(p: ProviderKind) -> (&'static str, &'static str) {
         ProviderKind::ClaudeCode => ("claude:", "Claude Code"),
         ProviderKind::Antigravity => ("agy:", "Antigravity"),
         ProviderKind::Codex => ("codex:", "Codex"),
+        ProviderKind::Grok => ("grok:", "Grok"),
+        ProviderKind::GrokApi => ("api:xai:", "Paid API"),
         ProviderKind::Ollama => ("local:ollama:", "Local"),
         ProviderKind::Strata => ("local:strata:", "Local"),
         ProviderKind::FreeLlmApi => ("local:freellm:", "Local"),
@@ -273,6 +277,7 @@ mod tests {
             member("coder", ProviderKind::ClaudeCode, "sonnet"),
             member("paid", ProviderKind::AnthropicApi, "x"),
             member("paid-too", ProviderKind::OpenAi, "x"),
+            member("paid-grok", ProviderKind::GrokApi, "x"),
             off,
             allowed,
         ]);
@@ -280,7 +285,7 @@ mod tests {
         assert_eq!(ids, ["coder", "paid-ok"]);
         assert_eq!(find_member(&t, "coder").unwrap().id, "coder");
         assert_eq!(find_member(&t, " the CODER ").unwrap().id, "coder");
-        for refused in ["orchestrator", "paid", "off", "sonnet"] {
+        for refused in ["orchestrator", "paid", "paid-grok", "off", "sonnet"] {
             assert!(find_member(&t, refused).is_none(), "{refused}");
         }
     }
@@ -294,6 +299,10 @@ mod tests {
             SubagentModel {
                 unavailable: Some("no tools".into()),
                 ..listed("api:openai:gpt")
+            },
+            SubagentModel {
+                unavailable: Some("no grok tools".into()),
+                ..listed("api:xai:grok-4.7")
             },
         ];
         let key = |p, m: &str| find_model(&member("a", p, m), &catalog).map(|m| m.key);
@@ -316,6 +325,10 @@ mod tests {
         assert_eq!(
             key(ProviderKind::OpenAi, "gpt").unwrap_err(),
             Missing::Unavailable("no tools".into())
+        );
+        assert_eq!(
+            key(ProviderKind::GrokApi, "grok-4.7").unwrap_err(),
+            Missing::Unavailable("no grok tools".into())
         );
         assert!(matches!(
             key(ProviderKind::Strata, "strata").unwrap_err(),

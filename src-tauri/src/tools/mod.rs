@@ -36,15 +36,17 @@ pub enum ToolId {
     Claude,
     Codex,
     Antigravity,
+    Grok,
     Ollama,
     Strata,
 }
 
 impl ToolId {
-    pub const ALL: [ToolId; 5] = [
+    pub const ALL: [ToolId; 6] = [
         ToolId::Claude,
         ToolId::Codex,
         ToolId::Antigravity,
+        ToolId::Grok,
         ToolId::Ollama,
         ToolId::Strata,
     ];
@@ -54,6 +56,7 @@ impl ToolId {
             ToolId::Claude => "Claude Code",
             ToolId::Codex => "Codex CLI",
             ToolId::Antigravity => "Antigravity",
+            ToolId::Grok => "Grok",
             ToolId::Ollama => "Ollama",
             ToolId::Strata => "Strata",
         }
@@ -65,6 +68,7 @@ impl ToolId {
             ToolId::Claude => "claude",
             ToolId::Codex => "codex",
             ToolId::Antigravity => "agy",
+            ToolId::Grok => "grok",
             ToolId::Ollama => "ollama",
             ToolId::Strata => "strata",
         }
@@ -235,6 +239,9 @@ fn detect(id: ToolId) -> Option<PathBuf> {
         ToolId::Codex => crate::providers::openai::find_codex(),
         ToolId::Strata => crate::providers::strata::find_strata(),
         ToolId::Ollama => find_ollama(),
+        ToolId::Grok => {
+            Some(crate::extensions::roots::Roots::new(home()).grok_exe()).filter(|p| p.is_file())
+        }
         ToolId::Antigravity => {
             Some(crate::extensions::roots::Roots::new(home()).agy_exe()).filter(|p| p.is_file())
         }
@@ -257,6 +264,13 @@ const CLAUDE_PS_ARGS: [&str; 5] = [
     "Bypass",
     "-Command",
     "irm https://claude.ai/install.ps1 | iex",
+];
+const GROK_PS_ARGS: [&str; 5] = [
+    "-NoProfile",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-Command",
+    "irm https://x.ai/cli/unified/install.ps1 | iex",
 ];
 const CODEX_NPM_ARGS: [&str; 3] = ["install", "-g", "@openai/codex"];
 const OLLAMA_WINGET_ARGS: [&str; 7] = [
@@ -336,6 +350,10 @@ fn plan(id: ToolId) -> Result<Option<Plan>, String> {
             program: find_powershell(),
             args: os_args(&CLAUDE_PS_ARGS),
         }),
+        ToolId::Grok => Some(Plan::Command {
+            program: find_powershell(),
+            args: os_args(&GROK_PS_ARGS),
+        }),
         ToolId::Codex => Some(Plan::Command {
             program: find_npm().ok_or(
                 "Codex installs with npm. Install Node.js LTS from https://nodejs.org first.",
@@ -362,6 +380,7 @@ fn recipe(id: ToolId) -> Option<InstallRecipe> {
     };
     match id {
         ToolId::Claude => Some(command("powershell.exe", &CLAUDE_PS_ARGS)),
+        ToolId::Grok => Some(command("powershell.exe", &GROK_PS_ARGS)),
         ToolId::Codex => Some(command("npm.cmd", &CODEX_NPM_ARGS)),
         ToolId::Ollama => Some(if find_winget().is_some() {
             command("winget", &OLLAMA_WINGET_ARGS)

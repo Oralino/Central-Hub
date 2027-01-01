@@ -1,6 +1,7 @@
-//! The models an Anthropic or OpenAI key can use (T-131), from each API's free `/v1/models`
-//! list, so new models show up without a Central release. Called by `chats::runs` for the
-//! picker's API sources; the caller falls back to its own short list when this returns None.
+//! The models an Anthropic, OpenAI or Grok API key can use (T-131, T-230), from each API's
+//! free `/v1/models` list, so new models show up without a Central release. Called by
+//! `chats::runs` for the picker's API sources; the caller falls back to its own short list
+//! when this returns None.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -29,9 +30,9 @@ struct Read {
     ids: Option<Vec<String>>,
 }
 
-/// The model ids `provider` ("anthropic" or "openai") lists for the saved key, newest first.
-/// None without a key, or when the list was never read. `keep` names models that stay in a
-/// shortened list as long as the API still has them.
+/// The model ids `provider` ("anthropic", "openai" or "xai") lists for the saved key, newest
+/// first. None without a key, or when the list was never read. `keep` names models that stay
+/// in a shortened list as long as the API still has them.
 pub fn list(store: &dyn CredentialStore, provider: &str, keep: &[&str]) -> Option<Vec<String>> {
     static CACHE: Mutex<Option<HashMap<String, Read>>> = Mutex::new(None);
     let key = credentials::load_provider_key(store, provider).ok()??;
@@ -62,6 +63,11 @@ pub fn list(store: &dyn CredentialStore, provider: &str, keep: &[&str]) -> Optio
         ),
         "openai" => http::get_json(
             "https://api.openai.com/v1/models",
+            &[("Authorization", &bearer)],
+            TIMEOUT,
+        ),
+        "xai" => http::get_json(
+            "https://api.grok.com/v1/models",
             &[("Authorization", &bearer)],
             TIMEOUT,
         ),
@@ -96,7 +102,11 @@ fn parse(provider: &str, body: &[u8], keep: &[&str]) -> Vec<String> {
                 .filter(|id| crate::chats::runs::valid_model(id))?;
             Some((m["created"].as_i64().unwrap_or(0), id.to_string()))
         })
-        .filter(|(_, id)| provider != "openai" || is_openai_chat_model(id))
+        .filter(|(_, id)| match provider {
+            "openai" => is_openai_chat_model(id),
+            "xai" => is_xai_chat_model(id),
+            _ => true,
+        })
         .collect();
     // Anthropic already lists the newest first and has no `created`; the sort is stable.
     rows.sort_by_key(|(created, _)| std::cmp::Reverse(*created));
@@ -131,6 +141,23 @@ fn is_openai_chat_model(id: &str) -> bool {
         .split('-')
         .any(|p| p.len() == 4 && p.bytes().all(|b| b.is_ascii_digit()));
     (id.starts_with("gpt-") || reasoning) && !dated && !OTHER.iter().any(|w| id.contains(w))
+}
+
+/// True for xAI's text chat models, dropping image, video, voice, multi-agent, embedding
+/// and speech models. Called by `parse` when `provider == "xai"`.
+fn is_xai_chat_model(id: &str) -> bool {
+    const OTHER: [&str; 8] = [
+        "imagine",
+        "image",
+        "video",
+        "voice",
+        "multi-agent",
+        "embedding",
+        "tts",
+        "stt",
+    ];
+    let lower = id.to_ascii_lowercase();
+    !OTHER.iter().any(|w| lower.contains(w))
 }
 
 #[cfg(test)]
@@ -174,10 +201,27 @@ mod tests {
     }
 
     #[test]
+    fn xai_models_are_chat_only_newest_first() {
+        let body = br#"{"data":[
+            {"id":"grok-4.3","created":10},{"id":"grok-4.7","created":40},
+            {"id":"grok-4.6","created":30},{"id":"grok-5-beta","created":50},
+            {"id":"grok-imagine-image","created":60},{"id":"grok-2-image-1212","created":60},
+            {"id":"grok-video-1","created":60},{"id":"grok-voice-1","created":60},
+            {"id":"grok-4.20-multi-agent","created":60},{"id":"grok-embedding-1","created":60},
+            {"id":"grok-tts-1","created":60},{"id":"grok-stt-1","created":60},
+            {"id":"--bad","created":70}]}"#;
+        assert_eq!(
+            parse("xai", body, &[]),
+            ["grok-5-beta", "grok-4.7", "grok-4.6", "grok-4.3"]
+        );
+    }
+
+    #[test]
     fn no_key_means_no_request() {
         assert_eq!(
             list(&MemoryCredentialStore::default(), "anthropic", &[]),
             None
         );
+        assert_eq!(list(&MemoryCredentialStore::default(), "xai", &[]), None);
     }
 }

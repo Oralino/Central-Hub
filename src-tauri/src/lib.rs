@@ -578,6 +578,7 @@ pub fn run() {
             providers::strata_runtime::strata_saved_loads,
             providers::strata_runtime::strata_save_load,
             providers::strata_runtime::strata_stop,
+            providers::grok::grok_sign_in,
             providers::credentials::set_provider_key,
             providers::credentials::delete_provider_key,
             updater::get_updater_state,

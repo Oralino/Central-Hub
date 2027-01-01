@@ -306,6 +306,7 @@ fn billing(tool: Tool, source: Option<&str>) -> &'static str {
         (Tool::ClaudeCode, None) => "claudeCode",
         (Tool::Antigravity, None) => "antigravity",
         (Tool::Codex, None) => "codex",
+        (Tool::Grok, None) => "grok",
         (Tool::Hub | Tool::ClaudeAi, None) => "local",
     };
     match pricing::billing_for(provider) {
@@ -335,15 +336,16 @@ pub fn combine(
     claude: impl Fn(&str) -> Option<SessionTotals>,
     hub: impl Fn(&str) -> Vec<ChatUsageEvent>,
 ) -> ChatStats {
-    combine_with(parts, claude, |_| None, hub)
+    combine_with(parts, claude, |_| None, |_| None, hub)
 }
 
-/// `combine` with a reader for Codex sessions too (T-108); a Codex part is read like a Claude
-/// Code one but is never billed per token here.
+/// `combine` with readers for Codex and Grok sessions too (T-108, T-230); their parts are read
+/// like a Claude Code one but are never billed per token here.
 pub fn combine_with(
     parts: &[Part],
     claude: impl Fn(&str) -> Option<SessionTotals>,
     codex: impl Fn(&str) -> Option<SessionTotals>,
+    grok: impl Fn(&str) -> Option<SessionTotals>,
     hub: impl Fn(&str) -> Vec<ChatUsageEvent>,
 ) -> ChatStats {
     let mut stats = ChatStats {
@@ -359,16 +361,11 @@ pub fn combine_with(
         }
         let bill = billing(part.tool, part.source.as_deref());
         match part.tool {
-            Tool::ClaudeCode | Tool::Codex => {
-                let name = if part.tool == Tool::Codex {
-                    "Codex"
-                } else {
-                    "Claude Code"
-                };
-                let read = if part.tool == Tool::Codex {
-                    codex(&part.chat_id)
-                } else {
-                    claude(&part.chat_id)
+            Tool::ClaudeCode | Tool::Codex | Tool::Grok => {
+                let (name, read) = match part.tool {
+                    Tool::Codex => ("Codex", codex(&part.chat_id)),
+                    Tool::Grok => ("Grok", grok(&part.chat_id)),
+                    _ => ("Claude Code", claude(&part.chat_id)),
                 };
                 let Some(s) = read else {
                     unreported(&mut stats, name);
@@ -453,9 +450,10 @@ pub fn combine_with(
             Tool::Antigravity | Tool::ClaudeAi => {
                 unreported(
                     &mut stats,
-                    match part.tool {
-                        Tool::Antigravity => "Antigravity",
-                        _ => "Claude",
+                    if part.tool == Tool::Antigravity {
+                        "Antigravity"
+                    } else {
+                        "Claude"
                     },
                 );
                 push_model(
@@ -646,6 +644,10 @@ fn stats_of(chats: &ChatsState, usage: &UsageState, parts: &[Part]) -> ChatStats
         |cid| {
             super::codex::find_file(&super::codex_sessions(&chats.roots), cid)
                 .and_then(|p| super::codex::read_session_totals(&p))
+        },
+        |cid| {
+            super::grok::find_dir(&chats.roots.grok_sessions(), cid)
+                .and_then(|d| super::grok::read_session_totals(&d))
         },
         |cid| usage.chat_events(cid).unwrap_or_default(),
     )

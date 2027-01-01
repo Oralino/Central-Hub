@@ -241,6 +241,11 @@ fn latest(id: ToolId, exe: &Path) -> Result<String, String> {
             ))?)
             .ok_or_else(odd)
         }
+        // The file Grok's own installer and updater read.
+        ToolId::Grok => {
+            let body = fetch("https://x.ai/cli/unified/latest-windows")?;
+            version_number(&body).ok_or_else(odd)
+        }
         ToolId::Ollama => {
             let winget = find_winget().ok_or("winget isn't available on this PC")?;
             let out = process::run_collect(
@@ -393,7 +398,7 @@ fn update_command(
 ) -> Result<(PathBuf, Vec<OsString>), String> {
     let own = |args: &[&str]| Ok((exe.to_path_buf(), os_args(args)));
     match id {
-        ToolId::Claude | ToolId::Antigravity => own(&["update"]),
+        ToolId::Claude | ToolId::Antigravity | ToolId::Grok => own(&["update"]),
         // `codex update` would have npm replace the codex.exe that is running it, which Windows
         // refuses, so npm is called directly, on the folder this Codex is in.
         ToolId::Codex => match codex_npm_package(exe) {

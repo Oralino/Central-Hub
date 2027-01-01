@@ -33,6 +33,10 @@ pub enum ProviderKind {
     Ollama,
     Strata,
     Antigravity,
+    /// Grok Build, xAI's CLI (T-230).
+    Grok,
+    /// The Grok API with the owner's xAI key (T-230).
+    GrokApi,
     /// Central API: the connected router. `router` is what the removed own router wrote (T-205).
     #[serde(alias = "router")]
     FreeLlmApi,
@@ -119,7 +123,7 @@ impl AgentSpec {
     pub fn in_chats(&self) -> bool {
         self.use_in_chats.unwrap_or(!matches!(
             self.provider,
-            ProviderKind::AnthropicApi | ProviderKind::OpenAi
+            ProviderKind::AnthropicApi | ProviderKind::OpenAi | ProviderKind::GrokApi
         ))
     }
 

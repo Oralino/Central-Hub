@@ -10,8 +10,8 @@ use crate::providers::Usage;
 /// Strata locally.
 pub fn billing_for(provider: &str) -> BillingKind {
     match provider.trim().to_ascii_lowercase().as_str() {
-        "anthropicapi" | "anthropic" | "openai" => BillingKind::ApiBilled,
-        "claudecode" | "claude_code" | "claude-code" | "codex" => BillingKind::Plan,
+        "anthropicapi" | "anthropic" | "openai" | "grokapi" | "xai" => BillingKind::ApiBilled,
+        "claudecode" | "claude_code" | "claude-code" | "codex" | "grok" => BillingKind::Plan,
         "antigravity" | "agy" | "freellmapi" | "freellm" => BillingKind::Quota,
         _ => BillingKind::Local,
     }
@@ -71,10 +71,23 @@ const OPENAI_PRICES: &[(&str, f64, f64, f64)] = &[
     ("o4-mini", 1.10, 0.275, 4.40),
 ];
 
+/// $ per million tokens for xAI Grok models: (input, cached input, output, long-context
+/// doubling threshold). At `double_at` prompt tokens or above, all three rates double.
+/// Matched by model-id prefix, most specific first.
+const GROK_PRICES: &[(&str, f64, f64, f64, u64)] = &[
+    ("grok-5-beta", 2.00, 0.20, 6.00, 256_000),
+    ("grok-4.7", 2.00, 0.50, 6.00, 200_000),
+    ("grok-4.6", 2.00, 0.50, 6.00, 200_000),
+    ("grok-4.5", 2.00, 0.30, 6.00, 200_000),
+    ("grok-4.3", 1.25, 0.20, 2.50, 200_000),
+    ("grok-4.20", 1.25, 0.20, 2.50, 200_000),
+];
+
 /// The most expensive listed rate, used for unknown API models so a cost limit errs on
 /// the side of stopping early rather than never.
 const FALLBACK_PRICE: (f64, f64, f64) = (10.0, 50.0, 1.0);
 const OPENAI_FALLBACK_PRICE: (f64, f64, f64) = (8.0, 0.40, 40.0);
+const GROK_FALLBACK_PRICE: (f64, f64, f64, u64) = (2.00, 0.50, 6.00, 200_000);
 
 /// Anthropic bills a 5-minute cache write at 1.25x the input rate; `input_tokens` already
 /// counts the write once at the input rate, so this adds the other quarter.
@@ -87,13 +100,36 @@ fn is_openai_model(m: &str) -> bool {
         || (m.len() > 1 && m.starts_with('o') && m.as_bytes()[1].is_ascii_digit())
 }
 
+/// True for model ids served by xAI (`grok-…` or `grok`). Called by `api_cost_usd`.
+fn is_grok_model(m: &str) -> bool {
+    m == "grok" || m.starts_with("grok-")
+}
+
 /// Estimated USD cost of `usage` on `model` when billed through an API key. Anthropic's
 /// `input_tokens` leave cache reads out and count cache writes (which get their premium
-/// here); OpenAI's include the cached tokens, which are billed at the cached rate instead.
+/// here); OpenAI's and xAI's include the cached tokens, which are billed at the cached
+/// rate instead, and xAI doubles all rates at its long-context threshold.
 /// Used for every API-billed run whose tool doesn't report its own cost (T-073).
 pub fn api_cost_usd(model: &str, usage: Usage) -> f64 {
     let m = model.trim().to_ascii_lowercase();
     let per = |tokens: u64, rate: f64| tokens as f64 / 1_000_000.0 * rate;
+    if is_grok_model(&m) {
+        let (input, cached, output, double_at) = GROK_PRICES
+            .iter()
+            .find(|(prefix, ..)| m.starts_with(prefix))
+            .map(|&(_, i, c, o, d)| (i, c, o, d))
+            .unwrap_or(GROK_FALLBACK_PRICE);
+        let mult = if usage.input_tokens >= double_at {
+            2.0
+        } else {
+            1.0
+        };
+        let uncached = usage.input_tokens.saturating_sub(usage.cache_read_tokens);
+        return (per(uncached, input)
+            + per(usage.cache_read_tokens, cached)
+            + per(usage.output_tokens, output))
+            * mult;
+    }
     if is_openai_model(&m) {
         let (input, cached, output) = OPENAI_PRICES
             .iter()
@@ -173,9 +209,66 @@ mod tests {
     }
 
     #[test]
+    fn grok_models_use_grok_prices_and_double_at_long_context() {
+        // Under 200k prompt tokens: 60k uncached + 40k cached + 10k output.
+        let short = Usage {
+            input_tokens: 100_000,
+            output_tokens: 10_000,
+            cache_read_tokens: 40_000,
+            ..Usage::default()
+        };
+        let p47 = 0.06 * 2.00 + 0.04 * 0.50 + 0.01 * 6.00;
+        assert!((api_cost_usd("grok-4.7", short) - p47).abs() < 1e-9);
+        assert!((api_cost_usd("grok-4.6", short) - p47).abs() < 1e-9);
+        let p45 = 0.06 * 2.00 + 0.04 * 0.30 + 0.01 * 6.00;
+        assert!((api_cost_usd("grok-4.5", short) - p45).abs() < 1e-9);
+        let p43 = 0.06 * 1.25 + 0.04 * 0.20 + 0.01 * 2.50;
+        assert!((api_cost_usd("grok-4.3", short) - p43).abs() < 1e-9);
+        assert!((api_cost_usd("grok-4.20-reasoning", short) - p43).abs() < 1e-9);
+
+        // At 199,999 prompt tokens, rates are still 1x; at 200,000, all three rates double.
+        let just_under = Usage {
+            input_tokens: 199_999,
+            output_tokens: 100_000,
+            cache_read_tokens: 50_000,
+            ..Usage::default()
+        };
+        let want_under = (149_999.0 / 1e6) * 2.00 + 0.05 * 0.50 + 0.1 * 6.00;
+        assert!((api_cost_usd("grok-4.7", just_under) - want_under).abs() < 1e-9);
+
+        let at_200k = Usage {
+            input_tokens: 200_000,
+            output_tokens: 100_000,
+            cache_read_tokens: 50_000,
+            ..Usage::default()
+        };
+        let want_200k = (0.15 * 2.00 + 0.05 * 0.50 + 0.1 * 6.00) * 2.0;
+        assert!((api_cost_usd("grok-4.7", at_200k) - want_200k).abs() < 1e-9);
+
+        // grok-5-beta doubles at 256k+, not 200k.
+        let want_5_at_200k = 0.15 * 2.00 + 0.05 * 0.20 + 0.1 * 6.00;
+        assert!((api_cost_usd("grok-5-beta", at_200k) - want_5_at_200k).abs() < 1e-9);
+        let at_256k = Usage {
+            input_tokens: 256_000,
+            output_tokens: 100_000,
+            cache_read_tokens: 56_000,
+            ..Usage::default()
+        };
+        let want_5_at_256k = (0.20 * 2.00 + 0.056 * 0.20 + 0.1 * 6.00) * 2.0;
+        assert!((api_cost_usd("grok-5-beta", at_256k) - want_5_at_256k).abs() < 1e-9);
+
+        // Unknown Grok model takes the dearest listed Grok rate (2.00/0.50/6.00, doubling at 200k).
+        assert!((api_cost_usd("grok-9-preview", short) - p47).abs() < 1e-9);
+        assert!((api_cost_usd("grok-9-preview", at_200k) - want_200k).abs() < 1e-9);
+    }
+
+    #[test]
     fn only_api_providers_are_billed_in_dollars() {
         assert_eq!(billing_for("anthropicApi"), BillingKind::ApiBilled);
+        assert_eq!(billing_for("grokApi"), BillingKind::ApiBilled);
+        assert_eq!(billing_for("xai"), BillingKind::ApiBilled);
         assert_eq!(billing_for("claudeCode"), BillingKind::Plan);
+        assert_eq!(billing_for("grok"), BillingKind::Plan);
         assert_eq!(billing_for("antigravity"), BillingKind::Quota);
         assert_eq!(billing_for("freeLlmApi"), BillingKind::Quota);
         assert_eq!(billing_for("ollama"), BillingKind::Local);

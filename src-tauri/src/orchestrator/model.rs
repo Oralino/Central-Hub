@@ -126,6 +126,7 @@ impl WorkerSpec {
             "claudecode" | "claude_code" | "claude-code" => Some(Tool::ClaudeCode),
             "antigravity" | "agy" => Some(Tool::Antigravity),
             "codex" => Some(Tool::Codex),
+            "grok" => Some(Tool::Grok),
             _ => None,
         }
     }

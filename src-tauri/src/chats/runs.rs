@@ -29,7 +29,8 @@ use crate::providers::credentials::{CredentialStore, WindowsCredentialStore};
 use crate::providers::process::{self, CliCommand, Control, Limits, LineParser};
 use crate::providers::{
     ChatTurn, ContextCategory, Effort, PermissionMode, Provider, ProviderEvent, RunningTask,
-    TaskRequest, TurnRole, antigravity, antigravity_acp, claude_cli, codex_app_server, openai,
+    TaskRequest, TurnRole, antigravity, antigravity_acp, claude_cli, codex_app_server, grok,
+    grok_acp, openai,
 };
 use crate::tools::{ToolId, gate};
 
@@ -48,6 +49,7 @@ pub const ANTHROPIC_API_MODELS: [&str; 4] = [
     "claude-haiku-5-5",
 ];
 pub const OPENAI_API_MODELS: [&str; 3] = ["gpt-5.2", "gpt-5.2-mini", "o4-mini"];
+pub const GROK_API_MODELS: [&str; 4] = ["grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3"];
 
 /// How a chat on a Local · API model runs (T-033): Claude Code pointed at the model
 /// (T-034), or the hub talking to the model's API itself, text only (T-035).
@@ -180,6 +182,8 @@ pub struct ChatRuns {
     /// The last `codex debug models` result and when it was read (T-108). A failure is kept
     /// too, briefly, so a hung Codex doesn't make every picker open wait for the timeout.
     codex_models: Mutex<Option<CodexModelsRead>>,
+    /// Grok's models, kept the same way (T-230).
+    grok_models: Mutex<Option<CodexModelsRead>>,
     /// Last finished turn's reported usage and source id for Hub (Plain) chats (T-046).
     last_usage: Mutex<HashMap<(Tool, String), (crate::providers::Usage, String)>>,
     /// Claude Code runs whose process may outlive its reply because of background tasks, by
@@ -211,6 +215,9 @@ pub struct ModelCatalog {
     pub claude: Vec<ModelFamily>,
     pub claude_installed: bool,
     pub antigravity: Vec<ModelFamily>,
+    /// Grok Build's models (T-230).
+    pub grok: Vec<ModelFamily>,
+    pub grok_error: Option<String>,
     /// Why Antigravity's list is empty (not installed, or `agy models` failed).
     pub antigravity_error: Option<String>,
     /// Codex's models, from `codex debug models` (T-108); empty when it isn't installed.
@@ -572,6 +579,7 @@ impl ChatRuns {
     pub fn expire_models(&self) {
         *self.agy_models.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.codex_models.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.grok_models.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Models currently running Ollama chat turns or switches in flight.
@@ -735,7 +743,7 @@ impl ChatRuns {
 
     /// Sends the owner's message into a reply that is still running (T-110). A Claude Code
     /// reply takes it as a `priority: "next"` user line on its open input (T-055); an
-    /// Antigravity reply (`agy acp`) as a second `session/prompt`; a Codex reply (`codex
+    /// Antigravity or Grok reply (ACP) as a second `session/prompt`; a Codex reply (`codex
     /// app-server`) as `turn/steer`. Returns the message's id,
     /// which the run's `SteerRead` event carries once the agent takes it. Any other run, or
     /// one whose reply has ended, is refused with `NOT_STEERABLE`; the chat then queues the
@@ -757,7 +765,12 @@ impl ChatRuns {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(run_id)
-            .filter(|b| matches!(b.tool, Tool::ClaudeCode | Tool::Antigravity | Tool::Codex))
+            .filter(|b| {
+                matches!(
+                    b.tool,
+                    Tool::ClaudeCode | Tool::Antigravity | Tool::Codex | Tool::Grok
+                )
+            })
             .map(|b| (b.tool, b.chat_id.clone(), Arc::clone(&b.control)))
             .ok_or(NOT_STEERABLE)?;
         // While the reply runs, or (T-127) after a Claude Code reply whose process still runs
@@ -768,11 +781,9 @@ impl ChatRuns {
             return Err(NOT_STEERABLE.into());
         }
         let id = new_uuid();
-        if tool == Tool::Antigravity {
+        if matches!(tool, Tool::Antigravity | Tool::Grok) {
             // The session id is known once the run reported it (`Started`).
-            if !crate::providers::antigravity_acp::steer(&chat_id, &id, text, |l| {
-                control.send_line(l)
-            }) {
+            if !crate::providers::acp::steer(&chat_id, &id, text, |l| control.send_line(l)) {
                 return Err(NOT_STEERABLE.into());
             }
         } else if tool == Tool::Codex {
@@ -1129,6 +1140,29 @@ pub fn plan_run(
                 Some((&chat.id, baseline)),
             )
         }
+        Tool::Grok => {
+            if !super::can_continue(roots, Tool::Grok, &chat.id) {
+                return Err(
+                    "This Grok chat's saved history can't be found, so it can't be continued."
+                        .into(),
+                );
+            }
+            // The conversation keeps its own model and level.
+            grok::run(
+                roots,
+                store,
+                grok::Start {
+                    open: grok_acp::Open::Resume {
+                        session_id: chat.id.clone(),
+                    },
+                    cwd: folder.unwrap_or_else(|| roots.home.clone()),
+                    model: None,
+                    effort: None,
+                    access: grok_acp::Access::Mode(mode),
+                    prompt,
+                },
+            )
+        }
         other => Err(format!(
             "Continuing {} chats from the hub isn't supported.",
             other.label()
@@ -1361,7 +1395,7 @@ fn cli_start_with_budget(
     budget_ids: Vec<String>,
     team: Option<String>,
 ) -> impl FnOnce(&str) -> Result<RunningTask, String> {
-    let all_approvals = matches!(tool, Tool::ClaudeCode | Tool::Antigravity)
+    let all_approvals = matches!(tool, Tool::ClaudeCode | Tool::Antigravity | Tool::Grok)
         .then(|| app.state::<Approvals>().inner().clone());
     // A chat sent in Plan or Full access has left the modes that ask: its saved "Allow for this
     // chat" rules go, so choosing Ask again later starts from nothing (T-065). Accept edits and Auto
@@ -1422,6 +1456,11 @@ fn cli_start_with_budget(
                 parser,
             )
         };
+        let parser = if tool == Tool::Grok {
+            crate::browser::mcp::arm_grok(parser, run_id)
+        } else {
+            parser
+        };
         // A Claude Code chat runs with its input open, so a background task can be listed and
         // stopped on its own while the process outlives the reply (T-055). Everything else is
         // a one-shot run.
@@ -1430,13 +1469,16 @@ fn cli_start_with_budget(
             claude_cli::make_interactive(&mut cmd);
         }
         match approvals {
-            // Antigravity asks over its own output (T-140); in Full access it never does.
-            Some(a) if tool == Tool::Antigravity && mode != PermissionMode::FullAccess => {
+            // Antigravity and Grok ask over their own output (T-140); in Full access they never do.
+            Some(a)
+                if matches!(tool, Tool::Antigravity | Tool::Grok)
+                    && mode != PermissionMode::FullAccess =>
+            {
                 let source = ApprovalSource::Chat {
                     chat_id,
                     model: None,
                 };
-                let session = a.open_acp(source, &cmd.cwd.clone(), None)?;
+                let session = a.open_acp(tool.label(), source, &cmd.cwd.clone(), None)?;
                 if can_switch {
                     session.offer_auto();
                 }
@@ -1478,9 +1520,9 @@ fn cli_start_with_budget(
             _ if interactive => {
                 process::start_interactive(cmd, parser, Limits::default()).map_err(failed)
             }
-            // An Antigravity chat runs `agy acp`, a Codex chat `codex app-server` (T-110):
+            // An Antigravity or Grok chat runs over ACP, a Codex chat `codex app-server` (T-110):
             // JSON-RPC both ways while it replies, so a message can be steered into it.
-            _ if matches!(tool, Tool::Antigravity | Tool::Codex) => {
+            _ if matches!(tool, Tool::Antigravity | Tool::Codex | Tool::Grok) => {
                 process::start_interactive_plain(cmd, parser, Limits::default()).map_err(failed)
             }
             _ => process::start(cmd, parser, Limits::default()).map_err(failed),
@@ -1714,6 +1756,7 @@ fn launch_with_reservation(
             Tool::ClaudeCode | Tool::ClaudeAi => "claude",
             Tool::Antigravity => "antigravity",
             Tool::Codex => "codex",
+            Tool::Grok => "grok",
             Tool::Hub => hub.as_ref().map_or("hub", |h| h.source.as_str()),
         };
         crate::ram::track(
@@ -2338,6 +2381,8 @@ pub(crate) fn chat_meter(
         (Tool::ClaudeCode, None) => RunMeter::new("claudeCode", model, BillingKind::Plan, true),
         (Tool::Antigravity, _) => RunMeter::new("antigravity", model, BillingKind::Quota, false),
         (Tool::Codex, _) => RunMeter::new("codex", model, BillingKind::Plan, false),
+        // On the saved key (not signed in to Grok) the run is billed per token.
+        (Tool::Grok, _) => RunMeter::new("grok", model, crate::providers::grok::billing(), false),
         (Tool::ClaudeAi | Tool::Hub, _) => RunMeter::new("claude", model, BillingKind::Plan, false),
     }
 }
@@ -2533,6 +2578,13 @@ fn build_plain_provider(
                 api_mode: OpenAiApiMode::ChatCompletions,
                 system,
                 ..OpenAiConfig::default()
+            },
+        )),
+        "xai" => Box::new(OpenAiProvider::with_config(
+            store,
+            OpenAiConfig {
+                system,
+                ..OpenAiConfig::grok_api()
             },
         )),
         _ => return Err("Pick a model from the list.".into()),
@@ -2848,7 +2900,13 @@ pub fn list_models(chats: State<'_, ChatsState>, runs: State<'_, ChatRuns>) -> M
         Ok(m) => (m, None),
         Err(e) => (Vec::new(), Some(e)),
     };
+    let (grok, grok_error) = match grok_models(&chats.roots, &runs, true) {
+        Ok(m) => (m, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
     ModelCatalog {
+        grok,
+        grok_error,
         claude: claude_models::offered(),
         claude_installed: claude_exe.is_some(),
         antigravity,
@@ -2881,6 +2939,7 @@ pub(crate) fn current_local_sources(roots: &Roots, only: Option<&str>) -> Vec<Lo
         let builtin: &[&str] = match s.id.as_str() {
             "anthropic" => &ANTHROPIC_API_MODELS,
             "openai" => &OPENAI_API_MODELS,
+            "xai" => &GROK_API_MODELS,
             _ => continue,
         };
         s.models = crate::providers::api_models::list(&WindowsCredentialStore, &s.id, builtin)
@@ -3014,7 +3073,7 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
             },
             note: (!keyed).then(|| "No key saved. Add one in Settings > Providers.".into()),
             tools_note: (!engines.contains(&Engine::ClaudeCode))
-                .then(|| "Claude Code can't use OpenAI's API.".into()),
+                .then(|| format!("Claude Code can't use the {label}.")),
             engines,
             model_details: Default::default(),
         }
@@ -3047,6 +3106,8 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
             &OPENAI_API_MODELS,
             vec![Engine::Plain],
         ),
+        // Claude Code can't speak xAI's API either, so Grok API models are plain chat only.
+        paid("xai", "Grok API", &GROK_API_MODELS, vec![Engine::Plain]),
     ]
 }
 
@@ -3159,6 +3220,39 @@ pub(crate) fn codex_models(runs: &ChatRuns, for_picker: bool) -> Result<Vec<Mode
     result
 }
 
+/// Grok's models (`grok models`), kept like Codex's. An account that isn't signed in gets the
+/// reason at once, without starting Grok.
+pub(crate) fn grok_models(
+    roots: &Roots,
+    runs: &ChatRuns,
+    for_picker: bool,
+) -> Result<Vec<ModelFamily>, String> {
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(600);
+    const FAILED_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+    if !roots.grok_exe().is_file() {
+        return Err("Grok isn't installed.".into());
+    }
+    grok::key_for_run(roots, &WindowsCredentialStore)?;
+    if let Some((at, result)) = runs
+        .grok_models
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        && (result.is_ok() || for_picker)
+        && (at.elapsed() < if result.is_ok() { MAX_AGE } else { FAILED_AGE }
+            || gate::updating(ToolId::Grok))
+    {
+        return result.clone();
+    }
+    if for_picker && gate::updating(ToolId::Grok) {
+        return Err("Grok is being updated.".into());
+    }
+    let result = grok::list_models(roots, &WindowsCredentialStore);
+    *runs.grok_models.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((std::time::Instant::now(), result.clone()));
+    result
+}
+
 /// Builds the run for a new chat. When a folder is given, it must be an existing absolute
 /// directory; when `None`, it runs in the user's home folder for general questions. The model
 /// must be one the picker offered, so it can't be read as a flag.
@@ -3215,6 +3309,27 @@ pub fn plan_new(
                     parser.line(l)
                 }),
             ))
+        }
+        Tool::Grok => {
+            let family = agy
+                .iter()
+                .find(|f| f.id == model && valid_model(&f.id))
+                .ok_or("Pick a Grok model from the list.")?;
+            if effort.is_some_and(|e| !family.efforts.contains(&e)) {
+                return Err("Pick a thinking level this model offers.".into());
+            }
+            grok::run(
+                roots,
+                &WindowsCredentialStore,
+                grok::Start {
+                    open: grok_acp::Open::New,
+                    cwd,
+                    model: Some(family.id.clone()),
+                    effort,
+                    access: grok_acp::Access::Mode(mode),
+                    prompt,
+                },
+            )
         }
         other => Err(format!(
             "Starting {} chats from the hub isn't supported yet.",
@@ -3422,6 +3537,8 @@ pub fn start_chat(
     }
     let agy = if tool == Tool::Antigravity {
         agy_models(&chats.roots, &runs, false)?
+    } else if tool == Tool::Grok {
+        grok_models(&chats.roots, &runs, false)?
     } else {
         Vec::new()
     };
@@ -3880,7 +3997,7 @@ pub fn get_chat_context(
             if let Some((u, source)) = last {
                 // OpenAI-compatible endpoints report `prompt_tokens` inclusive of cached tokens;
                 // Anthropic and local relays report cache reads separately.
-                let total = if matches!(source.as_str(), "openai" | "freellm") {
+                let total = if matches!(source.as_str(), "openai" | "xai" | "freellm") {
                     u.input_tokens + u.output_tokens
                 } else {
                     u.input_tokens + u.cache_read_tokens + u.output_tokens
@@ -4089,7 +4206,7 @@ pub fn switch_chat_model(
     if carry == crate::store::model::SwitchCarry::Full && to == tool {
         match tool {
             Tool::Hub => return request.in_place_hub(guard),
-            Tool::ClaudeCode | Tool::Codex => return request.in_place_cli(guard),
+            Tool::ClaudeCode | Tool::Codex | Tool::Grok => return request.in_place_cli(guard),
             _ => {}
         }
     }
@@ -4880,6 +4997,27 @@ fn validate_switch_target(
                 codex_models: models.clone(),
             })
         }
+        Tool::Grok => {
+            let models = grok_models(&chats.roots, runs, false)?;
+            let family = models
+                .iter()
+                .find(|f| f.id == target.model)
+                .ok_or("Pick a Grok model from the list.")?;
+            if target.effort.is_some_and(|e| !family.efforts.contains(&e)) {
+                return Err("Pick a thinking level this model offers.".into());
+            }
+            Ok(ValidatedTarget {
+                tool: Tool::Grok,
+                model: target.model.clone(),
+                label: family.label.clone(),
+                source: None,
+                engine: None,
+                effort: target.effort,
+                local_sources: Vec::new(),
+                agy_models: models,
+                codex_models: Vec::new(),
+            })
+        }
         _ => Err("Switching to this tool isn't supported.".into()),
     }
 }
@@ -4899,7 +5037,7 @@ fn find_switch_back_candidate(
     if thread.segments.len() < 2
         || !matches!(
             target_tool,
-            Tool::ClaudeCode | Tool::Antigravity | Tool::Codex
+            Tool::ClaudeCode | Tool::Antigravity | Tool::Codex | Tool::Grok
         )
     {
         return None;
@@ -5213,6 +5351,23 @@ fn build_resume_switch_cmd(
                 }),
                 BackendUpdate::Keep,
             ))
+        }
+        Tool::Grok => {
+            let (cmd, parser) = grok::run(
+                &chats.roots,
+                &WindowsCredentialStore,
+                grok::Start {
+                    open: grok_acp::Open::Resume {
+                        session_id: session_id.to_string(),
+                    },
+                    cwd: folder_buf.unwrap_or_else(|| chats.roots.home.clone()),
+                    model: Some(model.to_string()).filter(|m| valid_model(m)),
+                    effort,
+                    access: grok_acp::Access::Mode(mode),
+                    prompt,
+                },
+            )?;
+            Ok((cmd, parser, BackendUpdate::Keep))
         }
         Tool::Codex => {
             // The model and level of this reply go on the command; the sandbox follows `mode`.
@@ -5639,10 +5794,14 @@ mod tests {
             status("freellm", true, true, &[]),
             status("anthropic", true, true, &[]),
             status("openai", false, false, &[]),
+            status("xai", false, false, &[]),
         ];
         let s = local_sources(&statuses);
         let ids: Vec<&str> = s.iter().map(|x| x.id.as_str()).collect();
-        assert_eq!(ids, ["ollama", "strata", "freellm", "anthropic", "openai"]);
+        assert_eq!(
+            ids,
+            ["ollama", "strata", "freellm", "anthropic", "openai", "xai"]
+        );
         assert_eq!(s[0].models.len(), 2);
         assert!(s[0].note.is_none() && s[0].models[0].efforts.is_empty());
         assert_eq!(
@@ -5664,6 +5823,21 @@ mod tests {
             s[4].engines,
             [Engine::Plain],
             "OpenAI can't run Claude Code"
+        );
+        assert_eq!(s[5].label, "Grok API");
+        assert!(s[5].models.is_empty() && s[5].note.as_deref().unwrap().contains("No key"));
+        assert_eq!(
+            s[5].engines,
+            [Engine::Plain],
+            "Grok API can't run Claude Code"
+        );
+        assert!(s[5].tools_note.as_deref().unwrap().contains("Grok API"));
+        let mut xai_keyed = statuses.clone();
+        xai_keyed[5].configured = true;
+        xai_keyed[5].available = true;
+        assert_eq!(
+            local_sources(&xai_keyed)[5].models.len(),
+            GROK_API_MODELS.len()
         );
         assert_eq!(
             s[0].engines,
@@ -5834,6 +6008,7 @@ mod tests {
             ("freellm", "freellm"),
             ("anthropic", "anthropic"),
             ("openai", "openai"),
+            ("xai", "xai"),
         ] {
             let p = plain_provider(source, store()).unwrap();
             assert!(

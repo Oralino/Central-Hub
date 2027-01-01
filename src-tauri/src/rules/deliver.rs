@@ -81,6 +81,7 @@ pub fn arm_chat(
         Tool::ClaudeCode => Loads::Claude,
         Tool::Codex => Loads::Codex,
         Tool::Antigravity => Loads::Antigravity,
+        Tool::Grok => Loads::Grok,
         _ => return Ok(parser),
     };
     let set = for_run(&cmd.cwd, loads, Audience::Main);
@@ -248,6 +249,7 @@ pub fn arm_subagent(
     let project_files = super::current().project_files;
     let loads = match tool {
         Tool::Antigravity => Loads::Antigravity,
+        Tool::Grok => Loads::Grok,
         Tool::Codex if project_files => Loads::CodexOff,
         Tool::Codex => Loads::Codex,
         Tool::ClaudeCode if !is_simple(cmd) => Loads::ClaudeOff,
@@ -281,14 +283,16 @@ pub fn arm_subagent(
                 text,
             )
         }
-        Tool::Antigravity => crate::subagents::parent::rewrite_writes(parser, move |v| {
-            let role = if job == Job::ReviewDiff {
-                format!("{DIFF_REVIEWER} {NUMBERED_DIFF}\n\n{text}")
-            } else {
-                text.clone()
-            };
-            edit_instructions(v, |_| role.clone());
-        }),
+        Tool::Antigravity | Tool::Grok => {
+            crate::subagents::parent::rewrite_writes(parser, move |v| {
+                let role = if job == Job::ReviewDiff {
+                    format!("{DIFF_REVIEWER} {NUMBERED_DIFF}\n\n{text}")
+                } else {
+                    text.clone()
+                };
+                edit_instructions(v, |_| role.clone());
+            })
+        }
         _ => parser,
     };
     Ok((parser, set.sources))
@@ -563,14 +567,14 @@ fn lean_codex(v: &mut Value, job: Job, text: &str, own_files_off: bool) {
     }
 }
 
-/// Edits the instructions in the request that opens a Codex thread or an Antigravity session.
+/// Edits the instructions in the request that opens a Codex thread, or an Antigravity or Grok session.
 fn edit_instructions(v: &mut Value, edit: impl Fn(&str) -> String) {
     let slot = match v["method"].as_str() {
         Some("thread/start" | "thread/resume") => &mut v["params"]["developerInstructions"],
-        Some("session/new" | "session/resume") => {
-            &mut v["params"]["_meta"]["antigravity"]["systemPrompt"]["append"]
-        }
-        _ => return,
+        _ => match crate::providers::acp::instructions_slot(v) {
+            Some(slot) => slot,
+            None => return,
+        },
     };
     let old = slot.as_str().unwrap_or_default().to_string();
     *slot = json!(edit(&old).trim_end());

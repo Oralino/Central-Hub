@@ -42,6 +42,10 @@ user's next message.";
 const ASK_ANTIGRAVITY: &str = "To ask the user to choose between options, use ask_question with \
 the options, then end your turn: the answer comes as the user's next message.";
 
+/// Grok asks with its own tool; the hub answers that the question is on screen.
+const ASK_GROK: &str = "To ask the user to choose between options, use AskQuestion with the \
+options, then end your turn: the answer comes as the user's next message.";
+
 /// The chart and picture rules plus file paths: what every agent shares.
 fn common() -> String {
     format!(
@@ -64,6 +68,11 @@ pub fn codex() -> String {
 /// Antigravity chats: the ACP system prompt append on `session/new` and `session/resume`.
 pub fn antigravity() -> String {
     format!("{} {ASK_ANTIGRAVITY}", common())
+}
+
+/// Grok chats: `_meta.rules` on `session/new` and `session/resume`.
+pub fn grok() -> String {
+    format!("{} {ASK_GROK}", common())
 }
 
 /// Plain chats: the system message. They have no tools, so they ask with a block.
@@ -95,6 +104,16 @@ pub fn antigravity_questions(args: &Value) -> Vec<Question> {
 /// The questions of a Codex async `agentMessage` item (`questions: [{title, options}]`).
 pub fn codex_questions(item: &Value) -> Vec<Question> {
     questions_from(item, "title", "multiSelect")
+}
+
+/// The questions of Grok's `ask_user_question` request, in either of its two forms (T-230).
+pub fn grok_questions(params: &Value) -> Vec<Question> {
+    let asked = questions_from(params, "question", "multiSelect");
+    if asked.is_empty() {
+        questions_from(params, "prompt", "allowMultiple")
+    } else {
+        asked
+    }
 }
 
 fn questions_from(v: &Value, text_key: &str, multi_key: &str) -> Vec<Question> {

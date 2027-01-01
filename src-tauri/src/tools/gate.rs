@@ -23,7 +23,7 @@ struct Slot {
 
 /// The state of every tool. One for the whole app (`GATE`); its own type so a test can have one.
 struct Gate {
-    slots: Mutex<[Slot; 5]>,
+    slots: Mutex<[Slot; ToolId::ALL.len()]>,
     changed: Condvar,
 }
 
@@ -36,13 +36,13 @@ impl Gate {
                 [Slot {
                     users: 0,
                     updating: false,
-                }; 5],
+                }; ToolId::ALL.len()],
             ),
             changed: Condvar::new(),
         }
     }
 
-    fn slots(&self) -> MutexGuard<'_, [Slot; 5]> {
+    fn slots(&self) -> MutexGuard<'_, [Slot; ToolId::ALL.len()]> {
         self.slots.lock().unwrap_or_else(|e| e.into_inner())
     }
 

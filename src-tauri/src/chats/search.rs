@@ -226,6 +226,8 @@ impl ChatsState {
             Tool::ClaudeCode => self.claude_path(&chat.id),
             Tool::Hub => self.hub.file_path(&chat.id),
             Tool::Antigravity => super::agy_conversation_file(&self.roots, &chat.id),
+            Tool::Grok => super::grok::find_dir(&self.roots.grok_sessions(), &chat.id)
+                .map(|d| d.join("session.sqlite")),
             _ => return false,
         };
         let cap = if chat.tool == Tool::ClaudeCode {
