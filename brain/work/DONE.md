@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2027-01-01: [T-229 Shrink Cargo target folder and stop debug build bloat](tickets/done/T-229-shrink-cargo-target.md)
 - 2027-01-01: [T-228 A separate branch for every chat](tickets/done/T-228-branch-per-chat.md), PR #194
 - 2027-01-01: [T-227 HTML mockups open hidden on "Loading the page…" and require an extra click](tickets/done/T-227-browser-html-open.md), PR #192
 - 2027-01-01: [T-226 File cards on the phone](tickets/done/T-226-phone-file-cards.md), PR #193
