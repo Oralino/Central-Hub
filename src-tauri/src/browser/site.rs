@@ -41,11 +41,40 @@ static SITES: Mutex<Sites> = Mutex::new(Sites {
     open: Vec::new(),
 });
 
+/// Trims whitespace and surrounding quotes, backticks or angle brackets pasted from chat or
+/// Windows "Copy as path" (T-227).
+fn trim_wrapping(raw: &str) -> &str {
+    raw.trim()
+        .trim_matches(|c| matches!(c, '`' | '"' | '\'' | '<' | '>'))
+        .trim()
+}
+
+/// Splits `?query` and `#fragment` only when they follow a page extension (`.html`, `.htm`,
+/// `.svg`), so `#` inside a file name like `my mockups/a#1.html` stays part of the path.
+fn split_page_suffix(s: &str) -> (&str, Option<&str>, Option<&str>) {
+    for (i, ch) in s.char_indices() {
+        if matches!(ch, '?' | '#') && is_page(&s[..i]) {
+            let rest = &s[i..];
+            let (query, fragment) = if let Some(q) = rest.strip_prefix('?') {
+                match q.split_once('#') {
+                    Some((q, f)) => (Some(q), Some(f)),
+                    None => (Some(q), None),
+                }
+            } else {
+                (None, rest.strip_prefix('#'))
+            };
+            return (&s[..i], query, fragment);
+        }
+    }
+    (s, None, None)
+}
+
 /// Is this typed text a file rather than a web address? `Some(path)` when it is: a drive path,
 /// a `file:` address, `./x`, or a relative path whose first part can't be a host name
-/// (`brain/design/a.html`, `index.html`). Pure, so the rules are tested without a folder.
+/// (`brain/design/a.html`, `index.html`, with optional `?query` / `#fragment` or wrapping quotes).
+/// Pure, so the rules are tested without a folder.
 pub fn local_path(raw: &str) -> Option<&str> {
-    let raw = raw.trim();
+    let raw = trim_wrapping(raw);
     let b = raw.as_bytes();
     let drive = b.len() >= 3
         && b[0].is_ascii_alphabetic()
@@ -57,11 +86,12 @@ pub fn local_path(raw: &str) -> Option<&str> {
     if drive || file_scheme || raw.starts_with("\\\\") || raw.starts_with("./") {
         return Some(raw);
     }
-    if raw.contains("://") || !is_page(raw) {
+    let (path, _, _) = split_page_suffix(raw);
+    if path.contains("://") || !is_page(path) {
         return None;
     }
-    let first = raw.split(['/', '\\']).next().unwrap_or(raw);
-    let whole = first.len() == raw.len();
+    let first = path.split(['/', '\\']).next().unwrap_or(path);
+    let whole = first.len() == path.len();
     let host_like = (first.contains('.') && !first.starts_with('.'))
         || first.contains(':')
         || first.eq_ignore_ascii_case("localhost");
@@ -74,8 +104,9 @@ fn is_page(path: &str) -> bool {
     [".html", ".htm", ".svg"].iter().any(|e| lower.ends_with(e))
 }
 
-/// The address that shows the project file `path` (any shape the file viewer takes) of the chat
-/// folder `root`, starting the server the first time. Errors are in plain words for the toolbar.
+/// The address that shows the project file `path` (any shape the file viewer takes, plus optional
+/// `?query` and `#fragment` after the extension) of the chat folder `root`, starting the server
+/// the first time. Errors are in plain words for the toolbar.
 pub fn page_url(root: Option<&str>, path: &str) -> Result<Url, String> {
     let root = root
         .filter(|r| !r.trim().is_empty())
@@ -87,13 +118,14 @@ pub fn page_url(root: Option<&str>, path: &str) -> Result<Url, String> {
                 .into(),
         );
     }
+    let (file_part, query, fragment) = split_page_suffix(trim_wrapping(path));
     // A mistyped path, not a file that went away: say so.
-    if let Ok(rel) = to_relative(&root, path)
+    if let Ok(rel) = to_relative(&root, file_part)
         && !root.join(&rel).exists()
     {
         return Err(format!("There is no {rel} in this chat's folder."));
     }
-    let (rel, _) = resolve_file(&root, path)?;
+    let (rel, _) = resolve_file(&root, file_part)?;
     if !is_page(&rel) {
         return Err(format!(
             "The browser opens HTML and SVG files. Open {rel} from Files instead."
@@ -123,6 +155,12 @@ pub fn page_url(root: Option<&str>, path: &str) -> Result<Url, String> {
     url.path_segments_mut()
         .map_err(|()| "That file has no address.")?
         .extend(rel.split('/').filter(|c| !c.is_empty() && *c != "."));
+    if let Some(q) = query {
+        url.set_query(Some(q));
+    }
+    if let Some(f) = fragment {
+        url.set_fragment(Some(f));
+    }
     Ok(url)
 }
 
@@ -300,14 +338,24 @@ mod tests {
             "\\\\host\\share\\a.html",
             "./a.txt",
             "brain/design/mockups/jobs.html",
+            "brain/design/mockups/jobs.html?themes",
+            "brain/design/mockups/jobs.html?themes#top",
+            "brain/design/mockups/jobs.html#top",
             "my mockups/a.HTML",
+            "my mockups/a#1.html?v=2#sec",
             "index.html",
             ".superdesign/a.html",
         ] {
             assert_eq!(local_path(file), Some(file), "{file}");
         }
+        assert_eq!(local_path("\"C:\\p\\a.html\""), Some("C:\\p\\a.html"));
+        assert_eq!(
+            local_path("`brain/design/a.html?themes`"),
+            Some("brain/design/a.html?themes")
+        );
         for web in [
             "example.com/a.html",
+            "example.com/a.html?x=1",
             "localhost/a.html",
             "localhost:5173/a.html",
             "https://example.com/a.html",
@@ -326,6 +374,18 @@ mod tests {
         let root = dir.path().to_str().unwrap();
         let url = page_url(Some(root), "my mockups/a#1.html").unwrap();
         assert_eq!(url.path(), "/my%20mockups/a%231.html");
+        assert_eq!(url.query(), None);
+        assert_eq!(url.fragment(), None);
+
+        let with_qs = page_url(Some(root), "\"my mockups/a#1.html?themes#top\"").unwrap();
+        assert_eq!(with_qs.path(), "/my%20mockups/a%231.html");
+        assert_eq!(with_qs.query(), Some("themes"));
+        assert_eq!(with_qs.fragment(), Some("top"));
+
+        let with_hash = page_url(Some(root), "`index.html#sec`").unwrap();
+        assert_eq!(with_hash.path(), "/index.html");
+        assert_eq!(with_hash.query(), None);
+        assert_eq!(with_hash.fragment(), Some("sec"));
         let page = get(&url, url.path(), None, "GET");
         assert!(page.starts_with("HTTP/1.1 200"), "{page}");
         assert!(page.ends_with("<h1>hello</h1>"));
