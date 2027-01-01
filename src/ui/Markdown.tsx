@@ -58,7 +58,7 @@ const components: Components = {
   a: ({ href, children }) => (
     <ExternalLink
       href={href}
-      className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
+      className="text-link underline decoration-link/40 underline-offset-2 hover:decoration-link"
     >
       <InLink.Provider value>{children}</InLink.Provider>
     </ExternalLink>

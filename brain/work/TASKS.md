@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-220 Color in chat replies](tickets/in-progress/T-220-chat-color.md): colored code blocks and diffs, and files that look clickable
 - [T-219 A linked web image in Markdown puts a link inside a link](tickets/in-progress/T-219-linked-image-nested-link.md): badges in a README log errors, and the click target is unclear
 - [T-218 Text size changes the width instead of how much fits on a line](tickets/in-progress/T-218-text-width.md): the chat keeps its width at every text size, and the other text settings reach everything they name
 - [T-217 A reply's time moves to the next short reply](tickets/in-progress/T-217-reply-time-moves.md): every reply keeps its own time

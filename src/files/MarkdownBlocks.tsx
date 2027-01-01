@@ -23,6 +23,7 @@ import { Menu, useMenuClose } from "../ui/Menu";
 import { useChatFolder } from "./folderContext";
 import { hasHiddenChars, SHELL_LANGS } from "./runnable";
 import { Chart } from "../ui/Chart";
+import { CodeText } from "./CodeText";
 import { TableFrame, Td as UiTd, Th as UiTh } from "../ui/TableFrame";
 import { useToast } from "../ui/Toast";
 import { api } from "../artifacts/client";
@@ -143,18 +144,14 @@ export function PreBlock({ children, plain }: { children?: ReactNode; plain: (ch
     }
     const lang = /^language-(.+)$/.exec(props.className ?? "")?.[1]?.toLowerCase() ?? "";
     const code = String(props.children ?? "").replace(/\n$/, "");
-    if (code.trim())
-      return (
-        <CodeBox lang={lang} code={code}>
-          {children}
-        </CodeBox>
-      );
+    if (code.trim()) return <CodeBox lang={lang} code={code} />;
   }
   return <>{plain(children)}</>;
 }
 
-/** The code box of a reply: language name, Copy, and Run (shell blocks, inside a chat folder). */
-function CodeBox({ lang, code, children }: { lang: string; code: string; children: ReactNode }) {
+/** The code box of a reply: language name, Copy, Run (shell blocks, inside a chat folder), and the
+ * coloured code (T-220). */
+function CodeBox({ lang, code }: { lang: string; code: string }) {
   const folder = useChatFolder();
   const toast = useToast();
   const [copied, setCopied] = useState(false);
@@ -206,7 +203,9 @@ function CodeBox({ lang, code, children }: { lang: string; code: string; childre
           </Menu>
         )}
       </div>
-      <pre className="overflow-x-auto px-3.5 py-3 font-mono text-[12.5px] leading-[1.55] text-text">{children}</pre>
+      <pre data-find-unit="" className="overflow-x-auto px-3.5 py-3 font-mono text-[12.5px] leading-[1.55] text-text">
+        <CodeText code={code} lang={lang} streaming={streaming} />
+      </pre>
     </div>
   );
 }

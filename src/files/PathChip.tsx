@@ -1,7 +1,8 @@
-// A file name inside a sentence, as the shaded code chip it always was, now with a small menu
-// (T-089): Open, Show in folder, Copy path. Whether the file exists is asked only when the menu
+// A file name inside a sentence, in the link colour with a file icon so it reads as clickable
+// (T-220), with a small menu (T-089): Open, Show in folder, Copy path. Whether the file exists is asked only when the menu
 // opens, so a long reply costs nothing. A name the folder doesn't have still offers Copy path.
 import { createContext, useContext, useState, type ReactNode } from "react";
+import { Icon } from "../ui/icons";
 import { Menu, MenuItem, MenuNote, type MenuTriggerProps } from "../ui/Menu";
 import { useToast } from "../ui/Toast";
 import type { FileProbe } from "./api";
@@ -11,14 +12,15 @@ import { useChatFolder } from "./folderContext";
 import { looksLikePath, splitPosition } from "./paths";
 
 const CHIP =
-  "cursor-pointer rounded-sm bg-surface-raised px-1.5 py-px text-left font-mono text-[0.82em] break-all whitespace-normal text-text hover:bg-line-strong";
+  "cursor-pointer rounded-sm px-0.5 py-px text-left font-mono text-[0.82em] break-all whitespace-normal text-link underline-offset-2 hover:underline";
 
 /** Whether inline code reads as a file name worth a menu. */
 export const isPathText = (text: string) => looksLikePath(splitPosition(text.trim()).path);
 
 export function PathChip({ root, text }: { root: string; text: string }) {
   const toast = useToast();
-  const { path, line } = splitPosition(text.trim());
+  const shown = text.trim();
+  const { path, line } = splitPosition(shown);
   const [probe, setProbe] = useState<FileProbe | null>(null);
   const [asked, setAsked] = useState(false);
   const here = probe?.state === "file" || probe?.state === "dir";
@@ -42,8 +44,10 @@ export function PathChip({ root, text }: { root: string; text: string }) {
           .catch(() => setProbe(null));
       }}
       trigger={(trigger: MenuTriggerProps) => (
-        <button type="button" {...trigger} data-phone="small" className={CHIP} title={path}>
-          {text}
+        <button type="button" {...trigger} data-phone="small" data-find-unit="" className={CHIP} title={path}>
+          <Icon name="file" size={13} className="-mt-0.5 mr-1 inline-block align-middle" />
+          {path}
+          {shown.length > path.length && <span className="text-text-tertiary">{shown.slice(path.length)}</span>}
         </button>
       )}
     >
@@ -85,7 +89,8 @@ export function PathChip({ root, text }: { root: string; text: string }) {
   );
 }
 
-/** Inline code in a reply: a file name in a chat folder gets the menu, anything else is the plain chip. */
+/** Inline code in a reply: a file name in a chat folder gets the menu, anything else is a shaded chip in
+ * the code colour. Inside a link it takes the link's colour, since a click follows the link. */
 export function InlineCode({ children }: { children?: ReactNode }) {
   const root = useChatFolder();
   const inLink = useContext(InLink);
@@ -97,7 +102,11 @@ export function InlineCode({ children }: { children?: ReactNode }) {
         : null;
   if (root && !inLink && text && isPathText(text)) return <PathChip root={root} text={text} />;
   return (
-    <code className="rounded-sm bg-surface-raised px-1.5 py-px font-mono text-[0.82em] text-text">{children}</code>
+    <code
+      className={`rounded-sm bg-surface-raised px-1.5 py-px font-mono text-[0.82em] ${inLink ? "text-link" : "text-syntax-keyword"}`}
+    >
+      {children}
+    </code>
   );
 }
 

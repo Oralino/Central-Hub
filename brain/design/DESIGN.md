@@ -12,7 +12,7 @@ Brand kit (in this folder): [brand/BRAND.md](brand/BRAND.md) is the full brand b
 An instrument panel for a team of agents. The structure stays: sidebar, chat with the composer at the bottom, context panel on the right. What changes is how each part looks: pure black canvas, big light numbers, thin charts, hairline rules and uppercase section labels, in the spirit of an agent-usage dashboard. No gradients for decoration, glass, emoji or card grids.
 
 Three rules carry the look:
-1. **Colour means provider or state, nothing else.** Greys carry the layout. Blue means running. Green, amber and red are state. Each provider has one fixed colour.
+1. **Colour means provider or state.** The one exception is the text of a reply: clickable text and code (T-220, "Syntax and links"). Greys carry the layout. Blue means running. Green, amber and red are state. Each provider has one fixed colour.
 2. **Data is the decoration.** Stat cards, sparklines, token bars, heatmaps and agent timelines make the screens feel alive; ornaments don't.
 3. **Typography says who's talking.** The orchestrator's replies are serif; everything else is sans, and anything a machine wrote (tokens, costs, branches, paths, ids) is mono.
 
@@ -66,8 +66,10 @@ One colour per provider, used for chart series, share bars and timeline dots, ne
 ### Charts
 `chart-input` (neutral grey) for input tokens, `accent` for output tokens, `chart-grid` for dashed grid lines, `heat-0` to `heat-4` for the one-hue activity ramp.
 
-### Syntax
-Code artifacts (T-064) colour code with six tokens, each at least 4.5:1 on `bg`, `surface-sunk` and `surface-card` in every theme: `syntax-keyword` (violet), `syntax-string` (green), `syntax-number` (amber; numbers, booleans, constants), `syntax-type` (teal), `syntax-function` (blue) and `syntax-comment` (grey, italic). Plain code and punctuation stay `text` / `text-secondary`. Added and removed lines in diffs use `success-tint` / `danger-tint`, never the syntax colours.
+### Syntax and links
+Code artifacts (T-064) and the code blocks of a reply (T-220) colour code with six tokens, each at least 4.5:1 on `bg`, `surface-sunk` and `surface-card` in every theme: `syntax-keyword` (violet), `syntax-string` (green), `syntax-number` (amber; numbers, booleans, constants), `syntax-type` (teal), `syntax-function` (blue) and `syntax-comment` (grey, italic). Plain code and punctuation stay `text` / `text-secondary`. Added and removed lines in diffs use `success-tint` / `danger-tint`, never the syntax colours. Short code inside a sentence uses `syntax-keyword`.
+
+`link` is for text you can click in a reply: web links (underlined) and file names (with a file icon). It is blue in every theme, also in Warm dark where `accent` is clay. Warm dark and Charcoal use Dark's `link` and syntax colours, except for the comment grey; Light uses darker shades of the same hues.
 
 ### Migrating from v1 tokens
 | v1 | v2 |

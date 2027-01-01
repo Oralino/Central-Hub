@@ -1,7 +1,7 @@
 // CodeMirror setup for the code artifact (T-064): hub theme from design tokens, syntax
-// colours from the `syntax-*` tokens, and language support loaded per file extension. This
-// module is only imported by CodeArtifact, itself a lazy chunk, so none of it loads until a
-// file is opened.
+// colours from the `syntax-*` tokens, and language support loaded per file extension. Only lazy
+// chunks import this module (the artifact viewers and files/highlight.ts), so none of it loads
+// until a file is opened or a reply shows code.
 import { HighlightStyle, StreamLanguage, syntaxHighlighting, type LanguageSupport } from "@codemirror/language";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import { RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
@@ -80,29 +80,33 @@ export const hubTheme = EditorView.theme({
   },
 });
 
+/** Which parts of code get which `syntax-*` colour: the editors here and the chat's code blocks
+ * (files/highlight.ts) share it, so code looks the same in both. */
+export const SYNTAX_TAGS = {
+  keyword: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.modifier],
+  string: [t.string, t.special(t.string), t.regexp, t.character],
+  number: [t.number, t.bool, t.null, t.atom, t.constant(t.name)],
+  type: [t.typeName, t.className, t.namespace, t.standard(t.typeName)],
+  function: [
+    t.function(t.variableName),
+    t.function(t.propertyName),
+    t.macroName,
+    t.definition(t.function(t.variableName)),
+    // Built-in names: shell commands such as npm and git.
+    t.standard(t.variableName),
+  ],
+  comment: [t.comment, t.lineComment, t.blockComment, t.docComment],
+};
+export type SyntaxColor = keyof typeof SYNTAX_TAGS;
+
 export const hubHighlight = syntaxHighlighting(
   HighlightStyle.define([
-    {
-      tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.modifier],
-      color: "var(--syntax-keyword)",
-    },
-    { tag: [t.string, t.special(t.string), t.regexp, t.character], color: "var(--syntax-string)" },
-    { tag: [t.number, t.bool, t.null, t.atom, t.constant(t.name)], color: "var(--syntax-number)" },
-    { tag: [t.typeName, t.className, t.namespace, t.standard(t.typeName)], color: "var(--syntax-type)" },
-    {
-      tag: [
-        t.function(t.variableName),
-        t.function(t.propertyName),
-        t.macroName,
-        t.definition(t.function(t.variableName)),
-      ],
-      color: "var(--syntax-function)",
-    },
-    {
-      tag: [t.comment, t.lineComment, t.blockComment, t.docComment],
-      color: "var(--syntax-comment)",
-      fontStyle: "italic",
-    },
+    { tag: SYNTAX_TAGS.keyword, color: "var(--syntax-keyword)" },
+    { tag: SYNTAX_TAGS.string, color: "var(--syntax-string)" },
+    { tag: SYNTAX_TAGS.number, color: "var(--syntax-number)" },
+    { tag: SYNTAX_TAGS.type, color: "var(--syntax-type)" },
+    { tag: SYNTAX_TAGS.function, color: "var(--syntax-function)" },
+    { tag: SYNTAX_TAGS.comment, color: "var(--syntax-comment)", fontStyle: "italic" },
     { tag: [t.propertyName, t.attributeName], color: "var(--text)" },
     { tag: [t.variableName, t.definition(t.variableName)], color: "var(--text)" },
     { tag: [t.heading], color: "var(--text)", fontWeight: "600" },
