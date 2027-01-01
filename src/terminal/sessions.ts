@@ -50,6 +50,8 @@ const byShell = new Map<string, Entry>();
 const subscribers = new Map<string, Set<() => void>>();
 let listenersReady: Promise<void> | null = null;
 let themeWatcher: MutationObserver | null = null;
+/** The code font the open terminals use, to notice when Settings changes it. */
+let usedFont = "";
 
 const NOT_OPEN: TerminalSnapshot = { status: "failed", shell: null, cwd: null, exitCode: null, error: "Closed" };
 
@@ -115,13 +117,32 @@ function ensureListeners(): Promise<void> {
   return listenersReady;
 }
 
-function watchTheme() {
-  if (themeWatcher) return;
-  themeWatcher = new MutationObserver(() => {
-    const theme = buildTheme();
-    for (const entry of entries.values()) entry.term.options.theme = theme;
+/** Gives a terminal the code font once its file has loaded, and measures its rows and columns again.
+ * Called for a new terminal and by `watchLook` when the font changes. */
+function applyFont(entry: Entry) {
+  void document.fonts?.load(`12px ${monoFont()}`).then(() => {
+    if (entry.disposed) return;
+    entry.term.options.fontFamily = monoFont();
+    refit(entry);
   });
-  themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+}
+
+/** Keeps open terminals on the app's theme (a class on <html>) and code font (a variable in its style,
+ * set by `applyTextSettings`; T-218). The style also changes for other settings, hence `usedFont`. */
+function watchLook() {
+  if (themeWatcher) return;
+  usedFont = monoFont();
+  themeWatcher = new MutationObserver((changes) => {
+    if (changes.some((c) => c.attributeName === "class")) {
+      const theme = buildTheme();
+      for (const entry of entries.values()) entry.term.options.theme = theme;
+    }
+    const font = monoFont();
+    if (font === usedFont) return;
+    usedFont = font;
+    for (const entry of entries.values()) applyFont(entry);
+  });
+  themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
 }
 
 async function startShell(entry: Entry) {
@@ -231,14 +252,9 @@ function createEntry(id: string, cwd: string | null): Entry {
     if (entry.snapshot.status === "running") void api.terminalResize(entry.shell, cols, rows).catch(() => {});
   });
   term.attachCustomKeyEventHandler((e) => keyHandler(term, e));
-  watchTheme();
+  watchLook();
   // The font file loads on first use; measure again once it is there.
-  void document.fonts?.load(`12px ${monoFont()}`).then(() => {
-    if (!entry.disposed) {
-      term.options.fontFamily = monoFont();
-      refit(entry);
-    }
-  });
+  applyFont(entry);
   return entry;
 }
 

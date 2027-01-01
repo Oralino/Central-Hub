@@ -622,7 +622,7 @@ export default function DocumentArtifact({ artifact, active }: BodyProps) {
           {mode === "edit" && !docx ? (
             <div ref={host} className="h-full" />
           ) : (
-            <article className="mx-auto my-5 max-w-[46rem] rounded-lg border border-line bg-surface-card px-8 py-8 font-voice text-[16px] leading-[1.7] text-text-secondary @min-[1000px]:px-12 @min-[1000px]:py-10">
+            <article className="hub-doc-page hub-doc-text hub-leading mx-auto my-5 rounded-lg border border-line bg-surface-card px-8 py-8 font-voice text-[16px] text-text-secondary @min-[1000px]:px-12 @min-[1000px]:py-10">
               <div ref={page}>
                 {docx && html !== null && open.length === 0 ? (
                   // Sanitised with DOMPurify to text structure only (see readDocx).

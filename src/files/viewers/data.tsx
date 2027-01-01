@@ -380,8 +380,8 @@ export function MarkdownViewer(p: ViewerProps) {
         (mode === "raw" ? (
           <PreText text={slice.text} />
         ) : (
-          <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
-            <Markdown text={slice.text} className="font-sans text-[14px] leading-[1.65] text-text" />
+          <div className="hub-doc-text min-h-0 flex-1 overflow-auto px-6 py-5">
+            <Markdown text={slice.text} className="hub-leading font-sans text-[14px] text-text" />
           </div>
         ))}
     </>
@@ -408,7 +408,7 @@ export function DocViewer(p: ViewerProps) {
         This is the text of the document only. Layout, pictures and tables aren't shown; use Open to see the real thing.
       </Callout>
       {doc && (
-        <div className="min-h-0 flex-1 overflow-auto px-6 py-4">
+        <div className="hub-doc-text min-h-0 flex-1 overflow-auto px-6 py-4">
           {doc.truncated && (
             <p className="mb-3 text-[12px] text-text-muted">Only the first part of the text is shown.</p>
           )}
@@ -416,7 +416,7 @@ export function DocViewer(p: ViewerProps) {
           {doc.parts.map((part, i) => (
             <p
               key={i}
-              className={`my-2 font-sans text-[14px] leading-[1.6] whitespace-pre-wrap text-text ${doc.kind === "pptx" ? "rounded-lg border border-line bg-surface-card p-3" : ""}`}
+              className={`hub-leading my-2 font-sans text-[14px] whitespace-pre-wrap text-text ${doc.kind === "pptx" ? "rounded-lg border border-line bg-surface-card p-3" : ""}`}
             >
               {part}
             </p>

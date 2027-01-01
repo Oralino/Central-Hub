@@ -433,7 +433,8 @@ html[data-bg-panel] [data-area="panel"] .bg-surface-card {
    typography here instead of utility classes. */
 .doc-html :is(h1, h2, h3, h4) {
   margin: 1.6em 0 0.6em;
-  font-family: var(--font-sans);
+  /* --font-sans is worked out on <html>, so it misses the page's own font (.hub-doc-text). */
+  font-family: var(--hub-ui-font, var(--font-sans));
   font-weight: 600;
   color: var(--text);
   line-height: 1.3;
@@ -466,7 +467,7 @@ html[data-bg-panel] [data-area="panel"] .bg-surface-card {
 .doc-html table {
   margin: 1em 0;
   border-collapse: collapse;
-  font-family: var(--font-sans);
+  font-family: var(--hub-ui-font, var(--font-sans));
   font-size: 13px;
 }
 .doc-html :is(td, th) {
@@ -625,11 +626,10 @@ html[data-chat-fg] .hub-chat-text {
 /* Reading settings (Settings > Appearance > Text, T-089). The page sets --hub-text-scale (size / 15),
    --hub-leading, --hub-chat-width, and, only when the owner picked one, --hub-ui-font and
    --hub-code-font on <html>. The chat column and the side panel scale together with `zoom`;
-   the chat column also takes the chat font. */
+   the chat column and documents (.hub-doc-text) also take the chat font. */
 
-.hub-chat-text {
-  zoom: var(--hub-text-scale, 1);
-  font-family: var(--hub-ui-font);
+.hub-chat-text,
+.hub-doc-text {
   --hub-ui-font: var(
     --hub-chat-font,
     "Geist Variable",
@@ -641,14 +641,27 @@ html[data-chat-fg] .hub-chat-text {
   );
   --hub-voice-font: var(--hub-chat-font, Newsreader, Georgia, serif);
 }
+.hub-chat-text {
+  zoom: var(--hub-text-scale, 1);
+  font-family: var(--hub-ui-font);
+}
 .hub-side-text {
   zoom: var(--hub-text-scale, 1);
 }
 .hub-leading {
   line-height: var(--hub-leading, 1.65);
 }
+/* Widths inside a zoomed area are divided by the scale (T-218): `zoom` enlarges them too, so without
+   this the column grew with the text and every line kept the same number of characters. */
 .hub-chat-column {
-  max-width: var(--hub-chat-width, 760px);
+  max-width: calc(var(--hub-chat-width, 760px) / var(--hub-text-scale, 1));
+}
+.hub-doc-page {
+  max-width: calc(46rem / var(--hub-text-scale, 1));
+}
+/* The message box is outside the zoom. 80px: its 24px side padding, and 16px past the column each side. */
+.hub-chat-box {
+  max-width: calc(var(--hub-chat-width, 760px) + 80px);
 }
 
 /* Find in chat (T-089): the browser's custom highlights, so the chat's markup stays untouched. */

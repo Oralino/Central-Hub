@@ -1,0 +1,279 @@
+<!doctype html>
+<!-- Text settings (T-218): the chat, a side panel document, an open terminal and the Settings preview, before and after.
+     The chat uses the app's own scaling (CSS zoom on the scroll area), so the numbers match the app. Sample text only. -->
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width" />
+<title>Text settings: interactive mockup</title>
+<link rel="stylesheet" href="../brand/tokens.css" />
+<style>
+  @font-face { font-family: G; src: url(../../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: GM; src: url(../../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2); font-weight: 100 900; }
+  @font-face { font-family: N; src: url(../../../node_modules/@fontsource/newsreader/files/newsreader-latin-400-normal.woff2); }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text); font: 13px/1.45 G, "Segoe UI", sans-serif; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--text-secondary); outline-offset: 2px; }
+  .mono { font-family: GM, monospace; font-variant-numeric: tabular-nums; }
+  .mut { color: var(--text-muted); font-size: 11px; }
+  header { display: flex; align-items: center; gap: 14px; height: 56px; flex-shrink: 0; padding: 0 20px; border-bottom: 1px solid var(--line); }
+  header b { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+  .grow { flex: 1; min-width: 0; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 372px minmax(0, 1fr); }
+  .side { overflow-y: auto; border-right: 1px solid var(--line-strong); padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); padding: 4px 14px; }
+  .card h2 { margin: 10px 0 4px; font-size: 11px; font-weight: 500; color: var(--text-muted); }
+  .set { padding: 11px 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .set:last-child { border-bottom: 0; }
+  .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-sunk); }
+  .seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: 12px; white-space: nowrap; }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  input[type="range"] { appearance: none; width: 100%; margin: 0; height: 16px; background: transparent; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--text) var(--fill), var(--line-strong) var(--fill)); }
+  input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--text); }
+  .switch { position: relative; width: 34px; height: 20px; flex-shrink: 0; border: 0; border-radius: 99px; background: var(--line-strong); }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-tertiary); }
+  .switch[aria-checked="true"] { background: var(--primary); }
+  .switch[aria-checked="true"]::after { left: 16px; background: var(--on-primary); }
+  .switch:disabled { opacity: .4; cursor: default; }
+  table.num { width: 100%; border-collapse: collapse; font-size: 12px; margin: 4px 0 8px; }
+  table.num th { text-align: right; font-weight: 400; color: var(--text-muted); font-size: 11px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  table.num td { text-align: right; padding: 6px 0; border-bottom: 1px solid var(--line); color: var(--text-secondary); }
+  table.num tr:last-child td { border-bottom: 0; }
+  table.num th:first-child, table.num td:first-child { text-align: left; }
+  table.num tr.on td { color: var(--text); font-weight: 500; }
+
+  /* The chat, scaled the way the app scales it. */
+  main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .ruler { flex-shrink: 0; padding: 10px 24px 8px; border-bottom: 1px solid var(--line); }
+  .bar { margin: 0 auto; display: flex; align-items: center; gap: 10px; color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
+  .bar i { flex: 1; min-width: 4px; height: 1px; background: var(--text-muted); }
+  .bar::before, .bar::after { content: ""; width: 1px; height: 12px; background: var(--text-muted); }
+  .feed { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable both-edges; padding: 24px; zoom: var(--scale, 1); }
+  .col { margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  body[data-mode="now"] .col { max-width: var(--w); }
+  body[data-mode="new"] .col { max-width: calc(var(--w-new) / var(--scale, 1)); }
+  .me { align-self: flex-end; max-width: 80%; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-raised); padding: 10px 16px; font-size: 14px; line-height: 1.45; }
+  body[data-mode="new"][data-mine="on"] .me { line-height: var(--lead); }
+  .reply { font-family: var(--voice); font-size: 16px; line-height: var(--lead); }
+  .reply p { margin: 0 0 12px; }
+  .reply pre { margin: 12px 0; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-sunk); font: 12.5px/1.55 var(--code), monospace; }
+  .reply table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+  .reply th, .reply td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .reply th { font-size: 12px; font-weight: 400; color: var(--text-muted); }
+  .boxwrap { flex-shrink: 0; width: 100%; margin: 0 auto; padding: 0 24px 20px; max-width: 840px; }
+  .box { border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-card); padding: 12px 14px 10px; color: var(--text-muted); }
+  .box .line { margin-top: 16px; font-size: 12px; }
+  .send { border-radius: 8px; padding: 5px 12px; background: var(--primary); color: var(--on-primary); }
+  [data-in][hidden] { display: none !important; }
+  .docfeed { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable both-edges; background: var(--surface-sunk); zoom: var(--scale, 1); }
+  .page { margin: 20px auto; padding: 40px 48px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-card); color: var(--text-secondary); font-size: 16px; line-height: 1.7; font-family: N, Georgia, serif; }
+  body[data-mode="new"] .page { line-height: var(--lead); font-family: var(--voice); }
+  body[data-mode="now"] .page { max-width: 46rem; }
+  body[data-mode="new"] .page { max-width: calc(46rem / var(--scale, 1)); }
+  .page h1 { margin: 0 0 12px; font: 600 22px/1.3 G, sans-serif; color: var(--text); }
+  body[data-mode="new"][data-picked="on"] .page h1 { font-family: var(--voice); } .page p { margin: 0 0 12px; }
+  .pad { flex: 1; min-height: 0; overflow: auto; padding: 32px; }
+  .term { max-width: 760px; margin: 0 auto; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; background: var(--surface-sunk); }
+  .term h3 { margin: 0; padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 400; color: var(--text-secondary); }
+  .term pre { zoom: var(--scale, 1); margin: 0; padding: 14px; overflow-x: auto; font-size: 12px; line-height: 1.55; color: var(--text-secondary); }
+  .prev { width: 610px; max-width: 100%; margin: 0 auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); padding: 16px; }
+  .sketch { display: flex; justify-content: center; height: 40px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-sunk); }
+  .sketch i { border: solid var(--line-strong); border-width: 0 1px; background: var(--surface-raised); }
+  .cap { margin: 6px 0 16px; text-align: center; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .prevtext { zoom: var(--scale, 1); display: flex; flex-direction: column; gap: 16px; }
+  body[data-mode="now"] .onlynew { display: none; }
+</style>
+</head>
+<body data-mode="new" data-box="on" data-mine="on">
+<header>
+  <b>Text settings</b>
+  <div class="seg" role="group" aria-label="Scene" data-seg="scene">
+    <button data-v="chat">Chat</button><button data-v="doc">Side panel document</button><button data-v="term">Terminal</button><button data-v="prev">Settings preview</button>
+  </div>
+  <span class="grow"></span>
+  <div class="seg" role="group" aria-label="Version" data-seg="mode">
+    <button data-v="now">Before</button><button data-v="new">Fixed</button>
+  </div>
+  <div class="seg" role="group" aria-label="Theme" data-seg="theme">
+    <button data-v="dark">Dark</button><button data-v="light">Light</button>
+  </div>
+</header>
+<div class="body">
+  <section class="side" aria-label="Text settings">
+    <div class="card">
+      <div class="set">
+        <div class="line"><span>Text size<br /><span class="mut" data-hint="Chat, side panel and code scale together|Chat, and what you open in the side panel"></span></span><span class="mono" id="sizeOut"></span></div>
+        <input id="size" type="range" min="12" max="20" step="1" aria-label="Text size" />
+      </div>
+      <div class="set">
+        <span>Chat width<br /><span class="mut" data-hint="How wide the message column grows|Messages and the message box"></span></span>
+        <div><div class="seg" role="group" aria-label="Chat width" data-seg="width">
+          <button data-v="narrow">Narrow</button><button data-v="comfortable">Comfortable</button><button data-v="wide">Wide</button><button data-v="full">Full</button>
+        </div></div>
+      </div>
+      <div class="set">
+        <span>Line spacing<br /><span class="mut" data-hint="|Messages and documents"></span></span>
+        <div><div class="seg" role="group" aria-label="Line spacing" data-seg="lead">
+          <button data-v="1.45">Tight</button><button data-v="1.65">Normal</button><button data-v="1.9">Roomy</button>
+        </div></div>
+      </div>
+      <div class="set">
+        <span>Chat font<br /><span class="mut" data-hint="Messages and tables|Messages, tables and documents"></span></span>
+        <div><div class="seg" role="group" aria-label="Chat font" data-seg="font">
+          <button data-v="N">Default (Newsreader)</button><button data-v="G">Geist</button><button data-v="V">Verdana</button>
+        </div></div>
+      </div>
+      <div class="set">
+        <span>Code font<br /><span class="mut" data-hint="Code, terminal and diffs|Code, terminal and diffs"></span></span>
+        <div><div class="seg" role="group" aria-label="Code font" data-seg="code">
+          <button data-v="GM">Geist Mono</button><button data-v="Consolas">Consolas</button><button data-v="Courier New">Courier New</button>
+        </div></div>
+      </div>
+    </div>
+    <div class="card" data-in="chat doc">
+      <h2 id="tableTitle"></h2>
+      <table class="num">
+        <thead><tr><th>Text size</th><th>Column width</th><th>Characters per line</th></tr></thead>
+        <tbody class="mono" id="rows"></tbody>
+      </table>
+    </div>
+    <div class="card" data-in="chat">
+      <h2>Approved with the width fix</h2>
+      <div class="set"><div class="line">
+        <div><div>Message box follows the chat width</div><div class="mut">Before, it was 792 px at every width</div></div>
+        <button class="switch" role="switch" data-sw="box" aria-label="Message box follows the chat width"></button>
+      </div></div>
+      <div class="set"><div class="line">
+        <div><div>Line spacing covers your messages</div><div class="mut">Before, it changed the replies only</div></div>
+        <button class="switch" role="switch" data-sw="mine" aria-label="Line spacing covers your messages"></button>
+      </div></div>
+    </div>
+    <p class="mut" id="note" style="margin:0 2px;font-size:12px"></p>
+  </section>
+  <main>
+    <div class="ruler" data-in="chat doc"><div class="bar" id="bar"><i></i><span class="mono" id="barText" role="status"></span><i></i></div></div>
+    <div class="feed" id="feed" data-in="chat"><div class="col" id="col">
+      <div class="me">The checkout page sometimes charges a customer twice when the connection drops halfway through. Can you find out why, and fix it without changing how the receipt looks?</div>
+      <div class="reply">
+        <p id="para">The second charge comes from the retry, not from the customer pressing the button again. When the connection drops, the page never hears back from the payment service, so it assumes the first attempt failed and sends the same order a second time. The service treats that as a new order because nothing in the request says it has seen it before. I now send one key with every attempt for the same basket, so a repeat is recognised and answered with the first result instead of taking the money again.</p>
+        <p>The receipt is unchanged. I checked it with the connection cut at three points: before the request left, while it was being handled, and after the charge went through but before the page heard about it.</p>
+        <table><tr><th>File</th><th>What changed</th></tr><tr><td>checkout.ts</td><td>Creates the key once per basket</td></tr><tr><td>payments.ts</td><td>Sends the key with each attempt</td></tr></table>
+        <pre>const key = basket.paymentKey ?? newPaymentKey();
+await payments.charge(order, { idempotencyKey: key });</pre>
+      </div>
+      <div class="me">Good. Run the tests again.</div>
+      <div class="reply"><p>All 42 tests pass, including the three new ones for a dropped connection. Nothing else in the project used the old call, so there is nothing further to update.</p></div>
+    </div></div>
+    <div class="boxwrap" id="boxwrap" data-in="chat"><div class="box">Ask for a change, or type / for commands
+      <div class="line"><span>Central Hub, main</span><span class="send">Send</span></div></div></div>
+    <div class="docfeed" data-in="doc"><article class="page" id="page">
+      <h1>How a retry charges twice</h1>
+      <p id="docPara">A payment has two halves: the request that asks for the money, and the answer that says it was taken. When the connection drops between them, the page is left with a request and no answer, and it cannot tell a payment that never started from one that finished without a word. Sending it again is the safe choice for the first case and the wrong one for the second. A key that stays the same for the whole basket lets the service tell the two apart, and answer the repeat with the first result.</p>
+      <p>The key is made once, when the basket is first paid, and is thrown away when the order is complete.</p>
+    </article></div>
+    <div class="pad" data-in="term"><div class="term"><h3>Terminal, opened before the font was changed</h3><pre id="termText">PS C:\shop&gt; npm test
+
+  checkout
+    pass  creates one key per basket            4 ms
+    pass  repeats a dropped request once       11 ms
+    pass  answers a repeat with the first       7 ms
+
+  42 passed, 0 failed                       1,204 ms
+
+PS C:\shop&gt; _</pre></div></div>
+    <div class="pad" data-in="prev"><div class="prev">
+      <div class="mut" style="padding-bottom:8px">Preview</div>
+      <div class="onlynew"><div class="sketch"><i id="sk"></i></div><div class="cap" id="cap"></div></div>
+      <div class="prevtext"><div class="me onlynew">Does the signature check still fail?</div>
+        <div class="reply"><p>The signature check now reads the raw body first.</p>
+        <table><tr><th>File</th><th>Lines</th></tr><tr><td>webhooks.ts</td><td>212</td></tr></table>
+        <pre>const raw = await req.arrayBuffer();</pre></div></div>
+    </div></div>
+  </main>
+</div>
+<script>
+  // Starts on the owner's current settings.
+  const state = { scene: "chat", code: "GM", mode: "new", theme: "dark", size: 15, width: "comfortable", lead: "1.9", font: "G", box: true, mine: true };
+  const PX = { narrow: 640, comfortable: 760, wide: 960, full: null };
+  const NOTE = {
+    chat: "Change the text size and watch the ruler above the chat.",
+    doc: "A Markdown or Word file open in the side panel. Text size, line spacing and chat font now change it, like the replies. Its width stays 736 px, because chat width is for the chat.",
+    term: "Pick another code font. Before, a terminal that was already open kept the old one until you closed it. Text size changes it too. Line spacing, chat font and chat width leave it alone.",
+    prev: "The preview in Settings, Appearance, Text. The Settings window is narrower than most chat widths, so the width is drawn to scale above the sample.",
+  };
+  const NAME = { narrow: "Narrow", comfortable: "Comfortable", wide: "Wide", full: "Full" };
+  const $ = (id) => document.getElementById(id);
+  const root = document.documentElement;
+
+  /** Average characters on the full lines of the long paragraph, read from where the text really wraps. */
+  function charsPerLine() {
+    const node = $(state.scene === "doc" ? "docPara" : "para").firstChild, range = document.createRange();
+    let lines = 1, lastStart = 0, top = null;
+    for (let i = 0; i < node.length; i++) {
+      range.setStart(node, i); range.setEnd(node, i + 1);
+      const r = range.getBoundingClientRect();
+      if (!r.width) continue;
+      if (top !== null && r.top > top + r.height / 2) { lines++; lastStart = i; }
+      top = r.top;
+    }
+    return Math.round(lines > 1 ? lastStart / (lines - 1) : node.length);
+  }
+  const measure = (size) => {
+    root.style.setProperty("--scale", size / 15);
+    return { w: Math.round($(state.scene === "doc" ? "page" : "col").getBoundingClientRect().width), n: charsPerLine() };
+  };
+
+  function draw() {
+    const b = document.body, px = PX[state.width];
+    root.className = state.theme === "dark" ? "dark" : "";
+    b.dataset.mode = state.mode; b.dataset.box = state.box ? "on" : "off"; b.dataset.mine = state.mine ? "on" : "off";
+    root.style.setProperty("--code", state.code === "GM" ? "GM" : `"${state.code}"`);
+    document.querySelectorAll("[data-in]").forEach((x) => { x.hidden = !x.dataset.in.split(" ").includes(state.scene); });
+    b.dataset.picked = state.font === "N" ? "off" : "on";
+    document.querySelectorAll("[data-hint]").forEach((x) => { x.textContent = x.dataset.hint.split("|")[state.mode === "now" ? 0 : 1]; });
+    $("note").textContent = NOTE[state.scene];
+    $("termText").style.fontFamily = (state.mode === "new" ? "var(--code)" : "GM") + ", monospace";
+    root.style.setProperty("--w", px ? px + "px" : "100%");
+    root.style.setProperty("--w-new", px ? px + "px" : "99999px");
+    root.style.setProperty("--lead", state.lead);
+    root.style.setProperty("--voice", state.font === "N" ? "N, Georgia, serif" : state.font === "V" ? "Verdana, sans-serif" : 'G, "Segoe UI", sans-serif');
+    document.querySelectorAll("[data-seg]").forEach((s) => s.querySelectorAll("button").forEach((x) =>
+      x.setAttribute("aria-pressed", String(state[s.dataset.seg] === x.dataset.v))));
+    document.querySelectorAll("[data-sw]").forEach((x) => {
+      x.setAttribute("aria-checked", String(state.mode === "new" && state[x.dataset.sw])); x.disabled = state.mode === "now";
+    });
+    // The box keeps today's 32px of extra width over the column, so Comfortable looks the same as before.
+    $("boxwrap").style.maxWidth = state.mode === "new" && state.box ? (px ? px + 80 + "px" : "none") : "840px";
+    $("size").value = state.size;
+    $("size").style.setProperty("--fill", ((state.size - 12) / 8) * 100 + "%");
+    $("sizeOut").textContent = state.size + " px";
+    $("tableTitle").textContent = (state.scene === "doc" ? "Document" : NAME[state.width]) + ", " + (state.mode === "now" ? "before" : "fixed");
+    const sizes = [...new Set([12, 15, 20, state.size])].sort((x, y) => x - y);
+    if (state.scene === "chat" || state.scene === "doc") $("rows").innerHTML = sizes.map((s) => { const m = measure(s);
+      return `<tr class="${s === state.size ? "on" : ""}"><td>${s} px</td><td>${m.w} px</td><td>${m.n}</td></tr>`; }).join("");
+    root.style.setProperty("--scale", state.size / 15);
+    $("sk").style.width = px ? (px / 1200) * 100 + "%" : "100%";
+    const ctx = document.createElement("canvas").getContext("2d"); ctx.font = "16px " + ({ N: "N", G: "G", V: "Verdana" })[state.font];
+    const probe = "The signature check now reads the raw body first, so a changed header can no longer break it.";
+    $("cap").textContent = px ? `Up to ${px} px wide, about ${Math.round(px / (ctx.measureText(probe).width / probe.length * state.size / 15))} characters per line` : "As wide as the chat area";
+    if (state.scene !== "chat" && state.scene !== "doc") return;
+    const cur = measure(state.size);
+    $("bar").style.width = cur.w + "px";
+    $("barText").textContent = `${cur.w} px wide, about ${cur.n} characters per line`;
+  }
+
+  document.querySelectorAll("[data-seg] button").forEach((x) => x.addEventListener("click", () => {
+    state[x.parentElement.dataset.seg] = x.dataset.v; draw(); }));
+  document.querySelectorAll("[data-sw]").forEach((x) => x.addEventListener("click", () => {
+    state[x.dataset.sw] = !state[x.dataset.sw]; draw(); }));
+  $("size").addEventListener("input", (e) => { state.size = Number(e.target.value); draw(); });
+  addEventListener("resize", draw);
+  document.fonts.ready.then(draw);
+  draw();
+</script>
+</body>
+</html>

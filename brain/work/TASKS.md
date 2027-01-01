@@ -3,6 +3,8 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-219 A linked web image in Markdown puts a link inside a link](tickets/in-progress/T-219-linked-image-nested-link.md): badges in a README log errors, and the click target is unclear
+- [T-218 Text size changes the width instead of how much fits on a line](tickets/in-progress/T-218-text-width.md): the chat keeps its width at every text size, and the other text settings reach everything they name
 - [T-217 A reply's time moves to the next short reply](tickets/in-progress/T-217-reply-time-moves.md): every reply keeps its own time
 - [T-216 A steered message leaves the chat when the reply ends](tickets/in-progress/T-216-steered-messages-stay.md): it stays in the history, the search and the handoff
 - [T-215 A chat forgets its model and thinking level](tickets/in-progress/T-215-chat-keeps-model-and-level.md): every reply runs at the level that was picked, and the button says so
