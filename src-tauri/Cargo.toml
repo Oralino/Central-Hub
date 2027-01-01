@@ -13,7 +13,9 @@ license = "GPL-3.0-only"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "central_hub_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Windows desktop only: main.rs links the rlib directly; staticlib/cdylib are only for mobile
+# and previously produced a ~1.4 GB debug .lib on every build hash (T-229).
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -74,6 +76,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
+
+# Keep debug builds small while preserving file:line backtraces (T-229).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
