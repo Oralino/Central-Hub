@@ -2515,6 +2515,10 @@ function formatResetLabel(raw: string | null): string | null {
   const ms = Date.parse(raw);
   if (!Number.isNaN(ms)) {
     const time = new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    // A reset further off than a day needs its date (Codex and Grok plans run for a month).
+    if (ms - Date.now() > 86_400_000) {
+      return `resets ${new Date(ms).toLocaleDateString([], { day: "numeric", month: "short" })} at ${time}`;
+    }
     return `resets at ${time}`;
   }
   return raw;

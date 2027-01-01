@@ -58,8 +58,29 @@ Branch `feat/T-230-grok-provider`.
 - Rules changed later don't reach a chat that is already open.
 - Sign-in to online MCP servers is done in Grok (`/mcps`).
 - Grok can't lead a build job.
+- Grok saves nothing for a chat whose first message it refuses (a used-up plan), so that chat isn't in the sidebar.
 - On the free plan Grok stopped agent use while its own figure said 52.5% used, so the share on the Usage tab isn't a promise. The reply then shows Grok's reason.
 - With an API key, a run of many requests counts as one long prompt for the price, so its cost can be shown too high, never too low.
 
 ## Verification
-TBD
+**Checks:** clippy, `cargo fmt --check`, all Rust tests, `npm run build`, lint, format and interface tests pass.
+
+**Dev app, real Grok account (free plan), scratch folder:**
+- Ask mode: an edit card with the exact change, and a command card. A request nobody answers waits.
+- A denied command: Grok was told, and the reply went on. It isn't shown as a failed step.
+- Resume, also after an app restart. A project rule (`AGENTS.md`) reached the model.
+- A second message during a reply: both answered in order. Stop: no Grok process left.
+- Team: a Grok writer's change was merged by itself, and a Grok reviewer told to write files left none.
+- Build job: the worker starts and reports Grok's refusal. This found Grok missing from the job providers, now fixed.
+- A used-up plan: Grok's own reason is shown, with the offer to go on with another model.
+- Usage, Roster, Extensions (an add was previewed with its backup, not applied; a name Claude Code has is refused), model menu, Settings, archive, delete preview.
+
+**Browser mock:** Settings not installed, sign-in needed and ready; light theme; a 640 px window.
+
+**`align`:** two "off" on screens touched, both there before: the message box's lower row (2.3 px) and Codex's "Optional" (1 px).
+
+**Review** (Gemini Hydrogen, with a follow-up): cached tokens were priced twice with an API key, and the context meter needed the same change: both fixed. Titles are no longer trusted on Grok's steps. A rename was left out.
+
+**Not tested:** a build-job worker or a switch to Grok through to the end (the free plan ran out), the Grok API and the CLI with a real key, Full access, a paid plan's models and thinking levels, signing in from Settings (the sign-in was done from the command line), the phone screens.
+
+Pictures: `brain/work/tickets/img/T-230-*.png`.

@@ -3995,9 +3995,9 @@ pub fn get_chat_context(
                 .get(&(Tool::Hub, active_id.to_string()))
                 .cloned();
             if let Some((u, source)) = last {
-                // OpenAI-compatible endpoints report `prompt_tokens` inclusive of cached tokens;
-                // Anthropic and local relays report cache reads separately.
-                let total = if matches!(source.as_str(), "openai" | "xai" | "freellm") {
+                // OpenAI and FreeLLMAPI report `prompt_tokens` inclusive of cached tokens;
+                // Anthropic, Grok and local relays count cache reads separately.
+                let total = if matches!(source.as_str(), "openai" | "freellm") {
                     u.input_tokens + u.output_tokens
                 } else {
                     u.input_tokens + u.cache_read_tokens + u.output_tokens
