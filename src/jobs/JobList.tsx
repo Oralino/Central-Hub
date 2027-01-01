@@ -125,7 +125,7 @@ export function JobList({ jobs, now, onOpen }: { jobs: Job[]; now: number; onOpe
               ))}
               {collapsible && (
                 <div className="border-t border-line pt-1.5">
-                  <Button variant="ghost" size="sm" onClick={() => setShowAllEarlier((v) => !v)}>
+                  <Button variant="ghost" size="sm" className="-ml-0.75" onClick={() => setShowAllEarlier((v) => !v)}>
                     {showAllEarlier ? "Show fewer" : `Show ${hiddenCount} more`}
                   </Button>
                 </div>

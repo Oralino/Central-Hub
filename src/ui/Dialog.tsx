@@ -101,6 +101,7 @@ export function Dialog({
             iconOnly
             icon="x"
             aria-label="Close"
+            className="-mt-1"
             disabled={closeDisabled}
             onClick={close}
           />

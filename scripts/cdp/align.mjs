@@ -292,8 +292,10 @@ export function findMisaligned({ tree, width }) {
         return add("off", "cut", `${n.name} is cut off by ${px(Math.max(x, y))}`, n, parent);
     }
     const f = n.frame;
-    if (f && Math.max(b.r - f.r, f.l - b.l) > 1) {
-      add("off", "spill", `${n.name} sticks out of its box by ${px(Math.max(b.r - f.r, f.l - b.l))}`, n, parent);
+    // The part that shows: text shortened with "…" ends before the edge.
+    const out = f ? Math.max(n.box.r - f.r, f.l - n.box.l) : 0;
+    if (out > 1) {
+      add("off", "spill", `${n.name} sticks out of its box by ${px(out)}`, n, parent);
     } else if (!n.slides && !n.cut?.some((c) => c.x) && b.l < width && b.r > width + 1) {
       add("off", "cut", `${n.name} runs ${px(b.r - width)} past the window`, n, parent);
     }

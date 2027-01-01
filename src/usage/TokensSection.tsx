@@ -267,7 +267,7 @@ function Tokens({
               />
             );
           })}
-          <div className="mt-1 flex gap-1">
+          <div className="mt-1 -ml-0.75 flex gap-1">
             {more > 0 && (
               <Button variant="ghost" size="sm" onClick={() => setShown((n) => n + ROWS_MORE)}>
                 Show {more} more

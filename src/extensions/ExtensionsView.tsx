@@ -532,6 +532,7 @@ export default function ExtensionsView() {
                                     <Button
                                       variant="ghost"
                                       size="sm"
+                                      className="-ml-0.75"
                                       onClick={() => setFull((cur) => flipped(cur, g.id))}
                                     >
                                       {full.has(g.id) ? "Show fewer" : `Show ${g.hidden} more`}
@@ -541,6 +542,7 @@ export default function ExtensionsView() {
                                     <Button
                                       variant="ghost"
                                       size="sm"
+                                      className={g.long ? "" : "-ml-0.75"}
                                       onClick={() => setWithPlugins((cur) => flipped(cur, g.id))}
                                     >
                                       {withPlugins.has(g.id)

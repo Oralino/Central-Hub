@@ -3,6 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
+- [T-223 Small alignment faults in Extensions and the sidebar](tickets/in-progress/T-223-alignment-faults.md): buttons without a border line up with what is above them
 - [T-222 A checker that finds misaligned UI](tickets/in-progress/T-222-alignment-checker.md): agents measure a screen instead of trusting their eyes
 - [T-221 Old extension cards show in other chats while a message is sent](tickets/in-progress/T-221-old-extension-cards.md): cards stay in the chat they were made in
 - [T-219 A linked web image in Markdown puts a link inside a link](tickets/in-progress/T-219-linked-image-nested-link.md): badges in a README log errors, and the click target is unclear
@@ -17,6 +18,5 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 - [T-208 The phone's chat jumps to the top, scrolls sideways and forgets the task list](tickets/in-progress/T-208-phone-chat-position.md): the chat stays at its newest message, and the files tab no longer covers the tasks
 
 ## Open
-- [T-223 Small alignment faults in Extensions and the sidebar](tickets/open/T-223-alignment-faults.md): found by the checker; the worst is text running under the Add button in a narrow window
 - [T-213 Sign in once for every model](tickets/open/T-213-sign-in-once.md): Central signs in to online servers and shares them with every chat; parked, not worth its cost for now
 - [T-206 Remove the release start point after 0.1.16](tickets/open/T-206-remove-last-release-sha.md): else the notes of later releases can start at the wrong commit

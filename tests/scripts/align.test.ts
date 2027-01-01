@@ -144,6 +144,11 @@ test("text that is cut off or sticks out of its box", () => {
   );
 });
 
+test("text shortened inside a box does not stick out of it", () => {
+  const more = { full: box([0, 0, 90, 20]), frame: box([0, 0, 50, 20]) };
+  assert.deepEqual(rules(column([0, 0, 50, 20], [text("A long na", [0, 0, 50, 20], more)])), []);
+});
+
 test("text past the window edge, unless it can be scrolled to", () => {
   const past = (more: object) =>
     judge(column([0, 0, 90, 20], [text("Long", [0, 0, 90, 20], more)]), 80).map((f) => f.rule);

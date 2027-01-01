@@ -25,7 +25,7 @@ Branch `feat/T-222-alignment-checker`, in one pull request with [T-221](T-221-ol
 - Dev app, real window (1280 x 800), faults planted in Discover's list: a logo 2 px lower, a row 3 px down, a row 3 px to the right and text cut without dots were each found. A logo 0.6 px lower stayed quiet, and so did the list once they were undone.
 - False alarms found on real screens and fixed: text shortened with "…", bars of a chart, icons compared with words, one fault reported four times, a round icon at the top of several lines (now "check"), and text in an area that scrolls sideways.
 - Unchanged screens: a test chat with an extension card, its "Add" window, Discover, Usage, Jobs, Settings (Themes) and New chat gave 0 or 1 "off" and 0 to 2 "check" each; the whole window with the sidebar 2 and 6.
-- Browser mock at 480 px: the "Add Supabase" window and Discover. What it found was checked in screenshots and is in [T-223](../open/T-223-alignment-faults.md), not fixed here.
+- Browser mock at 480 px: the "Add Supabase" window and Discover. What it found was checked in screenshots and is in [T-223](T-223-alignment-faults.md), not fixed here.
 - Exit codes: 0 for `eval`, `shot` and `align`; 1 for a failing `eval`, and for `align` and `ax` without a match.
 - 14 unit tests for the rules. `npm run lint`, `format:check`, `npm test` (304) and `npm run build` pass. Nothing in `src/` or `src-tauri/` changed since T-221's checks, so the Rust ones were not run again.
 - Review and QA by Gemini Hydrogen, two findings. Text past the window edge was missed when something around it clips only its height: fixed, and checked live. That line height shifts the measured baseline: wrong, the measured height is 15.5 px at line heights of 16 and 48 px.

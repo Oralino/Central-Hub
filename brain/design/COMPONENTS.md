@@ -38,6 +38,7 @@ Hover lifts the fill one step (`--surface-raised` to `--line-strong`), press mov
 #### Rules
 - Label with a verb and its object: "Run job", not "OK". Sentence case.
 - A keyboard shortcut goes inside the button as a `ch-kbd`.
+- A ghost button's padding can't be seen, so under other content its label looks indented. Pull it back until the label starts at the same edge: `-ml-2.75` for `sm` (10px padding and 1px border), on the row when it holds several (T-223).
 - Icons are 14px at default size, 13px at `--sm`, before the label.
 - Never blue fill for buttons: blue (`--accent`) means "running" in this system.
 

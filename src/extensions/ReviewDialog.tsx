@@ -556,6 +556,7 @@ export default function ReviewDialog({
               <Button
                 variant="ghost"
                 size="sm"
+                className="-mx-2.75"
                 busy={loadingChanges}
                 disabled={busy || nFiles === 0}
                 onClick={() => void toggleShowChanges()}
@@ -583,7 +584,7 @@ export default function ReviewDialog({
         )}
 
         {(hasSource || hasHomepage) && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="-ml-2.75 flex flex-wrap items-center gap-2">
             {hasSource && (
               <Button
                 variant="ghost"

@@ -787,25 +787,27 @@ function ChatList({
         );
       })}
       {(more > 0 || count > CHATS_FIRST) && (
-        <li className={`flex gap-1 pr-1.5 ${indent}`}>
-          {more > 0 && (
-            <button
-              onClick={() => setCount((n) => n + CHATS_STEP)}
-              aria-label={`Show more ${label}`}
-              className="h-6 rounded-md px-1 text-left text-[11px] text-text-muted hover:bg-surface-raised hover:text-text"
-            >
-              Show more
-            </button>
-          )}
-          {count > CHATS_FIRST && (
-            <button
-              onClick={() => setCount(CHATS_FIRST)}
-              aria-label={`Show fewer ${label}`}
-              className="h-6 rounded-md px-1 text-left text-[11px] text-text-muted hover:bg-surface-raised hover:text-text"
-            >
-              Show less
-            </button>
-          )}
+        <li className={`pr-1.5 ${indent}`}>
+          <div className="-ml-1 flex gap-1">
+            {more > 0 && (
+              <button
+                onClick={() => setCount((n) => n + CHATS_STEP)}
+                aria-label={`Show more ${label}`}
+                className="h-6 rounded-md px-1 text-left text-[11px] text-text-muted hover:bg-surface-raised hover:text-text"
+              >
+                Show more
+              </button>
+            )}
+            {count > CHATS_FIRST && (
+              <button
+                onClick={() => setCount(CHATS_FIRST)}
+                aria-label={`Show fewer ${label}`}
+                className="h-6 rounded-md px-1 text-left text-[11px] text-text-muted hover:bg-surface-raised hover:text-text"
+              >
+                Show less
+              </button>
+            )}
+          </div>
         </li>
       )}
     </ul>
