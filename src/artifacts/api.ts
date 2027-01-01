@@ -231,7 +231,7 @@ export const artifactsApi = {
   /** `owner` is the chat the browser belongs to: only that chat's agent drives it (T-125). `root` is that chat's
    * folder (empty: none), whose HTML files can be opened by path (T-170). */
   browserOpen: (id: string, url: string, r: BrowserRect, visible: boolean, owner: string, root: string) =>
-    invoke<void>("browser_open", { id, url, x: r.x, y: r.y, w: r.w, h: r.h, visible, owner, root }),
+    invoke<BrowserState>("browser_open", { id, url, x: r.x, y: r.y, w: r.w, h: r.h, visible, owner, root }),
   browserSetOwner: (id: string, owner: string) => invoke<void>("browser_set_owner", { id, owner }),
   browserBounds: (id: string, r: BrowserRect, visible: boolean) =>
     invoke<void>("browser_bounds", { id, x: r.x, y: r.y, w: r.w, h: r.h, visible }),

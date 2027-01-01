@@ -7,9 +7,9 @@ import { Menu, MenuItem, MenuNote, type MenuTriggerProps } from "../ui/Menu";
 import { useToast } from "../ui/Toast";
 import type { FileProbe } from "./api";
 import { files } from "./client";
-import { openFile } from "./open";
+import { openFile, openFileSource } from "./open";
 import { useChatFolder } from "./folderContext";
-import { looksLikePath, splitPosition } from "./paths";
+import { fileKind, looksLikePath, splitPosition } from "./paths";
 
 const CHIP =
   "cursor-pointer rounded-sm px-0.5 py-px text-left font-mono text-[0.82em] break-all whitespace-normal text-link underline-offset-2 hover:underline";
@@ -56,10 +56,22 @@ export function PathChip({ root, text }: { root: string; text: string }) {
           {probe.state === "missing" ? "Not found in this chat's folder." : (probe.reason ?? "Can't be opened.")}
         </MenuNote>
       )}
-      {probe?.state === "file" && rel && (
-        <MenuItem icon="eye" onSelect={() => openFile(root, rel, line, probe.size)}>
-          Open
-        </MenuItem>
+      {probe?.state === "file" && rel && fileKind(rel) === "html" && !line ? (
+        <>
+          <MenuItem icon="globe" onSelect={() => openFile(root, rel, line, probe.size)}>
+            Open in browser
+          </MenuItem>
+          <MenuItem icon="code" onSelect={() => openFileSource(root, rel, line, probe.size)}>
+            Edit source
+          </MenuItem>
+        </>
+      ) : (
+        probe?.state === "file" &&
+        rel && (
+          <MenuItem icon="eye" onSelect={() => openFile(root, rel, line, probe.size)}>
+            Open
+          </MenuItem>
+        )
       )}
       <MenuItem
         icon="folder"

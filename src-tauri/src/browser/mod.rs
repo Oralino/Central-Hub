@@ -106,10 +106,10 @@ struct Page {
     last_shown: Instant,
 }
 
-/// What the panel's toolbar shows; emitted as `browser://state`.
+/// What the panel's toolbar shows; emitted as `browser://state` and returned by `browser_open`.
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct StateEvent {
+pub struct StateEvent {
     id: String,
     url: String,
     title: String,
@@ -123,6 +123,18 @@ impl BrowserState {
 
     fn label_of(&self, id: &str) -> Option<String> {
         self.with(|i| i.pages.get(id).map(|p| p.label.clone()))
+    }
+
+    fn state_of(&self, id: &str) -> Option<StateEvent> {
+        self.with(|i| {
+            let p = i.pages.get(id)?;
+            Some(StateEvent {
+                id: id.to_string(),
+                url: p.url.clone(),
+                title: p.title.clone(),
+                loading: p.loading,
+            })
+        })
     }
 
     /// Updates a page's fields and tells the panel.
@@ -368,8 +380,9 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
 }
 
 /// Creates the browser's webview over the panel body at (x, y, w, h) in CSS pixels, or just
-/// moves and shows it when it already exists. Async because adding a child webview waits for
-/// the main thread. Called by the panel when a browser tab first shows.
+/// moves and shows/hides it when it already exists. Returns the current page state so the
+/// toolbar has the resolved URL and loading flag even if `on_page_load` beat its listener.
+/// Called by `BrowserArtifact.tsx` when a browser tab first opens.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn browser_open(
@@ -383,30 +396,42 @@ pub async fn browser_open(
     visible: bool,
     owner: Option<String>,
     root: Option<String>,
-) -> Result<(), String> {
+) -> Result<StateEvent, String> {
     crate::guard::answered(async move {
         let _turn = gate().lock().await;
         let state = app.state::<BrowserState>();
         set_owner(&state, &id, owner);
         if let Some(label) = state.label_of(&id) {
             if let Some(wv) = app.get_webview(&label) {
-                wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
                 if visible {
+                    wv.set_bounds(rect(x, y, w, h)).map_err(|e| e.to_string())?;
                     wv.show().map_err(|e| e.to_string())?;
                     state.mark_shown(&app, &id);
                 } else {
+                    wv.hide().map_err(|e| e.to_string())?;
                     state.mark_hidden(&id);
                 }
-                return Ok(());
+                return Ok(state.state_of(&id).unwrap_or(StateEvent {
+                    id,
+                    url,
+                    title: String::new(),
+                    loading: false,
+                }));
             }
             state.with(|i| i.pages.remove(&id));
         }
         // A discarded page comes back at the address it had, not at `url`.
-        let url = match state.with(|i| i.discarded.contains_key(&id)) {
+        let url: String = match state.with(|i| i.discarded.contains_key(&id)) {
             true => url,
             false => open_address(&url, root.as_deref())?.into(),
         };
-        create_page(&app, id, url, (x, y, w, h), visible)
+        create_page(&app, id.clone(), url.clone(), (x, y, w, h), visible)?;
+        Ok(state.state_of(&id).unwrap_or(StateEvent {
+            id,
+            url,
+            title: String::new(),
+            loading: true,
+        }))
     })
     .await
 }
@@ -699,7 +724,9 @@ pub async fn browser_capture(app: AppHandle, id: String) -> Result<String, Strin
 }
 
 /// Moves and resizes the browser to follow its panel body, or hides it (tab not showing,
-/// panel hidden). Called by the panel on every layout change.
+/// panel hidden). Serialized on `gate()` with open and close so a `show` that lands while
+/// `create_page` is adding a hidden webview is never dropped or undone by `create_page`'s `hide`
+/// (T-227). Called by `BrowserArtifact.tsx` on every layout change.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn browser_bounds(
@@ -712,11 +739,11 @@ pub async fn browser_bounds(
     visible: bool,
 ) -> Result<(), String> {
     crate::guard::answered(async move {
+        let _turn = gate().lock().await;
         let state = app.state::<BrowserState>();
         let Some(wv) = state.label_of(&id).and_then(|l| app.get_webview(&l)) else {
             // A discarded page comes back when its tab is shown again (T-079).
             if visible && state.with(|i| i.discarded.contains_key(&id)) {
-                let _turn = gate().lock().await;
                 return create_page(&app, id, String::new(), (x, y, w, h), true);
             }
             return Ok(());

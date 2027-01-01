@@ -7,6 +7,7 @@ import {
   markSeen,
   moveArtifacts,
   openArtifact,
+  openPageInBrowser,
   openQuietly,
   openTerminalTab,
   closeArtifact,
@@ -110,4 +111,23 @@ test("a chat can have several terminals, each with a name of its own (T-151)", (
   setFrontOwner("claudeCode:b");
   openTerminalTab("D:\\repo");
   assert.equal(titles()[3], "Terminal");
+});
+
+test("project HTML pages opened in the browser use their file name and reuse their tab (T-227)", () => {
+  closeAllArtifacts();
+  setFrontOwner("claudeCode:a");
+  const first = openPageInBrowser("D:\\repo", "brain/design/mockups/mockup.html");
+  assert.equal(open().find((x) => x.id === first)?.title, "mockup.html");
+  // Asking for the same page again reuses its tab instead of opening a second one.
+  assert.equal(openPageInBrowser("D:\\repo", "brain/design/mockups/mockup.html"), first);
+  assert.equal(open().length, 1);
+  // Another file with the same base name in another folder gets numbered cleanly.
+  const second = openPageInBrowser("D:\\repo", "other/mockup.html");
+  assert.notEqual(second, first);
+  assert.equal(open().find((x) => x.id === second)?.title, "mockup.html 2");
+  // Having the same file open in Files (code) does not append " 2" to its browser tab.
+  closeArtifact(first);
+  openArtifact({ kind: "code", root: "D:\\repo", path: "brain/design/mockups/mockup.html" });
+  const reopened = openPageInBrowser("D:\\repo", "brain/design/mockups/mockup.html");
+  assert.equal(open().find((x) => x.id === reopened)?.title, "mockup.html");
 });
