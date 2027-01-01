@@ -33,24 +33,31 @@ Add the Grok CLI over ACP for chats and team members, and its print mode for bui
 - **Rejected:** API only. It needs Central's own tool loop and always costs per token.
 - **Rejected:** Grok Bot, see above.
 
-## Plan
-1. **Probe (decides the rest).** Install the CLI, the owner signs in, record real ACP and streaming-json output in a scratch folder. Confirm: permission requests, modes, model and effort per session, resume, cancel, a second prompt during a reply, token usage, and whether the whole process tree stops. Update this plan with what differs.
-2. **Chats.** Find, install and update the CLI; sign-in state; model list; the adapter; approvals; stop; resume; history; logo and names; the Settings row.
-3. **Team and jobs.** Roster entry, reviewer (read-only) and writer members, build-job workers in worktrees, handoff between models, usage and prices, phone policy entries.
-4. **Extensions and rules.** Show Grok's MCP servers and skills. Writing to `~/.grok/config.toml` only with the usual preview and backup.
-5. **API.** Grok API entry in the API tab, Settings and Roster, with the key in Credential Manager.
-
-All in one pull request, with dev-app tests, `align`, screenshots and a reviewer.
-
-## Risks
-- Grok loads Claude's MCP servers by itself, so Central must not add the same ones twice.
-- The sandbox page doesn't mention Windows. Until proven otherwise, Central treats Grok as unconfined and relies on approvals and worktrees.
-- A reviewer must be unable to write. If the probe can't show that, Grok is not offered as a reviewer.
-- If a saved API key is used, it lives in Credential Manager and goes only into the process environment.
-- Plan use may not be readable; then the Usage page shows tokens only and says so.
+## What the probe found (grok 2.0.31, free plan)
+- One process per reply; nothing is left running after it ends or is stopped.
+- Ask mode asks for edits, commands and MCP tools over ACP. Auto lets its own checker decide.
+- `--disallowed-tools` does nothing in agent mode. `--deny Edit`, `Write`, `Bash` and `MCPTool` do hold: writing, deleting and shell commands all failed.
+- A denied step ends Grok's turn, so Central sends the reason as the next prompt, as with Antigravity.
+- A second message waits for the running answer.
+- The project's rule files are not loaded, only `~/.claude/CLAUDE.md` and Grok's own. Central sends the rest when a chat starts.
+- The free plan offers one model at one thinking level, so no level can be picked there.
+- Chats are saved in `~/.grok/agent-host/sessions/<id>/`, not where the manual says.
 
 ## Changes
-Branch `feat/T-230-grok-provider`. So far: this ticket, the mockup, and the Grok logo files.
+Branch `feat/T-230-grok-provider`.
+- **Core:** `providers/acp.rs` (message steering and MCP servers, shared with Antigravity), `providers/grok_acp.rs` (the protocol), `providers/grok.rs` (start, sign-in, models). Hooked into `chats/runs.rs`, `approvals/acp.rs`, `subagents/`, `orchestrator/launchers.rs`, `rules/`, `browser/mcp.rs`.
+- **History:** `chats/grok.rs`: list, open, search, archive, delete, usage.
+- **API:** source `xai` in `providers/openai.rs`, `api_models.rs`, `credentials.rs`, `usage/pricing.rs`; plain chats and tool-loop workers.
+- **Extensions:** Grok's MCP servers (add, turn off, remove, with preview and backup) and skills (read only). Servers Grok already takes from Claude Code are marked.
+- **UI:** model menu, Settings rows, chat, Roster, Usage, new `provider-grok` colour.
+- **Phone:** Grok chats work as the other agents' do; `grok_sign_in` is desktop only, as it opens the PC's browser.
+
+## Limits
+- No sandbox on Windows: Grok relies on approvals, worktrees and, for reviewers, the deny rules.
+- Grok's own subagents can't be turned off in agent mode.
+- Rules changed later don't reach a chat that is already open.
+- Sign-in to online MCP servers is done in Grok (`/mcps`).
+- Grok can't lead a build job.
 
 ## Verification
-Mockup picture opened and checked. No app code changed yet.
+TBD

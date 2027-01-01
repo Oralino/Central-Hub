@@ -18,6 +18,8 @@ Each agent in the roster uses one provider. All are options; the owner enables t
 | Ollama | local HTTP API (installed at `H:\AI Apps\ollama`) | coding via either harness, see below |
 | Strata | local inference server (`H:\Strata`, github.com/niko1221/strata) | supports `strata connect claude-code` |
 | Antigravity | Antigravity's own headless CLI `agy` (found by T-003), so no desktop automation | uses the owner's Antigravity login and quota |
+| Grok CLI | Grok's own headless CLI `grok`, over the Agent Client Protocol | added 2027-01-01 (T-230); signs in with `grok login`, else a saved xAI key; uses the owner's Grok plan |
+| Grok API | HTTP with an API key | plain chats and the hub's tool loop for workers |
 
 Raw-model workers (Ollama, Strata, and any API model) do coding work through a harness chosen in settings, per agent: **(A)** Claude Code CLI pointed at the model's endpoint, or **(B)** the hub's own tool loop (read, write, run command inside the worktree). Owner decision: both, selectable.
 
@@ -49,6 +51,9 @@ Raw-model workers (Ollama, Strata, and any API model) do coding work through a h
 
 ## Owner decisions (2026-12-27)
 - **Central on the phone** (T-187): a home-screen app for iPhone and Android, served by Central on the PC and reached through Tailscale, with every feature that makes sense on a phone. New desktop features get a phone version when that makes sense. Risky steps ask for Face ID or fingerprint by default, with a setting to turn that off. A native app may follow later.
+
+## Owner decisions (2027-01-01)
+- Add Grok through its CLI and its API (T-230).
 
 ## Out of scope (for now)
 - Mac/Linux.
