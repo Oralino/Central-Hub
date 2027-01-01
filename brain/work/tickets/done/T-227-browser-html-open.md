@@ -1,8 +1,8 @@
 # T-227: HTML mockups open hidden on "Loading the page…" and require an extra click
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2027-01-01 · **Closed:** -
+- **Status:** done
+- **Opened:** 2027-01-01 · **Closed:** 2027-01-01
 - **GitHub Issue:** -
 
 ## Summary
@@ -23,7 +23,7 @@ Opening an HTML mockup in the built-in browser often got stuck on a blank "Loadi
 - **Phone (T-187):** no new Tauri command; `src/phone/toolsChoice.ts` already routes `{ kind: "browser", url }` to `BrowserScreen` via `ask`, so tapping an HTML file in a reply on the phone opens it there too (still gated by the existing page confirmation rule).
 
 ## Changes
-Branch `fix/T-227-browser-html-open`:
+Branch `fix/T-227-browser-html-open`, [PR #192](https://github.com/Oralino/Central-Hub/pull/192), merged 2027-01-01 as `805ceea`. Commit `72f2b3a` fix: open HTML mockups directly and visibly in built-in browser (T-227).
 - `src-tauri/src/browser/mod.rs`: `browser_bounds` acquires `gate()`, `browser_open` hides reused webviews when `!visible` and returns `StateEvent` (`pub struct StateEvent`, `BrowserState::state_of`).
 - `src-tauri/src/browser/site.rs`: `trim_wrapping` and `split_page_suffix` so `local_path` and `page_url` handle wrapped quotes/backticks and `?query`/`#fragment` after `.html`/`.htm`/`.svg` without splitting `#` inside file names, plus unit tests.
 - `src/artifacts/BrowserArtifact.tsx`, `api.ts`, `devMock.ts`: re-sync bounds/visibility when `browserOpen` resolves, apply returned `BrowserState` when no live `browser://state` arrived yet, run lifecycle effect before `sync`, clear `failed` on retry, and keep `?query`/`#hash` in `shownAddress`.

@@ -3,7 +3,10 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2027-01-01: [T-229 Shrink Cargo target folder and stop debug build bloat](tickets/done/T-229-shrink-cargo-target.md)
 - 2027-01-01: [T-228 A separate branch for every chat](tickets/done/T-228-branch-per-chat.md), PR #194
+- 2027-01-01: [T-227 HTML mockups open hidden on "Loading the page…" and require an extra click](tickets/done/T-227-browser-html-open.md), PR #192
+- 2027-01-01: [T-226 File cards on the phone](tickets/done/T-226-phone-file-cards.md), PR #193
 - 2027-01-01: [T-225 Add overlap, squeeze, truncation and oval checks to the alignment checker](tickets/done/T-225-align-extra-checks.md), PR #191
 - 2027-01-01: [T-224 Line up every screen](tickets/done/T-224-align-every-screen.md), PR #191
 - 2027-01-01: [T-223 Small alignment faults in Extensions and the sidebar](tickets/done/T-223-alignment-faults.md), PR #191

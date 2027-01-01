@@ -1,8 +1,8 @@
 # T-226: File cards in a chat don't open on the phone
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2027-01-01 · **Closed:** -
+- **Status:** done
+- **Opened:** 2027-01-01 · **Closed:** 2027-01-01
 - **GitHub Issue:** -
 
 ## Summary
@@ -27,7 +27,7 @@ Not covered: links from the **Jobs** screen on the phone (a task's changes, its 
 Works together with T-227 (the desktop side of opening HTML files, in another branch), which sends HTML cards straight to the browser.
 
 ## Changes
-Branch `fix/T-226-phone-file-cards`. `src/phone/toolsChoice.ts` (new), `src/phone/DeskScreen.tsx`, `src/phone/ToolsScreen.tsx`, `src/phone/BrowserScreen.tsx`, `src/phone/toolsKeys.ts`, `src/files/viewers/common.tsx`, `tests/phoneTools.test.ts`.
+Branch `fix/T-226-phone-file-cards`, [PR #193](https://github.com/Oralino/Central-Hub/pull/193), merged 2027-01-01 as `afc0044`. Commit `8672319` fix: open a chat's file cards on the phone (T-226). `src/phone/toolsChoice.ts` (new), `src/phone/DeskScreen.tsx`, `src/phone/ToolsScreen.tsx`, `src/phone/BrowserScreen.tsx`, `src/phone/toolsKeys.ts`, `src/files/viewers/common.tsx`, `tests/phoneTools.test.ts`.
 
 ## Verification
 **In the dev app** (real core, real files and browser), with the phone page at 390 px and as the whole window, in scratch chats (archived afterwards):
