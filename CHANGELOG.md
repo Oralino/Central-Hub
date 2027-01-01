@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.1.20](https://github.com/Oralino/Central-Hub/compare/v0.1.19...v0.1.20) (2027-01-01)
+
+
+### Features
+
+* add overlap, squeeze, truncation and oval checks to align.mjs (T-225) ([b669a46](https://github.com/Oralino/Central-Hub/commit/b669a468eaa4ce9a937ace90995bdb778ef31458))
+* color code, diffs and file names in chat replies (T-220) ([608be1e](https://github.com/Oralino/Central-Hub/commit/608be1e40fa79dd73de04655e2a492c952175a8a))
+* color code, diffs and file names in chat replies (T-220) ([64b5ca6](https://github.com/Oralino/Central-Hub/commit/64b5ca6085f282bd02ed2deb0dcd92299afc2908))
+* use GitHub's colors for links and code (T-220) ([ee30844](https://github.com/Oralino/Central-Hub/commit/ee30844cd84f02056e7802d403fe0e1fcfa10273))
+
+
+### Bug Fixes
+
+* align phone screens, desktop timeline, and spinner bounds (T-224) ([a750677](https://github.com/Oralino/Central-Hub/commit/a75067754fbc5f40324569af548f6b98b6c3e419))
+* documents follow the chat font and line spacing (T-218) ([5199fb9](https://github.com/Oralino/Central-Hub/commit/5199fb91104d25b90f839f604f05ff65017dfc3d))
+* give every chat its own branch (T-228) ([a06de82](https://github.com/Oralino/Central-Hub/commit/a06de824a798f06664ffd874922e7bb6bc4ea476))
+* give every chat its own branch (T-228) ([3a7129b](https://github.com/Oralino/Central-Hub/commit/3a7129bb3c20bc943c15161b89f1a2f1c0e32840))
+* keep a linked image from nesting a link in a link (T-219) ([2313f9a](https://github.com/Oralino/Central-Hub/commit/2313f9a9072aeac2b7d934109e6e2ddb94b34c9c))
+* keep old extension cards out of other chats (T-221) ([0167074](https://github.com/Oralino/Central-Hub/commit/0167074cd6d120fd06535e8c5b2952757b2209c3))
+* keep the chat's width when the text size changes (T-218, T-219) ([be864a8](https://github.com/Oralino/Central-Hub/commit/be864a8c5150f6ec4bcb8b1f0faa42a8ae3deea6))
+* keep the chat's width when the text size changes (T-218) ([0c3cdac](https://github.com/Oralino/Central-Hub/commit/0c3cdac4c4e5ef836ac5ac0d757730a0eedde57a))
+* line up buttons without a border with the content around them (T-223) ([d869334](https://github.com/Oralino/Central-Hub/commit/d869334b7c67b58be103a10c0518a675abce040a))
+* line up every screen (T-224) ([c9af181](https://github.com/Oralino/Central-Hub/commit/c9af181613f52682bfa5ea48072e2ecabc6b5a25))
+* line up the file viewers and the phone's chat Overview (T-224) ([da84308](https://github.com/Oralino/Central-Hub/commit/da84308bdf07b7a75c81022dcffa4d28f814ef64))
+* old extension cards, alignment checker, and UI alignment (T-221 to T-225) ([dc7b215](https://github.com/Oralino/Central-Hub/commit/dc7b2155bc9f15ab1136c0bf739fc58efa6ec044))
+* open a chat's file cards on the phone (T-226) ([afc0044](https://github.com/Oralino/Central-Hub/commit/afc00442049407f4ddf23b4a041810c77cd73a5b))
+* open a chat's file cards on the phone (T-226) ([8672319](https://github.com/Oralino/Central-Hub/commit/8672319f3b1ec277f5d92c09268894cb3ef5b755))
+* open HTML mockups directly and visibly in built-in browser (T-227) ([805ceea](https://github.com/Oralino/Central-Hub/commit/805ceea71e10872a64f0275df45ebfec7c855486))
+* open HTML mockups directly and visibly in built-in browser (T-227) ([72f2b3a](https://github.com/Oralino/Central-Hub/commit/72f2b3a0e723d7689b487b7f7b3790e1f66231ef))
+
 ## [0.1.19](https://github.com/Oralino/Central-Hub/compare/v0.1.18...v0.1.19) (2026-12-31)
 
 
