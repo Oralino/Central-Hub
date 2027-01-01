@@ -3,8 +3,7 @@
 Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template: [tickets/_TEMPLATE.md](tickets/_TEMPLATE.md).
 
 ## In progress
-- [T-226 File cards on the phone](tickets/in-progress/T-226-phone-file-cards.md): a card in a chat opens on the tools screen, and Open in browser shows the page
-- [T-227 HTML mockups open hidden on "Loading the page…" and require an extra click](tickets/in-progress/T-227-browser-html-open.md): serialize browser open/bounds, support wrapped/query local paths, and open reply HTML directly in the built-in browser
+Nothing right now.
 
 ## Open
 - [T-213 Sign in once for every model](tickets/open/T-213-sign-in-once.md): Central signs in to online servers and shares them with every chat; parked, not worth its cost for now
