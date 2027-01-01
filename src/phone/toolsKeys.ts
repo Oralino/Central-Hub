@@ -18,6 +18,14 @@ export function scaleTouch(
   };
 }
 
+/** The address the PC opens for a page: a web address as it is, a file as its full path. The PC refuses a
+ * path outside the chat's folder, and a bare `v1.2/page.html` would read as a website there (T-226). */
+export function pageAddress(root: string, url: string): string {
+  const whole = /^([a-z][a-z\d+.-]*:\/\/|([a-z]:)?[\\/])/i;
+  if (!root || whole.test(url)) return url;
+  return `${root.replace(/[\\/]+$/, "")}\\${url.replace(/^\.[\\/]/, "")}`;
+}
+
 /** What Ctrl plus one typed character sends; a character without a control code is sent as it is. */
 export function applyCtrl(char: string): string {
   if (char.length !== 1) return char;

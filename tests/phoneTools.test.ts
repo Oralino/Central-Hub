@@ -1,7 +1,7 @@
 // Unit tests for the phone's tools screens: touch scaling, sticky Ctrl and the terminal key bytes.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyCtrl, keySequence, scaleTouch } from "../src/phone/toolsKeys.ts";
+import { applyCtrl, keySequence, pageAddress, scaleTouch } from "../src/phone/toolsKeys.ts";
 
 test("a touch is scaled to page pixels and kept inside the page", () => {
   const shown = { left: 10, top: 20, width: 400, height: 300 };
@@ -31,4 +31,15 @@ test("the bar's keys send terminal sequences", () => {
   assert.equal(keySequence("Left", { ctrl: true }), "\x1b[1;5D");
   assert.equal(keySequence("|"), "|");
   assert.equal(keySequence("/", { ctrl: true }), "\x1f");
+});
+
+test("a page is opened by its full path, a web address as it is", () => {
+  const root = "C:\\work\\shop";
+  assert.equal(pageAddress(root, "v1.2/page.html?a=b/c"), "C:\\work\\shop\\v1.2/page.html?a=b/c");
+  assert.equal(pageAddress(`${root}\\`, "./preview.html"), "C:\\work\\shop\\preview.html");
+  assert.equal(pageAddress(root, "D:/other/page.html"), "D:/other/page.html");
+  assert.equal(pageAddress(root, "http://localhost:5173/a.html"), "http://localhost:5173/a.html");
+  // A web address inside the query doesn't make the file one.
+  assert.equal(pageAddress(root, "a.html?next=http://x.org/"), "C:\\work\\shop\\a.html?next=http://x.org/");
+  assert.equal(pageAddress("", "page.html"), "page.html");
 });

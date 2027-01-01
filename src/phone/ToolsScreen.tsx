@@ -24,6 +24,7 @@ import { focusTerminal, getTerminal, setTerminalInputFilter, shellId } from "../
 import { Button, EmptyState, Segmented, TabStrip, type TabItem } from "../ui";
 import BrowserScreen from "./BrowserScreen";
 import { jobHref } from "./routes";
+import { choices, firstChoice, withFront, type Choice } from "./toolsChoice";
 import { applyCtrl, keySequence, type TermKey } from "./toolsKeys";
 
 const TOOLS: { value: PanelTool; label: string }[] = [
@@ -33,11 +34,6 @@ const TOOLS: { value: PanelTool; label: string }[] = [
   { value: "terminal", label: "Terminal" },
   { value: "browser", label: "Browser" },
 ];
-
-type Choice = { tool: PanelTool; fronts: Partial<Record<PanelTool, string>> };
-
-/** Each chat's tool and front tabs, kept while the app stays open. */
-const choices = new Map<string, Choice>();
 
 type Props = {
   chat: ChatSummary;
@@ -49,8 +45,9 @@ type Props = {
 export default function ToolsScreen({ chat, jobs, teams, teamInChats }: Props) {
   const owner = chatKey(chat);
   const folder = chat.folder ?? null;
-  const [{ tool, fronts }, setChoice] = useState<Choice>(() => choices.get(owner) ?? { tool: "overview", fronts: {} });
-  useEffect(() => void choices.set(owner, { tool, fronts }), [owner, tool, fronts]);
+  const [choice, setChoice] = useState<Choice>(() => firstChoice(owner));
+  const { tool, fronts } = choice;
+  useEffect(() => void choices.set(owner, choice), [owner, choice]);
   const artifacts = useArtifacts();
   const [hidden] = useHiddenSections();
   const { closeTabs, dialog } = useCloseArtifacts();
@@ -93,8 +90,7 @@ export default function ToolsScreen({ chat, jobs, teams, teamInChats }: Props) {
     lastFocus.current = artifacts.focus;
     const wanted = artifacts.open.find((a) => a.id === artifacts.activeId);
     if (!wanted || wanted.owner !== owner) return;
-    const of = toolOf(wanted.spec.kind);
-    setChoice((c) => ({ tool: of, fronts: { ...c.fronts, [of]: wanted.id } }));
+    setChoice((c) => withFront(c, wanted));
   }, [artifacts.focus, artifacts.open, artifacts.activeId, owner]);
 
   useEffect(() => {
@@ -144,7 +140,15 @@ export default function ToolsScreen({ chat, jobs, teams, teamInChats }: Props) {
   const host = active && <ArtifactHost ids={ofTool.map((a) => a.id)} activeId={active} />;
 
   let body;
-  if (tool === "browser") body = <BrowserScreen owner={owner} root={folder} />;
+  if (tool === "browser")
+    body = (
+      <BrowserScreen
+        owner={owner}
+        root={folder}
+        ask={choice.page}
+        onAsked={() => setChoice((c) => ({ ...c, page: undefined }))}
+      />
+    );
   else if (tool === "overview")
     body = (
       <>
