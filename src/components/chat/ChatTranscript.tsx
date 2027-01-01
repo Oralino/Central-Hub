@@ -29,7 +29,7 @@ export const UserBubble = memo(function UserBubble({ text, steering = false }: {
   const { text: typed, files } = splitAttached(stripHubNote(text));
   return (
     <>
-      <div className="max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] break-words text-text">
+      <div className="hub-leading max-w-[80%] self-end rounded-xl border border-line-strong bg-surface-raised px-4 py-2.5 text-[14px] break-words text-text">
         {typed && <div className="whitespace-pre-wrap">{typed}</div>}
         {files.length > 0 && (
           <div className={`flex flex-wrap gap-1.5 ${typed ? "mt-2" : ""}`}>

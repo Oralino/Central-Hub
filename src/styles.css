@@ -647,8 +647,17 @@ html[data-chat-fg] .hub-chat-text {
 .hub-leading {
   line-height: var(--hub-leading, 1.65);
 }
+/* Widths inside a zoomed area are divided by the scale (T-218): `zoom` enlarges them too, so without
+   this the column grew with the text and every line kept the same number of characters. */
 .hub-chat-column {
-  max-width: var(--hub-chat-width, 760px);
+  max-width: calc(var(--hub-chat-width, 760px) / var(--hub-text-scale, 1));
+}
+.hub-doc-page {
+  max-width: calc(46rem / var(--hub-text-scale, 1));
+}
+/* The message box is outside the zoom. 80px: its 24px side padding, and 16px past the column each side. */
+.hub-chat-box {
+  max-width: calc(var(--hub-chat-width, 760px) + 80px);
 }
 
 /* Find in chat (T-089): the browser's custom highlights, so the chat's markup stays untouched. */

@@ -99,7 +99,7 @@ export function QueuedMessage({
   if (queued.failed) {
     return (
       <div className="flex flex-col items-end gap-2">
-        <div className="max-w-[80%] rounded-xl border border-dashed border-line-strong px-4 py-2.5 text-[14px] break-words whitespace-pre-wrap text-text-muted">
+        <div className="hub-leading max-w-[80%] rounded-xl border border-dashed border-line-strong px-4 py-2.5 text-[14px] break-words whitespace-pre-wrap text-text-muted">
           {queued.text}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 text-[12px]" role="status">

@@ -1,12 +1,11 @@
 // Applies Appearance > Text (T-089) to the page as CSS variables on <html>. Chat, side panel and code
-// read them (styles.css: .hub-chat-text, .hub-side-text, .hub-chat-column, .hub-leading, --font-mono),
+// read them (styles.css: .hub-chat-text, .hub-side-text, .hub-chat-column, .hub-chat-box, .hub-doc-page, .hub-leading, --font-mono),
 // so they scale together. A value left at its default removes the variable, so nothing changes.
 import { chatTextColors } from "./chatColor";
 export { MAX_CHAT_BRIGHTNESS, MIN_CHAT_BRIGHTNESS, TEXT_TINTS, isHexColor } from "./chatColor";
-import { DEFAULT_TEXT, type ChatWidth, type LineSpacing, type TextSettings } from "./api";
+import { DEFAULT_TEXT, type LineSpacing, type TextSettings } from "./api";
+import { BASE_TEXT_SIZE, chatWidthCss } from "./chatWidth";
 
-/** The design size: chat text at this size is scale 1. */
-export const BASE_TEXT_SIZE = 15;
 export const MIN_TEXT_SIZE = 12;
 export const MAX_TEXT_SIZE = 20;
 
@@ -18,13 +17,6 @@ const GEIST_STACK = '"Geist Variable", Geist, "Segoe UI Variable Text", "Segoe U
 const GEIST_MONO_STACK = '"Geist Mono Variable", "Geist Mono", "Cascadia Mono", Consolas, monospace';
 
 export const LEADING: Record<LineSpacing, number> = { tight: 1.45, normal: 1.65, roomy: 1.9 };
-/** Column width in px; `full` has no limit. */
-export const WIDTH: Record<ChatWidth, string> = {
-  narrow: "640px",
-  comfortable: "760px",
-  wide: "960px",
-  full: "100%",
-};
 
 /** "System font" keyword prefix. */
 export const SYSTEM_PREFIX = "system:";
@@ -82,7 +74,7 @@ export function applyTextSettings(t: TextSettings, root: HTMLElement = document.
   set(root, "--hub-chat-font", chatFontStack(t.chatFont));
   set(root, "--hub-code-font", codeFontStack(t.codeFont));
   set(root, "--hub-leading", t.lineSpacing === "normal" ? null : String(LEADING[t.lineSpacing]));
-  set(root, "--hub-chat-width", t.chatWidth === "comfortable" ? null : WIDTH[t.chatWidth]);
+  set(root, "--hub-chat-width", t.chatWidth === "comfortable" ? null : chatWidthCss(t.chatWidth));
   const fg = chatTextColors(t.chatColor, t.chatBrightness);
   ["", "-2", "-3", "-4"].forEach((suffix, i) => set(root, `--hub-chat-fg${suffix}`, fg ? fg[i] : null));
   if (fg) root.setAttribute("data-chat-fg", "");

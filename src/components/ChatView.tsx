@@ -1890,7 +1890,10 @@ ${d}`
         </div>
       )}
 
-      <div className="mx-auto w-full max-w-[840px] px-6 pb-5">
+      {/* As wide as the chat's column, or as Home's (T-218). */}
+      <div
+        className={`mx-auto w-full px-6 pb-5 ${chat || pendingKey || queuedHere || blank ? "hub-chat-box" : "max-w-[840px]"}`}
+      >
         {tasksPinned && shownTasks && (
           <ChatTasks key={currentChatKey} tasks={shownTasks} running={running} chatKey={currentChatKey} />
         )}

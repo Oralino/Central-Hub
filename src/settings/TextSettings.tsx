@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "./client";
 import { DEFAULT_TEXT, type ChatWidth, type LineSpacing, type TextSettings } from "./api";
+import { UserBubble } from "../components/chat/ChatTranscript";
+import { REPLY_FONT_PX, WIDTH_PX, charsPerLine } from "./chatWidth";
 import {
   MAX_CHAT_BRIGHTNESS,
   MAX_TEXT_SIZE,
@@ -248,10 +250,56 @@ export function TextSettingsPage({
       </div>
       <div className="rounded-lg border border-line bg-surface-card p-4">
         <p className="pb-2 text-[11px] text-text-muted">Preview</p>
-        <div className="hub-chat-text">
+        <WidthSketch text={text} />
+        <div className="hub-chat-text flex flex-col gap-4">
+          <UserBubble text="Does the signature check still fail?" />
           <Markdown text={PREVIEW} className="hub-leading font-voice text-[16px] text-text" />
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The chat area the sketch stands for, in px: wide enough to tell Wide from Full. */
+const SKETCH_AREA_PX = 1200;
+const SKETCH_SAMPLE = "The signature check now reads the raw body first, so a changed header can no longer break it.";
+
+/** Chat width drawn to scale (T-218), for the preview of `TextSettingsPage`: the Settings window is
+ * narrower than most of the widths, so the sample text below can't show them. */
+function WidthSketch({ text }: { text: TextSettings }) {
+  const sample = useRef<HTMLSpanElement>(null);
+  const [charPx, setCharPx] = useState(0);
+  // Measured, as every font has its own letter width; again when the font changes or its file arrives.
+  useEffect(() => {
+    const el = sample.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setCharPx(el.offsetWidth / SKETCH_SAMPLE.length));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const px = WIDTH_PX[text.chatWidth];
+  const chars = charsPerLine(text.chatWidth, text.size, charPx);
+  return (
+    <div className="relative mb-4 overflow-hidden">
+      <span
+        ref={sample}
+        aria-hidden="true"
+        className="invisible absolute font-voice whitespace-nowrap"
+        style={{ fontSize: REPLY_FONT_PX, fontFamily: chatFontStack(text.chatFont) ?? undefined }}
+      >
+        {SKETCH_SAMPLE}
+      </span>
+      <div aria-hidden="true" className="flex h-10 justify-center rounded-md border border-line bg-surface-sunk">
+        <div
+          className="border-x border-line-strong bg-surface-raised"
+          style={{ width: px === null ? "100%" : `${(px / SKETCH_AREA_PX) * 100}%` }}
+        />
+      </div>
+      <p className="pt-1.5 text-center text-[12px] text-text-secondary tabular-nums">
+        {px === null
+          ? "As wide as the chat area"
+          : `Up to ${px} px wide${chars === null ? "" : `, about ${chars} characters per line`}`}
+      </p>
     </div>
   );
 }
