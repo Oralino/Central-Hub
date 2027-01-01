@@ -1,0 +1,340 @@
+// The alignment checker behind `node scripts/cdp/cdp.mjs align` (T-222). `collect` runs inside the page
+// and only reads positions; `findMisaligned` judges them here, so tests/scripts/align.test.ts can feed it
+// made-up layouts. It looks for near misses: a few pixels off is nearly always a mistake, far apart is
+// nearly always meant.
+
+/** Smallest difference that counts, in CSS pixels. Below it is rounding. */
+const MIN = 0.95;
+/** Up to here an offset is "off" (a likely mistake); up to `CHECK` it is worth a look. */
+const OFF = 4;
+const CHECK = 12;
+/** Furthest two centres in a row may be apart and still look like a failed attempt to line up. */
+const ROW_MAX = 6;
+
+/**
+ * Reads the visible boxes under `selector`, or under the front dialog, or the whole page. Sent to the page
+ * as text by `cdp.mjs`, so it must not use anything outside itself. Changes nothing on the page.
+ */
+export async function collect(selector) {
+  const visible = (list) =>
+    [...list].filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+  const dialogs = '[role="dialog"], [role="alertdialog"], dialog[open]';
+  // Central keeps its other screens hidden in the page: the one on screen is meant.
+  const root = selector
+    ? visible(document.querySelectorAll(selector))[0]
+    : (visible(document.querySelectorAll(dialogs)).pop() ?? document.body);
+  if (!root) return { error: `Nothing visible matches ${selector}` };
+  // An opening dialog is still moving: give short animations a moment to end.
+  const moving = root.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations !== Infinity);
+  await Promise.race([Promise.allSettled(moving.map((a) => a.finished)), new Promise((r) => setTimeout(r, 1500))]);
+
+  const pen = document.createElement("canvas").getContext("2d");
+  const box = (r) => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
+  const join = (boxes) => ({
+    l: Math.min(...boxes.map((b) => b.l)),
+    t: Math.min(...boxes.map((b) => b.t)),
+    r: Math.max(...boxes.map((b) => b.r)),
+    b: Math.max(...boxes.map((b) => b.b)),
+  });
+  /** The part of `a` inside `b`; `a` itself when they don't touch. */
+  const within = (a, b) => {
+    const c = { l: Math.max(a.l, b.l), t: Math.max(a.t, b.t), r: Math.min(a.r, b.r), b: Math.min(a.b, b.b) };
+    return c.r > c.l && c.b > c.t ? c : a;
+  };
+  const clear = (c) => c === "transparent" || /[,/]\s*0\)$/.test(c);
+  const MEDIA = new Set(["svg", "img", "input", "textarea", "select", "canvas", "video", "iframe", "hr"]);
+
+  /** A run of text: its box, and its first line with the baseline. */
+  function textNode(node, style) {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const lines = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5).map(box);
+    if (lines.length === 0) return null;
+    pen.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const first = lines[0];
+    return {
+      name: `"${node.textContent.trim().replace(/\s+/g, " ").slice(0, 40)}"`,
+      kind: "text",
+      box: join(lines),
+      line: { t: first.t, b: first.b, base: first.t + pen.measureText("x").fontBoundingBoxAscent },
+      children: [],
+    };
+  }
+
+  /** `clips` are the boxes that cut this element off, `frame` the nearest visible box around it, `inSlider`
+   * whether something around it scrolls sideways. */
+  function read(el, clips, frame, inSlider) {
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return null;
+    const style = getComputedStyle(el);
+    const rect = box(el.getBoundingClientRect());
+    const tag = el.tagName.toLowerCase();
+    // Text for screen readers only.
+    if (style.position === "absolute" && rect.r - rect.l <= 1.5 && rect.b - rect.t <= 1.5) return null;
+    const floating = style.position === "absolute" || style.position === "fixed";
+    const sides = ["Top", "Right", "Bottom", "Left"];
+    const bordered = sides.every((s) => parseFloat(style[`border${s}Width`]) > 0 && !clear(style[`border${s}Color`]));
+    const painted = MEDIA.has(tag) || bordered || !clear(style.backgroundColor) || style.backgroundImage !== "none";
+    const media = MEDIA.has(tag);
+    const hides = (v) => v === "hidden" || v === "clip";
+    const scrolls = (v) => v === "auto" || v === "scroll";
+    // What scrolls can be brought into view, so an outer edge no longer cuts it off in that direction.
+    const inner = (floating ? [] : clips).map((c) => ({
+      ...c,
+      x: c.x && !scrolls(style.overflowX),
+      y: c.y && !scrolls(style.overflowY),
+    }));
+    if (hides(style.overflowX) || hides(style.overflowY)) {
+      inner.push({
+        box: rect,
+        hides: true,
+        x: hides(style.overflowX) && style.textOverflow !== "ellipsis",
+        y: hides(style.overflowY) && style.webkitLineClamp === "none",
+      });
+    }
+    const around =
+      painted && !media ? { box: rect, scrolls: scrolls(style.overflowX) || hides(style.overflowX) } : frame;
+    const slides = scrolls(style.overflowX) || (inSlider && !floating);
+    const children = [];
+    if (!media) {
+      for (const c of el.childNodes) {
+        const n =
+          c.nodeType === 3 && c.textContent.trim()
+            ? textNode(c, style)
+            : c.nodeType === 1
+              ? read(c, inner, around, slides)
+              : null;
+        if (!n) continue;
+        if (n.kind === "text") {
+          n.cut = inner.filter((k) => k.x || k.y);
+          n.full = n.box;
+          n.slides = slides;
+          // Only the part that shows is compared with its neighbours: text shortened with "…" ends there.
+          for (const k of inner) if (k.hides) n.box = within(n.box, k.box);
+          n.frame = around && !around.scrolls ? around.box : null;
+        }
+        children.push(n);
+      }
+    }
+    if (!painted && children.length === 0) return null;
+    const label =
+      el.getAttribute("aria-label") ||
+      (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40) ||
+      el.querySelector("img[alt]")?.alt;
+    const flow = children.filter((c) => !c.floating);
+    const row = /flex$/.test(style.display) && !style.flexDirection.startsWith("column");
+    return {
+      name: label ? `${tag} "${label.slice(0, 40)}"` : tag,
+      cls: (el.getAttribute("class") ?? "").slice(0, 90),
+      kind: media ? "media" : painted ? "box" : "group",
+      like: tag + (el.getAttribute("class") ?? ""),
+      layout: row ? "row" : /grid$/.test(style.display) ? "grid" : /^inline/.test(style.display) ? "inline" : "column",
+      // Negative margins are how things are made to overlap on purpose.
+      pulled: sides.some((s) => parseFloat(style[`margin${s}`]) < 0),
+      floating,
+      end: /right|end/.test(style.textAlign) || /end/.test(style.alignItems),
+      rect,
+      box: painted || flow.length === 0 ? rect : join(flow.map((c) => c.box)),
+      children,
+    };
+  }
+
+  const tree = read(root, [], null, false);
+  return tree ? { tree, width: innerWidth, height: innerHeight } : { error: "Nothing is visible there." };
+}
+
+const mid = (b) => (b.t + b.b) / 2;
+const px = (n) => `${Math.round(Math.abs(n) * 10) / 10} px`;
+const overlap = (a, b, from, to) => Math.min(a[to], b[to]) - Math.max(a[from], b[from]);
+
+/** The first line a node shows: what the eye compares with its neighbour in a row. */
+function firstLine(n) {
+  if (n.kind === "text") return n.line;
+  const flow = n.children.filter((c) => !c.floating);
+  if (n.kind !== "group" || flow.length === 0) return { t: n.box.t, b: n.box.b };
+  if (n.layout === "column") return firstLine(flow[0]);
+  const lines = inLines(flow)[0].map(firstLine);
+  // Where most of the row sits: one crooked icon is reported in its own row, not again further out.
+  const centre = usual(lines.map(mid));
+  const level = lines.filter((l) => Math.abs(mid(l) - centre) <= 0.5);
+  const tallest = level.reduce((a, b) => (b.b - b.t > a.b - a.t ? b : a));
+  return lines.length === 1 ? lines[0] : { t: tallest.t, b: tallest.b };
+}
+
+/** Splits a row's children into the lines they wrapped onto. */
+function inLines(nodes) {
+  const lines = [];
+  for (const n of nodes) {
+    const last = lines[lines.length - 1];
+    const prev = last?.[last.length - 1];
+    const wrapped = prev && n.box.l < prev.box.r - 1 && overlap(prev.box, n.box, "t", "b") < (n.box.b - n.box.t) / 2;
+    if (!last || wrapped) lines.push([n]);
+    else last.push(n);
+  }
+  return lines;
+}
+
+const hasText = (n) => n.kind === "text" || n.children.some(hasText);
+
+/** What a node starts with on the left: an icon and a word never quite share an edge. */
+function starts(n) {
+  const flow = n.children.filter((c) => !c.floating);
+  if (n.kind !== "group" || flow.length === 0) return n.kind;
+  return starts(flow.reduce((a, b) => (b.box.l < a.box.l ? b : a)));
+}
+
+/** The value most of `values` share (within half a pixel); the first one wins a tie. */
+function usual(values) {
+  const votes = values.map((v) => values.filter((w) => Math.abs(v - w) <= 0.5).length);
+  return values[votes.indexOf(Math.max(...votes))];
+}
+
+/**
+ * Judges what `collect` read and returns findings, worst first. Each has a `level`: "off" for a likely
+ * mistake, "check" for something that may be meant. The same finding on repeated rows is counted once.
+ */
+export function findMisaligned({ tree, width }) {
+  const found = new Map();
+  const add = (level, rule, text, node, parent) => {
+    const where = parent?.cls || node.cls || "";
+    const key = [level, rule, where, text.replace(/"[^"]*"|[\d.]+ px/g, "")].join("|");
+    const same = found.get(key);
+    if (same) same.times++;
+    else {
+      const at = { x: Math.round((node.box.l + node.box.r) / 2), y: Math.round(mid(node.box)) };
+      found.set(key, { level, rule, text, at, where, times: 1 });
+    }
+  };
+
+  /** Things on one line share a centre, or a baseline when both are text. */
+  function row(line, parent) {
+    if (line.length < 2) return;
+    const lines = line.map(firstLine);
+    const centre = usual(lines.map(mid));
+    const ref = lines.findIndex((l) => Math.abs(mid(l) - centre) <= 0.5);
+    line.forEach((n, i) => {
+      const d = mid(lines[i]) - mid(lines[ref]);
+      if (i === ref || Math.abs(d) < MIN || Math.abs(d) > ROW_MAX) return;
+      // Boxes standing on one line, such as the bars of a chart.
+      const boxes = !hasText(n) && !hasText(line[ref]);
+      if (boxes && Math.abs(n.box.b - line[ref].box.b) < MIN) return;
+      const [a, b] = [lines[i].base, lines[ref].base];
+      if (a !== undefined && b !== undefined && Math.abs(a - b) < MIN) return;
+      // A round icon at the top of a few lines of text is a usual layout.
+      const tall = [n, line[ref]].some(
+        (m, k) => m.box.b - m.box.t > 1.5 * (lines[k ? ref : i].b - lines[k ? ref : i].t),
+      );
+      const level = tall && Math.abs(n.box.t - line[ref].box.t) <= 2 ? "check" : "off";
+      add(level, "row", `${n.name} sits ${px(d)} ${d > 0 ? "lower" : "higher"} than ${line[ref].name}`, n, parent);
+    });
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1], line[i]];
+      if (a.pulled || b.pulled) continue;
+      const over = overlap(a.box, b.box, "l", "r");
+      if (over > 1 && overlap(a.box, b.box, "t", "b") > 2) {
+        add("off", "overlap", `${b.name} overlaps ${a.name} by ${px(over)}`, b, parent);
+      }
+    }
+  }
+
+  /** Things under each other share a left edge, a right edge or a centre line. */
+  function edges(nodes, parent) {
+    if (nodes.length < 2) return;
+    const left = usual(nodes.map((n) => n.box.l));
+    const ref = nodes.find((n) => Math.abs(n.box.l - left) <= 0.5);
+    for (const n of nodes) {
+      const d = n.box.l - ref.box.l;
+      if (n === ref || Math.abs(d) < MIN || Math.abs(d) > CHECK) continue;
+      if ((parent.end || n.end) && Math.abs(n.box.r - ref.box.r) < MIN) continue;
+      if (Math.abs(n.box.l + n.box.r - ref.box.l - ref.box.r) / 2 < MIN) continue;
+      const level = Math.abs(d) <= OFF && starts(n) === starts(ref) ? "off" : "check";
+      add(level, "edge", `${n.name} starts ${px(d)} ${d > 0 ? "right" : "left"} of ${ref.name}`, n, parent);
+    }
+  }
+
+  /** Three or more of the same thing keep the same distance. */
+  function gaps(all, parent, from, to) {
+    const run = [];
+    for (const n of [...all, null]) {
+      if (n?.rect && (run.length === 0 || n.like === run[0].like)) run.push(n);
+      else {
+        gapsOf(run, parent, from, to);
+        run.splice(0, run.length, ...(n?.rect ? [n] : []));
+      }
+    }
+  }
+
+  function gapsOf(nodes, parent, from, to) {
+    if (nodes.length < 3) return;
+    const all = nodes.slice(1).map((n, i) => n.rect[from] - nodes[i].rect[to]);
+    const normal = usual(all);
+    all.forEach((g, i) => {
+      if (Math.abs(g - normal) < MIN) return;
+      const level = Math.abs(g - normal) <= OFF ? "off" : "check";
+      add(
+        level,
+        "gap",
+        `${nodes[i + 1].name} comes after ${px(g)}, the others after ${px(normal)}`,
+        nodes[i + 1],
+        parent,
+      );
+    });
+  }
+
+  function text(n, parent) {
+    const b = n.full ?? n.box;
+    for (const c of n.cut ?? []) {
+      const shown = overlap(b, c.box, "l", "r") > 1 && overlap(b, c.box, "t", "b") > 1;
+      if (!shown) return; // Scrolled or folded away as a whole.
+      const x = c.x ? Math.max(b.r - c.box.r, c.box.l - b.l) : 0;
+      const y = c.y ? Math.max(b.b - c.box.b, c.box.t - b.t) : 0;
+      // A line box is taller than its letters, so a few pixels of height cut nothing anyone can see.
+      if (x > 1 || y > (n.line.b - n.line.t) / 4)
+        return add("off", "cut", `${n.name} is cut off by ${px(Math.max(x, y))}`, n, parent);
+    }
+    const f = n.frame;
+    if (f && Math.max(b.r - f.r, f.l - b.l) > 1) {
+      add("off", "spill", `${n.name} sticks out of its box by ${px(Math.max(b.r - f.r, f.l - b.l))}`, n, parent);
+    } else if (!n.slides && !n.cut?.some((c) => c.x) && b.l < width && b.r > width + 1) {
+      add("off", "cut", `${n.name} runs ${px(b.r - width)} past the window`, n, parent);
+    }
+  }
+
+  (function walk(n, parent) {
+    if (n.kind === "text") return text(n, parent);
+    const flow = n.children.filter((c) => !c.floating);
+    if (n.layout === "row") {
+      const lines = inLines(flow);
+      lines.forEach((l) => row(l, n));
+      edges(
+        lines.map((l) => l[0]),
+        n,
+      );
+      if (lines.length === 1) gaps(flow, n, "l", "r");
+    } else if (n.layout === "column" && flow.every((c) => c.kind !== "text" && c.layout !== "inline")) {
+      edges(flow, n);
+      gaps(flow, n, "t", "b");
+    }
+    n.children.forEach((c) => walk(c, n));
+  })(tree, null);
+
+  return [...found.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === "off" ? -1 : 1));
+}
+
+/** The findings as lines for the terminal, after what was looked at: an empty result for the wrong part
+ * of the page must not read as a pass. */
+export function report({ tree }, findings) {
+  const size = (n) => 1 + n.children.reduce((sum, c) => sum + size(c), 0);
+  const { l, t, r, b } = tree.box;
+  const looked = `Looked at ${tree.name}: ${size(tree)} things between ${[l, t, r, b].map(Math.round).join(",")}.`;
+  if (findings.length === 0) return `${looked}\nNothing out of line. Still open a screenshot and look.`;
+  const count = (l) => findings.filter((f) => f.level === l).length;
+  return [
+    looked,
+    ...findings.map(
+      (f) =>
+        `${f.level.toUpperCase().padEnd(5)} ${f.rule.padEnd(7)} ${f.text}${f.times > 1 ? ` (${f.times} times)` : ""}` +
+        `  at ${f.at.x},${f.at.y}${f.where ? `  in .${f.where}` : ""}`,
+    ),
+    `${count("off")} off, ${count("check")} to check. Fix or explain each "off"; a "check" may be meant.`,
+  ].join("\n");
+}

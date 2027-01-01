@@ -6,10 +6,13 @@
 //   node scripts/cdp/cdp.mjs key <name>        real key press of a named key: Enter, Escape, Arrow keys, Tab, Backspace, Home, End
 //   node scripts/cdp/cdp.mjs text "<text>"     type characters into the focused element
 //   node scripts/cdp/cdp.mjs shot <file.png>   screenshot
+//   node scripts/cdp/cdp.mjs align ["<selector>"]  what is out of line, cut off or overlapping in that part, in the
+//                                              open dialog, or in the whole window (align.mjs)
 //   node scripts/cdp/cdp.mjs ax "<selector>"   accessible role, name and state of the first match
 // Env: CDP_PORT (default 9223), CDP_URL (only pages whose URL contains this, default any).
 // Exits with code 1 and a message on any failure (no app on the port, a CDP error, a call that takes over 15 s).
 import { writeFileSync } from "node:fs";
+import { collect, findMisaligned, report } from "./align.mjs";
 
 const [cmd, ...args] = process.argv.slice(2);
 const port = process.env.CDP_PORT ?? 9223;
@@ -32,7 +35,7 @@ const KEYS = {
   Home: 36,
   End: 35,
 };
-const COMMANDS = ["eval", "click", "key", "text", "shot", "ax"];
+const COMMANDS = ["eval", "click", "key", "text", "shot", "ax", "align"];
 if (!COMMANDS.includes(cmd))
   fail(`Unknown command "${cmd ?? ""}". Use ${COMMANDS.join(", ")} (see the top of this file).`);
 if ((cmd === "eval" || cmd === "text" || cmd === "shot" || cmd === "ax") && !args[0]) fail(`${cmd} needs an argument.`);
@@ -42,7 +45,7 @@ if (cmd === "key" && !(args[0] in KEYS)) fail(`key supports ${Object.keys(KEYS).
 
 let pages;
 try {
-  pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  pages = await (await fetch(`http://127.0.0.1:${port}/json/list`, { headers: { connection: "close" } })).json();
 } catch {
   fail(`Nothing is listening on port ${port}. Start the app with npm run dev:debug and wait for its window.`);
 }
@@ -72,7 +75,7 @@ ws.onmessage = (m) => {
 };
 await new Promise((resolve, reject) => {
   ws.onopen = resolve;
-  setTimeout(() => reject(new Error("Timed out connecting to the page.")), TIMEOUT_MS);
+  setTimeout(() => reject(new Error("Timed out connecting to the page.")), TIMEOUT_MS).unref();
 }).catch((e) => fail(e.message));
 
 // Sends one CDP call; rejects on a CDP error, a closed page or a 15 s silence.
@@ -106,6 +109,7 @@ try {
       returnByValue: true,
     });
     const err = res.exceptionDetails;
+    if (err) process.exitCode = 1;
     const out = err ? (err.exception?.description ?? err.text) : res.result?.value;
     console.log(
       out === undefined ? "undefined (add `return <value>` to print something)" : JSON.stringify(out, null, 1),
@@ -136,10 +140,20 @@ try {
     const res = await send("Page.captureScreenshot", { format: "png" });
     writeFileSync(args[0], Buffer.from(res.data, "base64"));
     console.log("saved " + args[0]);
+  } else if (cmd === "align") {
+    const res = await send("Runtime.evaluate", {
+      expression: `(${collect})(${JSON.stringify(args[0] ?? null)})`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    const err = res.exceptionDetails;
+    if (err) throw new Error(err.exception?.description ?? err.text);
+    if (res.result.value.error) throw new Error(res.result.value.error);
+    console.log(report(res.result.value, findMisaligned(res.result.value)));
   } else if (cmd === "ax") {
     const doc = await send("DOM.getDocument");
     const q = await send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: args[0] });
-    if (!q.nodeId) fail("No element matches " + args[0]);
+    if (!q.nodeId) throw new Error("No element matches " + args[0]);
     const ax = await send("Accessibility.getPartialAXTree", { nodeId: q.nodeId, fetchRelatives: false });
     const n = ax.nodes[0];
     const states = (n.properties ?? [])
@@ -150,8 +164,9 @@ try {
   // Give errors the page raises in reaction to the input a moment to arrive.
   if (cmd !== "eval") await new Promise((r) => setTimeout(r, 300));
 } catch (e) {
-  fail(e.message);
+  console.error("cdp: " + e.message);
+  process.exitCode = 1;
 }
 if (logs.length) console.log("PAGE ERRORS:\n" + logs.join("\n"));
+// No process.exit here: on Windows, Node crashes when it is forced out while sockets are still closing.
 ws.close();
-process.exit(0);
