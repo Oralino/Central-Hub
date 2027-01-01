@@ -354,7 +354,7 @@ export default function DiagramArtifact({ artifact, active }: BodyProps) {
                 size="sm"
                 variant="ghost"
                 iconOnly
-                icon="minimize"
+                icon="minus"
                 aria-label="Zoom out"
                 onClick={() => setZoom((z) => Math.max(0.2, z / 1.2))}
               />

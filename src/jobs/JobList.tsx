@@ -87,7 +87,11 @@ export function JobList({ jobs, now, onOpen }: { jobs: Job[]; now: number; onOpe
       {hasTools && (
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative max-w-105 min-w-0 flex-1 basis-50">
-            <Icon name="search" size={16} className="pointer-events-none absolute top-2 left-2 text-text-muted" />
+            <Icon
+              name="search"
+              size={16}
+              className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-text-muted"
+            />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -125,7 +129,7 @@ export function JobList({ jobs, now, onOpen }: { jobs: Job[]; now: number; onOpe
               ))}
               {collapsible && (
                 <div className="border-t border-line pt-1.5">
-                  <Button variant="ghost" size="sm" onClick={() => setShowAllEarlier((v) => !v)}>
+                  <Button variant="ghost" size="sm" className="-ml-0.75" onClick={() => setShowAllEarlier((v) => !v)}>
                     {showAllEarlier ? "Show fewer" : `Show ${hiddenCount} more`}
                   </Button>
                 </div>
@@ -157,12 +161,12 @@ function JobRow({ job, now, first, onOpen }: { job: Job; now: number; first: boo
       }`}
     >
       <JobStateIcon status={job.status} />
-      <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 @3xl:grid-cols-[minmax(0,1.6fr)_minmax(0,0.85fr)_11.5rem_5rem]">
-        <span className="order-1 min-w-0 truncate text-text" title={job.title}>
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 @3xl:grid @3xl:grid-cols-[minmax(0,1.6fr)_minmax(0,0.85fr)_11.5rem_5rem]">
+        <span className="order-1 min-w-0 flex-1 basis-3/4 truncate text-text" title={job.title}>
           {job.title}
         </span>
         <span
-          className="order-3 min-w-0 truncate text-[12px] text-text-muted @3xl:order-2"
+          className="order-3 min-w-0 flex-1 basis-1/4 truncate text-[12px] text-text-muted @3xl:order-2"
           title={job.repoPath || undefined}
         >
           <span className="sr-only">, </span>

@@ -58,7 +58,7 @@ export default function Sidebar({
       aria-label="Main"
     >
       <div data-sidebar-box className="flex shrink-0 flex-col gap-px">
-        <div className="flex items-center justify-between px-1.5 pb-3.5">
+        <div className="flex items-center justify-between px-2 pb-3.5">
           <Wordmark />
           <Badge mono>beta</Badge>
         </div>
@@ -131,7 +131,7 @@ export default function Sidebar({
 
       {/* Claude's own claude.ai pages (T-088), apart from Central's (T-178). */}
       <div data-sidebar-box className="flex shrink-0 flex-col gap-px">
-        <SectionHeader title="From Claude" className="px-1.5 pt-3 pb-1.5" />
+        <SectionHeader title="From Claude" className="px-2 pt-3 pb-1.5" />
         <NavItem icon="globe" label="Explore" current={view === "explore"} onClick={() => onView("explore")} />
         <NavItem
           icon="layers"
@@ -143,7 +143,7 @@ export default function Sidebar({
 
       {/* Google's own gemini.google.com chat (T-210), apart from Central's. */}
       <div data-sidebar-box className="flex shrink-0 flex-col gap-px">
-        <SectionHeader title="From Google" className="px-1.5 pt-3 pb-1.5" />
+        <SectionHeader title="From Google" className="px-2 pt-3 pb-1.5" />
         <NavItem icon="sparkle" label="Gemini" current={view === "gemini"} onClick={() => onView("gemini")} />
       </div>
 

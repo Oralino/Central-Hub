@@ -424,7 +424,7 @@ export function RosterView() {
 
   return (
     <div data-area="chat" className="flex h-full min-h-0 flex-col bg-bg text-text">
-      <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1.5 border-b border-line px-6 py-2">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1.5 border-b border-line px-4 py-2 sm:px-6">
         <h1 className="text-title text-text">Roster</h1>
         <Segmented
           size="sm"
@@ -445,7 +445,7 @@ export function RosterView() {
         {view === "team" && <span className="ml-auto">{addButton}</span>}
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-5 sm:px-6">
         <div className="@container mx-auto flex max-w-400 flex-col gap-5">
           {error && <Callout tone="danger">{error}</Callout>}
           {view === "limits" ? (
@@ -468,12 +468,17 @@ export function RosterView() {
               {legacy.length > 0 && (
                 <Callout tone="info">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <span className="min-w-0 flex-1">
+                    <span className="min-w-0 flex-1 basis-60">
                       {legacy.map((a) => a.role).join(", ")} {legacy.length === 1 ? "was" : "were"} allowed in chats
                       under the old Subagents settings, but {legacy.length === 1 ? "isn't" : "aren't"} on this team.
                     </span>
-                    <span className="flex gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => changeChats({ models: {} })}>
+                    <span className="flex gap-2 sm:-my-1.25">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="max-sm:-ml-2.75"
+                        onClick={() => changeChats({ models: {} })}
+                      >
                         Dismiss
                       </Button>
                       <Button size="sm" onClick={addLegacy}>

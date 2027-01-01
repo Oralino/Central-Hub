@@ -107,12 +107,17 @@ export function RecentChats({
           {list.length > FIRST && (
             <div className="flex gap-1 border-t border-line pt-1.5">
               {limit < list.length && (
-                <Button variant="ghost" size="sm" onClick={() => setLimit(limit + STEP)}>
+                <Button variant="ghost" size="sm" className="-ml-0.75" onClick={() => setLimit(limit + STEP)}>
                   Show {Math.min(STEP, list.length - limit)} more
                 </Button>
               )}
               {limit > FIRST && (
-                <Button variant="ghost" size="sm" onClick={() => setLimit(FIRST)}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={limit < list.length ? "" : "-ml-0.75"}
+                  onClick={() => setLimit(FIRST)}
+                >
                   Show fewer
                 </Button>
               )}

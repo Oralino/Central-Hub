@@ -114,7 +114,7 @@ function Contents({ items }: { items: Extension[] }) {
         })}
       </ul>
       {shown.length < items.length && (
-        <Button variant="ghost" size="sm" className="mt-1 -ml-2" onClick={() => setAll(true)}>
+        <Button variant="ghost" size="sm" className="mt-1 -ml-2.75" onClick={() => setAll(true)}>
           Show {items.length - shown.length} more
         </Button>
       )}

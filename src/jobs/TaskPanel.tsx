@@ -110,7 +110,7 @@ export function TaskPanel({
         <h2 className="min-w-0 truncate text-[13px] font-medium text-text" title={task.title}>
           {task.title}
         </h2>
-        <span className="shrink-0" role="status">
+        <span className="flex shrink-0" role="status">
           {held ? (
             <span className="inline-flex items-center gap-1.5">
               <Icon name="terminal" size={12} />

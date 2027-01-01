@@ -21,7 +21,7 @@ export function TeamAnswer({
   const { total, broken, exhausted, switchedOff } = teamHealth(team, statuses);
   const names = (list: AgentSpec[]) =>
     list.map((a) => (
-      <Button key={a.id} variant="ghost" size="sm" className="-mx-1" onClick={() => onOpen(a)}>
+      <Button key={a.id} variant="ghost" size="sm" className="-mx-1 max-sm:-ml-2.75" onClick={() => onOpen(a)}>
         {a.role}
       </Button>
     ));

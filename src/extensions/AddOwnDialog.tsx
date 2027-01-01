@@ -206,7 +206,7 @@ export default function AddOwnDialog({
         )}
 
         <div className="pt-1">
-          <Button variant="ghost" size="sm" onClick={openManual}>
+          <Button variant="ghost" size="sm" className="-ml-2.75" onClick={openManual}>
             Fill in the details by hand
           </Button>
         </div>

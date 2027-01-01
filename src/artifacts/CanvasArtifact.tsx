@@ -330,9 +330,14 @@ export default function CanvasArtifact({ artifact }: BodyProps) {
         right={
           <>
             <span className="font-mono">{Math.round(view.k * 100)}%</span>
-            <Button size="sm" variant="ghost" iconOnly aria-label="Zoom out" onClick={() => zoomAt(view.k / 1.25)}>
-              <span className="text-[15px] leading-none">−</span>
-            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              iconOnly
+              icon="minus"
+              aria-label="Zoom out"
+              onClick={() => zoomAt(view.k / 1.25)}
+            />
             <Button
               size="sm"
               variant="ghost"

@@ -41,7 +41,7 @@ export function RulesList({ rules }: { rules: RuleSource[] }) {
                 variant="ghost"
                 title={`Open ${path}`}
                 onClick={() => openFile(path.slice(0, cut), path.slice(cut + 1))}
-                className="-ml-2.5 max-w-full min-w-0 self-start"
+                className="-ml-2.75 max-w-full min-w-0 self-start"
               >
                 <span className="truncate font-mono font-normal">{rule.label}</span>
               </Button>

@@ -1,7 +1,7 @@
 // Viewers for tables, JSON/YAML/TOML, Markdown, documents and plain text (T-089).
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../artifacts/client";
-import { Button, Callout, Markdown, Segmented, TableFrame, Td, Th, inputClass, useToast } from "../../ui";
+import { Button, Callout, Icon, Markdown, Segmented, TableFrame, Td, Th, inputClass, useToast } from "../../ui";
 import type { SheetData } from "../api";
 import { files } from "../client";
 import {
@@ -162,7 +162,7 @@ function Grid({ rows, title, cut }: { rows: string[][]; title: string; cut: bool
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="-mx-2 max-w-full"
+                    className="-mx-2.75 max-w-full"
                     onClick={() => cycle(c)}
                     aria-label={`Sort by ${header[c] || `column ${c + 1}`}`}
                   >
@@ -259,7 +259,7 @@ export function DataViewer(p: ViewerProps) {
             placeholder="Search"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            className={`${inputClass({ size: "sm" })} w-40`}
+            className={`${inputClass({ size: "sm" })} w-40!`}
           />
         )}
         {ext !== "toml" && (
@@ -330,11 +330,13 @@ function Node({ name, value, depth, filter }: { name: string | null; value: unkn
   const isOpen = open || forced;
   const brackets = isObj(value) ? ["{", "}"] : ["[", "]"];
   return (
-    <details open={isOpen} onToggle={(e) => setOpen(e.currentTarget.open)} className="group">
+    <details open={isOpen} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer list-none marker:hidden hover:text-text">
-        <span aria-hidden className="inline-block w-4 text-text-muted group-open:rotate-90">
-          ›
-        </span>
+        <Icon
+          name={isOpen ? "chev-d" : "chev-r"}
+          size={12}
+          className="mr-1 inline-block align-middle text-text-muted"
+        />
         {label}
         <span className="text-text-muted">
           {brackets[0]}

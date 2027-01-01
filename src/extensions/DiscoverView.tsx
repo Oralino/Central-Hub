@@ -190,7 +190,7 @@ export default function DiscoverView({
     <div className="@container mx-auto flex max-w-400 flex-col gap-5" onKeyDown={onArrow}>
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="relative max-w-105 min-w-0 flex-1 basis-50">
-          <Icon name="search" size={16} className="absolute top-2 left-2 text-text-muted" />
+          <Icon name="search" size={16} className="absolute top-1/2 left-2 -translate-y-1/2 text-text-muted" />
           <input
             ref={searchRef}
             value={query}
@@ -286,6 +286,7 @@ export default function DiscoverView({
                   <Button
                     variant="ghost"
                     size="sm"
+                    className="-ml-0.75"
                     busy={loadingMore}
                     onClick={() => void loadPage(items.length, true)}
                   >
@@ -306,7 +307,7 @@ export default function DiscoverView({
             />
             {communityState === "idle" && (
               <div className="flex flex-wrap items-center justify-between gap-3 py-2 text-[12px] text-text-muted">
-                <p className="min-w-0 flex-1">
+                <p className="min-w-0 flex-1 basis-60">
                   The open MCP Registry has more matches. Anyone can publish there. Searching sends your search words to
                   it.
                 </p>
@@ -407,7 +408,7 @@ function DiscoverRow({
         )
       }
       details={
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2 pl-2.5">
           <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 @md:grid-cols-[7rem_minmax(0,1fr)]">
             <dt className="text-text-muted">Publisher</dt>
             <dd className="min-w-0 break-words text-text">{publisherLine(entry)}</dd>
@@ -433,7 +434,7 @@ function DiscoverRow({
             )}
           </dl>
           {(hasSource || hasHomepage) && (
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <div className="-ml-2.75 flex flex-wrap items-center gap-2 pt-0.5">
               {hasSource && (
                 <Button
                   variant="ghost"
@@ -481,7 +482,9 @@ function DiscoverRow({
                 </Badge>
               ))}
           </span>
-          <span className="min-w-0 flex-1 text-[12px] text-text-secondary @2xl:truncate">{entry.description}</span>
+          <span className="min-w-0 flex-1 text-[12px] wrap-break-word text-text-secondary @2xl:truncate">
+            {entry.description}
+          </span>
           <span className="flex shrink-0 flex-wrap items-center gap-2 text-[12px] text-text-muted">
             <span>{kindLabel(entry.kind)}</span>
             <span className="inline-flex items-center gap-1" aria-label={tools.map((t) => TOOL_LABEL[t]).join(", ")}>

@@ -129,7 +129,7 @@ export function ChatResultSection({ chat, folder }: { chat: ChatRef; folder: str
           </ul>
         )}
         {(hidden > 0 || all) && files.length + outputs.length > SHOWN && (
-          <div className="-ml-2">
+          <div className="-ml-2.75">
             <Button variant="ghost" size="sm" aria-expanded={all} onClick={() => setAll(!all)}>
               {all ? "Show fewer" : `Show ${hidden} more`}
             </Button>

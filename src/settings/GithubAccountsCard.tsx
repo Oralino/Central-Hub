@@ -78,7 +78,12 @@ export function GithubAccountsCard({
           autoComplete="off"
           error={error}
         />
-        <Button size="sm" className="mt-[26px]" onClick={add} disabled={!folder.trim() || !name.trim()}>
+        <Button
+          size="sm"
+          className="mt-[26px] max-sm:mt-1 max-sm:w-fit"
+          onClick={add}
+          disabled={!folder.trim() || !name.trim()}
+        >
           Save account
         </Button>
       </div>

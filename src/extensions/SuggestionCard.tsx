@@ -1,7 +1,7 @@
 // In-chat extension suggestion card and suggestion list hook (T-211).
 // Shows open, dismissed, added (with sign-in and undo) and undone states inside a reply,
 // and opens ReviewDialog on "Review and add".
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { AddedServer, CatalogueEntry, Plan, Suggestion, Tool } from "./api";
 import { errorText } from "./api";
 import { api } from "./client";
@@ -16,25 +16,35 @@ function isPhoneApp(): boolean {
   return getPhoneTransport() !== null || Boolean(document.querySelector(".phone-shell"));
 }
 
-/** Subscribes to extension suggestions for a chat or new-chat run and re-lists on change. */
+/** Subscribes to extension suggestions for a chat or new-chat run and re-lists on change. Called by
+ * ChatView. `runId` is "" while a reply is being sent, which counts as no run, and an answer that
+ * comes after the chat or run changed is dropped, so cards never land in another chat (T-221). */
 export function useChatSuggestions(tool: Tool | null, chatId: string | null, runId: string | null): Suggestion[] {
   const [items, setItems] = useState<Suggestion[]>([]);
 
-  const reload = useCallback(() => {
-    if (!tool || (!chatId && !runId)) {
+  const run = runId || null;
+
+  useEffect(() => {
+    if (!tool || (!chatId && !run)) {
       setItems([]);
       return;
     }
-    api
-      .listSuggestions(tool, chatId, runId)
-      .then((list) => setItems(list))
-      .catch(() => {});
-  }, [tool, chatId, runId]);
-
-  useEffect(() => {
+    let current = true;
+    const reload = () => {
+      api
+        .listSuggestions(tool, chatId, run)
+        .then((list) => {
+          if (current) setItems(list);
+        })
+        .catch(() => {});
+    };
     reload();
-    return api.onSuggestionsChanged(reload);
-  }, [reload]);
+    const stop = api.onSuggestionsChanged(reload);
+    return () => {
+      current = false;
+      stop();
+    };
+  }, [tool, chatId, run]);
 
   return items;
 }
@@ -171,7 +181,7 @@ function CardBody({
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-text-muted">
         <span>Extension suggestion dismissed: {firstTitle}</span>
-        <Button variant="ghost" size="sm" onClick={() => void setStatus("open")}>
+        <Button variant="ghost" size="sm" className="-mx-2.75" onClick={() => void setStatus("open")}>
           Show again
         </Button>
       </div>
@@ -354,12 +364,12 @@ function CardBody({
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
           <div>
             {hiddenCount > 0 && (
-              <Button variant="ghost" size="sm" onClick={() => setShowAll((s) => !s)}>
+              <Button variant="ghost" size="sm" className="-ml-2.75" onClick={() => setShowAll((s) => !s)}>
                 {showAll ? "Show fewer" : `Show ${hiddenCount} ${hiddenCount === 1 ? "other" : "others"}`}
               </Button>
             )}
           </div>
-          <Button variant="ghost" size="sm" onClick={() => void setStatus("dismissed")}>
+          <Button variant="ghost" size="sm" className="-mr-2.75" onClick={() => void setStatus("dismissed")}>
             Not now
           </Button>
         </div>

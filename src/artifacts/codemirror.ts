@@ -45,7 +45,29 @@ export const hubTheme = EditorView.theme({
   },
   ".cm-panels": { backgroundColor: "var(--surface-card)", color: "var(--text)", borderColor: "var(--line)" },
   ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--line)" },
-  ".cm-panel.cm-search": { padding: "6px 10px", fontFamily: "var(--font-sans)", fontSize: "12px" },
+  // The find bar: two lines (find, then replace), each on one centre line, with room for the close button.
+  ".cm-panel.cm-search": {
+    position: "relative",
+    padding: "6px 36px 4px 12px",
+    fontFamily: "var(--font-sans)",
+    fontSize: "12px",
+  },
+  ".cm-panel.cm-search .cm-textfield, .cm-panel.cm-search .cm-button, .cm-panel.cm-search label": {
+    margin: "0 6px 4px 0",
+    height: "26px",
+    verticalAlign: "middle",
+  },
+  ".cm-panel.cm-search label": { display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "12px" },
+  ".cm-panel.cm-search input[type=checkbox]": { margin: "0" },
+  ".cm-panel.cm-search [name=close]": {
+    top: "6px",
+    right: "10px",
+    width: "22px",
+    height: "22px",
+    fontSize: "16px",
+    lineHeight: "1",
+    color: "var(--text-tertiary)",
+  },
   ".cm-panel.cm-search input, .cm-panel.cm-search button": {
     fontFamily: "var(--font-sans)",
     fontSize: "12px",

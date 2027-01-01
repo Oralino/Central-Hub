@@ -433,7 +433,7 @@ function TestRouting({ workers }: { workers: AgentOption[] }) {
           onChange={(e) => setFiles(e.target.value)}
           placeholder="src/auth/login.ts, docs/guide.md"
         />
-        <Button size="sm" className="mb-[3px]" icon="play" busy={busy} onClick={run}>
+        <Button size="sm" className="mb-[3px] max-sm:mb-0" icon="play" busy={busy} onClick={run}>
           Test
         </Button>
       </div>
@@ -532,15 +532,18 @@ export function RoutingRules({
             wins, so order matters. A rule can also pick the reviewer and QA agent.
           </div>
         </div>
-        <Button
-          size="sm"
-          icon="plus"
-          disabled={rules.length >= MAX_RULES}
-          tooltip={rules.length >= MAX_RULES ? `At most ${MAX_RULES} rules` : undefined}
-          onClick={() => setEditing({ rule: emptyRule(), isNew: true })}
-        >
-          Add rule
-        </Button>
+        {/* As tall as the title's line, so the button stays level with it at the phone's larger size too. */}
+        <span className="flex h-4.5 shrink-0 items-center">
+          <Button
+            size="sm"
+            icon="plus"
+            disabled={rules.length >= MAX_RULES}
+            tooltip={rules.length >= MAX_RULES ? `At most ${MAX_RULES} rules` : undefined}
+            onClick={() => setEditing({ rule: emptyRule(), isNew: true })}
+          >
+            Add rule
+          </Button>
+        </span>
       </div>
 
       {rosters.length > 1 && (
@@ -569,7 +572,10 @@ export function RoutingRules({
       ) : (
         <ol className="divide-y divide-line rounded-md border border-line" aria-label="Routing rules in order">
           {rules.map((rule, i) => (
-            <li key={rule.id} className={`flex items-start gap-3 px-3 py-2.5 ${rule.enabled ? "" : "opacity-60"}`}>
+            <li
+              key={rule.id}
+              className={`flex items-start gap-3 px-3 py-2.5 max-sm:flex-wrap ${rule.enabled ? "" : "opacity-60"}`}
+            >
               <span className="mt-0.5 w-5 shrink-0 font-mono text-[11px] text-text-muted tabular-nums">{i + 1}</span>
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <div className="flex items-center gap-2">
@@ -594,7 +600,7 @@ export function RoutingRules({
                   </span>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-0.5">
+              <div className="-mt-1 flex shrink-0 items-center gap-0.5 max-sm:w-full max-sm:pl-8">
                 <Toggle
                   checked={rule.enabled}
                   aria-label={`Rule ${rule.name} is ${rule.enabled ? "on" : "off"}`}
@@ -647,7 +653,7 @@ export function RoutingRules({
         </ol>
       )}
 
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3">
+      <div className="grid items-start gap-3 sm:grid-cols-2">
         <FormField
           label="When no rule matches"
           hint="The agent a task goes to when no rule matches. The first idle writer is the default."

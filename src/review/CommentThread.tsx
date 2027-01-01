@@ -120,7 +120,7 @@ export function CommentThread({
           {showPlace && <span className="font-mono text-[11px] text-text-muted">{commentPlace(c)}</span>}
           <p className="text-[13px] whitespace-pre-wrap text-text">{c.text}</p>
           {((onDismiss && c.status === "open") || (onShow && c.path)) && (
-            <div className="-ml-2.5 flex flex-wrap">
+            <div className="-ml-2.75 flex flex-wrap">
               {onDismiss && c.status === "open" && (
                 <Button size="sm" variant="ghost" busy={busy === c.id} onClick={() => void dismiss(c.id)}>
                   Dismiss

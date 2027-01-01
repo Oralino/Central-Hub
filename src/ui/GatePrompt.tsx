@@ -47,16 +47,22 @@ function StepMark({ state }: { state: GateStepState }) {
 /** The steps of a job in a row, each with an icon and a word, so no state is colour alone. */
 export function GateStepper({ steps, className = "" }: { steps: GateStepItem[]; className?: string }) {
   return (
-    <ol aria-label="Job steps" className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] ${className}`}>
+    <ol
+      aria-label="Job steps"
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] max-sm:flex-col max-sm:items-start ${className}`}
+    >
       {steps.map((step, i) => (
         <li
           key={step.label}
           aria-current={step.state === "current" || step.state === "running" ? "step" : undefined}
           className="flex items-center gap-3"
         >
-          {i > 0 && <span aria-hidden="true" className="h-px w-6 bg-line-strong" />}
+          {i > 0 && <span aria-hidden="true" className="h-px w-6 bg-line-strong max-sm:hidden" />}
           <span className="flex items-center gap-1.5">
-            <StepMark state={step.state} />
+            {/* In a column the dots and icons share one width, so the names line up. */}
+            <span className="flex shrink-0 justify-center max-sm:w-3.25">
+              <StepMark state={step.state} />
+            </span>
             <span className="font-medium text-text">{step.label}</span>
             {step.note && <span className={NOTE_INK[step.state]}>{step.note}</span>}
           </span>

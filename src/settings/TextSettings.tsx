@@ -46,14 +46,15 @@ const CODE_PRESETS: { value: string; label: string; note: string }[] = [
 ];
 const MONO_NAME = /mono|consol|courier|code|cascadia|lucida console|fira|jetbrains|hack|menlo|terminal/i;
 
+/** A setting's name and its control. On a phone a control that leaves the text too little room goes below it. */
 function Row({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-line py-3 first:pt-0">
-      <div className="min-w-0">
+    <div className="flex items-center justify-between gap-4 border-b border-line py-3 first:pt-0 max-sm:flex-wrap max-sm:gap-y-2">
+      <div className="min-w-0 max-sm:flex-1 max-sm:basis-36">
         <div className="text-[13px] text-text">{title}</div>
         {hint && <div className="text-[11px] text-text-muted">{hint}</div>}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="max-w-full shrink-0">{children}</div>
     </div>
   );
 }
@@ -164,7 +165,7 @@ export function TextSettingsPage({
     <div className="space-y-4">
       <div className="rounded-lg border border-line bg-surface-card px-3.5 py-3">
         <Row title="Text size" hint="Chat, and what you open in the side panel">
-          <div className="flex w-64 items-center gap-3">
+          <div className="flex w-64 items-center gap-3 max-sm:w-screen max-sm:max-w-full">
             <Slider
               aria-label="Text size"
               min={MIN_TEXT_SIZE}
@@ -195,7 +196,7 @@ export function TextSettingsPage({
           />
         </Row>
         <Row title="Text brightness" hint="Below 100 is dimmer, above is stronger">
-          <div className="flex w-64 items-center gap-3">
+          <div className="flex w-64 items-center gap-3 max-sm:w-screen max-sm:max-w-full">
             <Slider
               aria-label="Text brightness"
               min={MIN_CHAT_BRIGHTNESS}
@@ -237,7 +238,7 @@ export function TextSettingsPage({
             ]}
           />
         </Row>
-        <div className="flex items-center justify-between gap-4 pt-3">
+        <div className="flex items-center justify-between gap-4 pt-3 max-sm:flex-col max-sm:items-start">
           <p className="text-[11px] leading-relaxed text-text-muted">
             Fonts offered: the app's own (Geist, Geist Mono) plus every font installed on this PC, with a search box.
             Reading-friendly options: Serif and Dyslexia-friendly (uses OpenDyslexic, Lexend or Atkinson Hyperlegible
@@ -341,16 +342,17 @@ function ColourPicker({
           aria-checked={value === t.id}
           aria-label={t.label}
           title={t.label}
+          data-phone="small"
           onClick={() => onCommit(t.id)}
           style={t.swatch ? { backgroundColor: t.swatch } : undefined}
-          className={`size-7 shrink-0 rounded-full border-2 ${t.swatch ? "" : "bg-text"} ${
+          className={`size-7 shrink-0 rounded-full border-2 max-sm:size-9 ${t.swatch ? "" : "bg-text"} ${
             value === t.id ? "border-text" : "border-line-strong hover:border-text-muted"
           }`}
         />
       ))}
       <label
         title="Pick any colour"
-        className={`relative size-7 shrink-0 cursor-pointer overflow-hidden rounded-full border-2 ${
+        className={`relative size-7 shrink-0 cursor-pointer overflow-hidden rounded-full border-2 max-sm:size-9 ${
           custom ? "border-text" : "border-line-strong hover:border-text-muted"
         }`}
       >

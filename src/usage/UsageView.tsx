@@ -119,7 +119,7 @@ export default function UsageView() {
 
   return (
     <main data-area="chat" className="relative flex min-h-0 flex-col bg-bg">
-      <header className="flex h-14 shrink-0 items-center gap-3.5 border-b border-line px-6">
+      <header className="flex h-14 shrink-0 items-center gap-3.5 border-b border-line px-4 sm:px-6">
         <h1 className="text-title text-text">Usage</h1>
         <Segmented
           size="sm"
@@ -152,7 +152,7 @@ export default function UsageView() {
         )}
       </header>
 
-      <div {...{ [SCROLL_ATTR]: "" }} className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-5">
+      <div {...{ [SCROLL_ATTR]: "" }} className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-5 sm:px-6">
         <div className="@container mx-auto flex max-w-400 flex-col gap-7">
           {tab === "memory" ? (
             <MemorySection />

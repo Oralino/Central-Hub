@@ -291,7 +291,7 @@ function ReviewFacts({ job, onChange }: { job: Job; onChange: (review: ReviewSta
         <Button
           variant="ghost"
           size="sm"
-          className={round || r.writerProvider ? "-mx-2" : "-ml-2.5"}
+          className={round || r.writerProvider ? "-mx-2" : "-ml-2.75"}
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >

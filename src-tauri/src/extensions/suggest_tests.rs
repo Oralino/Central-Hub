@@ -144,6 +144,8 @@ fn a_new_chats_card_gets_its_id_and_survives_a_restart() {
     assert!(again.s.of(&["chat-2".into()], Some("r2")).is_empty());
     // Run ids start again after a restart: a new chat's "r1" is another run.
     assert!(again.s.of(&[], Some("r1")).is_empty());
+    // A reply being sent has no run id yet: it must not match the old cards, which lost theirs (T-221).
+    assert!(again.s.of(&[], Some("")).is_empty());
     again
         .s
         .call(&who("r1", None, Tool::Codex), SUGGEST, &args)

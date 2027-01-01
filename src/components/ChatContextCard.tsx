@@ -226,7 +226,7 @@ export function ChatContextBody({
         >
           {resetting ? "Resetting…" : "Reset with handoff"}
         </Button>
-        <span className="ml-auto">
+        <span className="-mr-1.75 ml-auto">
           <Menu
             label="Context actions"
             placement="bottom-end"

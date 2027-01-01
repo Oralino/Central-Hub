@@ -199,16 +199,19 @@ export function ToolsSection({
             Install command line tools or choose an existing executable.
           </p>
         </div>
-        <Button
-          size="sm"
-          icon="refresh"
-          busy={loading || tools.some((t) => t.update?.state === "checking")}
-          // One at a time: the core skips a check while it updates a tool.
-          disabled={tools.some((t) => t.update?.state === "updating")}
-          onClick={() => void checkUpdates()}
-        >
-          Check for updates
-        </Button>
+        {/* As tall as the heading's line, so the button stays level with it at the phone's larger size too. */}
+        <span className="flex h-3.5 shrink-0 items-center">
+          <Button
+            size="sm"
+            icon="refresh"
+            busy={loading || tools.some((t) => t.update?.state === "checking")}
+            // One at a time: the core skips a check while it updates a tool.
+            disabled={tools.some((t) => t.update?.state === "updating")}
+            onClick={() => void checkUpdates()}
+          >
+            Check for updates
+          </Button>
+        </span>
       </div>
       {error && <Callout tone="warning">{error}</Callout>}
       {success && <Callout tone="success">{success}</Callout>}
@@ -226,7 +229,7 @@ export function ToolsSection({
           const view = toolStateView(tool, autoUpdate, now);
           return (
             <div key={tool.id} className="space-y-2 rounded-lg border border-line bg-surface-card p-3.5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start justify-between gap-3 max-sm:flex-col sm:flex-wrap">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-[13px] font-medium text-text">{tool.label}</h3>
@@ -240,7 +243,7 @@ export function ToolsSection({
                   <div className="font-mono text-[11px] break-words text-text-muted">{view.detail}</div>
                   {tool.path && <div className="font-mono text-[11px] break-all text-text-muted">{tool.path}</div>}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 sm:-mt-1">
                   {!tool.installed && tool.install && (
                     <Button
                       size="sm"

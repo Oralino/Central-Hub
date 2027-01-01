@@ -301,7 +301,7 @@ function PhonePopup({
             iconOnly
             icon="settings"
             aria-label="Phone settings"
-            className="-mt-1 -mr-1"
+            className="-my-1 -mr-1.75"
             onClick={onOpenSettings}
           />
         </div>

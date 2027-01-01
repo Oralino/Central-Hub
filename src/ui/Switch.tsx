@@ -86,7 +86,7 @@ export function Switch({
 }) {
   return (
     <label className={`flex items-start gap-3 ${disabled ? "opacity-50" : "cursor-pointer"}`}>
-      <span className="mt-px">
+      <span className="flex h-lh items-center">
         <Toggle checked={checked} onChange={onChange} disabled={disabled} />
       </span>
       <span className="flex flex-col gap-0.5">

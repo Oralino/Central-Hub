@@ -129,7 +129,7 @@ export default function NeedsYouView({
                     </div>
                   )}
                 </div>
-                <Button size="sm" icon="external" onClick={() => onOpen(item.target)}>
+                <Button size="sm" icon="external" className="-mt-1" onClick={() => onOpen(item.target)}>
                   {openLabel(item.target)}
                 </Button>
               </li>

@@ -308,9 +308,9 @@ function ProjectsTreeBody({
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader
         title={showArchived ? (archivedCount > 0 ? `Archived (${archivedCount})` : "Archived") : "Projects"}
-        className="px-1.5 pt-4 pb-1.5"
+        className="px-2 pt-4 pb-1.5"
         action={
-          <span className="flex items-center gap-0.5">
+          <span className={`flex items-center gap-0.5 ${showArchived ? "" : "mr-0.5"}`}>
             {showArchived ? (
               <Button
                 variant="secondary"
@@ -365,13 +365,14 @@ function ProjectsTreeBody({
       />
 
       {actionError && (
-        <p className="mx-1.5 mb-1.5 rounded-sm bg-danger-tint px-2 py-1 text-[11px] text-danger">{actionError}</p>
+        <p className="mx-2 mb-1.5 rounded-sm bg-danger-tint px-2 py-1 text-[11px] text-danger">{actionError}</p>
       )}
       {actionNote && (
-        <p className="mx-1.5 mb-1.5 rounded-sm bg-warning-tint px-2 py-1 text-[11px] text-warning">{actionNote}</p>
+        <p className="mx-2 mb-1.5 rounded-sm bg-warning-tint px-2 py-1 text-[11px] text-warning">{actionNote}</p>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* The gutter stays when nothing scrolls, so the counts always end under the header's icons (T-224). */}
+      <div className="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto">
         {showArchived ? (
           <ArchivedChatsView
             chats={archivedList}
@@ -408,7 +409,7 @@ function ProjectsTreeBody({
               ))}
             </ul>
             {(more > 0 || folderCount > FOLDERS_FIRST) && (
-              <div className="flex">
+              <div className="-ml-0.75 flex">
                 {more > 0 && (
                   <Button
                     variant="ghost"
@@ -436,13 +437,14 @@ function ProjectsTreeBody({
               <>
                 <SectionHeader
                   title="Chats"
-                  className="px-1.5 pt-4 pb-1.5"
+                  className="px-2 pt-4 pb-1.5"
                   action={
                     <Button
                       variant="ghost"
                       size="sm"
                       iconOnly
                       icon={chatsOpen ? "chev-d" : "chev-r"}
+                      className="-mr-1.75"
                       onClick={toggleChats}
                       aria-expanded={chatsOpen}
                       aria-label={chatsOpen ? "Collapse chats" : "Expand chats"}
@@ -467,7 +469,7 @@ function ProjectsTreeBody({
               </>
             )}
             {index?.warnings.map((w) => (
-              <p key={w} className="mx-1.5 mt-2 rounded-sm bg-warning-tint px-2 py-1 text-[11px] text-warning">
+              <p key={w} className="mx-2 mt-2 rounded-sm bg-warning-tint px-2 py-1 text-[11px] text-warning">
                 {w}
               </p>
             ))}
@@ -679,7 +681,7 @@ function FolderRow({
         onClick={() => toggle(folder.key)}
         aria-expanded={open}
         title={folder.path}
-        className="flex h-[30px] w-full items-center gap-1.5 rounded-md px-1.5 text-left text-text-secondary hover:bg-surface-raised hover:text-text"
+        className="flex h-[30px] w-full items-center gap-1.5 rounded-md px-2 text-left text-text-secondary hover:bg-surface-raised hover:text-text"
       >
         <Icon
           name="chev-r"
@@ -701,7 +703,7 @@ function FolderRow({
                 <button
                   onClick={() => toggle(key)}
                   aria-expanded={toolOpen}
-                  className="flex h-7 w-full items-center gap-2 rounded-md pr-1.5 pl-5 text-left text-text-tertiary hover:bg-surface-raised hover:text-text"
+                  className="flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-6.5 text-left text-text-tertiary hover:bg-surface-raised hover:text-text"
                 >
                   <ProviderMark provider={g.tool} size="sm" />
                   <span className="flex-1 truncate">{TOOL_NAME[g.tool]}</span>
@@ -721,7 +723,7 @@ function FolderRow({
                     onArchive={onArchive}
                     onRename={onRename}
                     onRequestDelete={onRequestDelete}
-                    indent="pl-12"
+                    indent="pl-13.5"
                     label={`${TOOL_NAME[g.tool]} chats in ${folder.name}`}
                   />
                 )}
@@ -787,25 +789,27 @@ function ChatList({
         );
       })}
       {(more > 0 || count > CHATS_FIRST) && (
-        <li className={`flex gap-1 pr-1.5 ${indent}`}>
-          {more > 0 && (
-            <button
-              onClick={() => setCount((n) => n + CHATS_STEP)}
-              aria-label={`Show more ${label}`}
-              className="h-6 rounded-md px-1 text-left text-[11px] text-text-muted hover:bg-surface-raised hover:text-text"
-            >
-              Show more
-            </button>
-          )}
-          {count > CHATS_FIRST && (
-            <button
-              onClick={() => setCount(CHATS_FIRST)}
-              aria-label={`Show fewer ${label}`}
-              className="h-6 rounded-md px-1 text-left text-[11px] text-text-muted hover:bg-surface-raised hover:text-text"
-            >
-              Show less
-            </button>
-          )}
+        <li className={`pr-1.5 ${indent}`}>
+          <div className="-ml-1 flex gap-1">
+            {more > 0 && (
+              <button
+                onClick={() => setCount((n) => n + CHATS_STEP)}
+                aria-label={`Show more ${label}`}
+                className="h-6 rounded-md px-1 text-left text-[11px] text-text-muted hover:bg-surface-raised hover:text-text"
+              >
+                Show more
+              </button>
+            )}
+            {count > CHATS_FIRST && (
+              <button
+                onClick={() => setCount(CHATS_FIRST)}
+                aria-label={`Show fewer ${label}`}
+                className="h-6 rounded-md px-1 text-left text-[11px] text-text-muted hover:bg-surface-raised hover:text-text"
+              >
+                Show less
+              </button>
+            )}
+          </div>
         </li>
       )}
     </ul>

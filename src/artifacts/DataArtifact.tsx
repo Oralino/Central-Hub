@@ -352,7 +352,7 @@ export default function DataArtifact({ artifact }: BodyProps) {
               ]}
             />
             <input
-              className={`${inputClass({ size: "sm" })} w-36`}
+              className={`${inputClass({ size: "sm" })} w-36!`}
               placeholder="Filter keys or values"
               aria-label="Filter keys or values"
               value={filter}

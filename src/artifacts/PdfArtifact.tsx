@@ -255,9 +255,7 @@ export default function PdfArtifact({ artifact, active }: BodyProps) {
               )}
             </form>
             <span className="mx-1 h-4 w-px bg-line" />
-            <Button size="sm" variant="ghost" iconOnly aria-label="Zoom out" onClick={() => zoomBy(-1)}>
-              <span className="text-[15px] leading-none">−</span>
-            </Button>
+            <Button size="sm" variant="ghost" iconOnly icon="minus" aria-label="Zoom out" onClick={() => zoomBy(-1)} />
             <Menu
               label="Zoom"
               width={160}

@@ -5,6 +5,8 @@ Paste this into every PR that changes UI, tick each line, and attach screenshots
 ```md
 ### UI checklist
 - [ ] Matches the mockup / DESIGN.md for this screen (link: …)
+- [ ] Every screenshot opened and looked at: nothing misaligned, clipped, overlapping or unevenly spaced, neighbours included
+- [ ] `node scripts/cdp/cdp.mjs align` run on each changed screen and state; every "off" fixed or explained, result in the ticket
 - [ ] Only `src/ui/` components; no hand-rolled buttons, inputs, menus or dialogs
 - [ ] Only tokens: no raw hex, rgb(), Tailwind palette colours or arbitrary values
 - [ ] Blue only for running/live/focus; state colours come with an icon, dot or word

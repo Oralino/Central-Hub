@@ -44,8 +44,8 @@ export default function ArtifactCard({
       <span className="line-clamp-2 min-h-[34px] flex-1 text-[12px] leading-[17px] text-text-tertiary">
         {pick.description}
       </span>
-      <span className="flex min-w-0 gap-2.5 font-mono text-[11px] whitespace-nowrap text-text-muted tabular-nums">
-        {pick.creator && <span className="min-w-0 truncate">@{pick.creator}</span>}
+      <span className="flex min-w-0 flex-wrap gap-x-2.5 font-mono text-[11px] whitespace-nowrap text-text-muted tabular-nums">
+        {pick.creator && <span className="w-full truncate">@{pick.creator}</span>}
         {pick.views > 0 && <span className="shrink-0">{compact(pick.views)} views</span>}
         {pick.copies > 0 && <span className="shrink-0">{compact(pick.copies)} copies</span>}
       </span>

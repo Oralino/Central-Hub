@@ -25,13 +25,9 @@ export function ImageViewer(p: ViewerProps) {
             {size.w} × {size.h}
           </span>
         )}
-        <Button size="sm" variant="ghost" iconOnly aria-label="Zoom out" onClick={() => step(-1)}>
-          −
-        </Button>
+        <Button size="sm" variant="ghost" iconOnly icon="minus" aria-label="Zoom out" onClick={() => step(-1)} />
         {zoom !== "fit" && <span className="w-10 text-center font-mono">{Math.round(zoom * 100)}%</span>}
-        <Button size="sm" variant="ghost" iconOnly aria-label="Zoom in" onClick={() => step(1)}>
-          +
-        </Button>
+        <Button size="sm" variant="ghost" iconOnly icon="plus" aria-label="Zoom in" onClick={() => step(1)} />
         <Button size="sm" variant={zoom === "fit" ? "secondary" : "ghost"} onClick={() => setZoom("fit")}>
           Fit
         </Button>

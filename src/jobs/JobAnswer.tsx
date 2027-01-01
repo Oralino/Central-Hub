@@ -54,7 +54,7 @@ export function JobAnswer({
       >
         <span>Waiting:</span>
         {blocked.map((t) => (
-          <span key={t.id} className="-mx-1 min-w-0">
+          <span key={t.id} className="-mx-1 min-w-0 max-sm:-ml-2.75">
             {link(t)}
           </span>
         ))}
@@ -82,7 +82,7 @@ export function JobAnswer({
           <>
             <span>You took over</span>
             {held.map((t) => (
-              <span key={t.id} className="-mx-1 min-w-0">
+              <span key={t.id} className="-mx-1 min-w-0 max-sm:-ml-2.75">
                 {link(t)}
               </span>
             ))}
@@ -112,7 +112,7 @@ export function JobAnswer({
             <>
               <span>Failed:</span>
               {failed.map((t) => (
-                <span key={t.id} className="-mx-1 min-w-0">
+                <span key={t.id} className="-mx-1 min-w-0 max-sm:-ml-2.75">
                   {link(t)}
                 </span>
               ))}
@@ -142,7 +142,7 @@ export function JobAnswer({
         }
       >
         {failed.map((t) => (
-          <span key={t.id} className="-mx-1 min-w-0">
+          <span key={t.id} className="-mx-1 min-w-0 max-sm:-ml-2.75">
             {link(t)}
           </span>
         ))}
@@ -223,7 +223,7 @@ export function JobFacts({
         <Button
           variant="ghost"
           size="sm"
-          className="-mx-2"
+          className="-mx-2.75"
           aria-expanded={open}
           aria-controls={open ? id : undefined}
           onClick={() => setOpen(!open)}

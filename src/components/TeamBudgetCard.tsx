@@ -58,16 +58,19 @@ export function TeamBudgetCard({
             Their work so far is kept.
           </p>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          icon="x"
-          aria-label="Dismiss"
-          title="Dismiss"
-          disabled={busy !== null}
-          onClick={() => choose("dismiss")}
-        />
+        {/* As tall as the title's line, so the button stays level with it at the phone's larger size too. */}
+        <span className="flex h-4.5 shrink-0 items-center">
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon="x"
+            aria-label="Dismiss"
+            title="Dismiss"
+            disabled={busy !== null}
+            onClick={() => choose("dismiss")}
+          />
+        </span>
       </div>
       {wrote.length > 0 && (
         <details>
