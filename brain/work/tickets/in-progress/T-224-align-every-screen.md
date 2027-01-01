@@ -41,4 +41,5 @@ Branch `fix/T-224-align-every-screen`, on top of T-223.
 - Real app (1375 x 1122, 125%): nothing found in Roster, Extensions, Usage, Jobs, Needs you and Explore; New chat only the composer's icons. Gemini and Claude artifacts were checked there too; their web pages are not ours.
 - A first version of the job list fix broke the folder name on phones. The checker missed it, the picture showed it.
 - `npm run lint`, `format:check`, `npm test` (306) and `npm run build` pass. No Rust changed.
+- Review and QA by Gemini Hydrogen, all four pictures opened: nothing in the app; two small gaps in the checker, both fixed.
 - Not checked: about a fifth of the layout code, mostly rare states (errors, empty lists, parts of the file viewers, approval cards, pairing on the phone), light theme, other scales and a real phone.

@@ -89,6 +89,7 @@ export async function collect(selector) {
       inner.push({
         box: rect,
         hides: true,
+        lines: style.webkitLineClamp !== "none",
         dots: (hides(style.overflowX) && style.textOverflow === "ellipsis") || style.webkitLineClamp !== "none",
         x: hides(style.overflowX) && style.textOverflow !== "ellipsis",
         y: hides(style.overflowY) && style.webkitLineClamp === "none",
@@ -110,7 +111,9 @@ export async function collect(selector) {
         if (n.kind === "text") {
           // Text that is shortened with "…" on the way out never reaches the edges further out.
           const dots = inner.findLastIndex((k) => k.dots);
-          n.cut = inner.filter((k, i) => i > dots && (k.x || k.y));
+          n.cut = inner
+            .map((k, i) => (i < dots ? { ...k, x: false, y: k.y && !inner[dots].lines } : k))
+            .filter((k, i) => i !== dots && (k.x || k.y));
           n.full = n.box;
           n.slides = slides || dots >= 0;
           // Only the part that shows is compared with its neighbours: text shortened with "…" ends there.
@@ -190,7 +193,7 @@ function rightEnd(n) {
   const flow = n.children.filter((c) => !c.floating);
   if (n.layout === "row") {
     const [last, before] = [flow[flow.length - 1], flow[flow.length - 2]];
-    const pushed = before && last.box.l - before.box.r >= 16 && Math.abs(last.rect ? last.rect.r - n.rect.r : 0) <= 12;
+    const pushed = before && last.box.l - before.box.r >= 16 && Math.abs((last.rect ?? last.box).r - n.rect.r) <= 12;
     return pushed ? { r: last.box.r, n: last } : null;
   }
   if (n.layout !== "column") return null;
