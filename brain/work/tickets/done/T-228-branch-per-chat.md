@@ -1,8 +1,8 @@
 # T-228: A separate branch for every chat
 
 - **Type:** bug
-- **Status:** in progress
-- **Opened:** 2027-01-01 · **Closed:** -
+- **Status:** done
+- **Opened:** 2027-01-01 · **Closed:** 2027-01-01
 - **GitHub Issue:** -
 
 ## Summary
@@ -34,7 +34,7 @@ Mockup approved by the owner on 2027-01-01: [branch-per-chat-proposal.html](../.
 - The GitHub side of a renamed branch: a PR opened under the old name is not followed; Create PR then links or opens one for the new name.
 
 ## Changes
-Branch `fix/T-228-branch-per-chat`.
+Branch `fix/T-228-branch-per-chat`, [PR #194](https://github.com/Oralino/Central-Hub/pull/194), merged 2027-01-01 as `a06de82`. Commit `3a7129b` fix: give every chat its own branch (T-228).
 - Rust: `chats/moves.rs` (new), `chats/worktrees.rs`, `chats/branches.rs`, `chats/mod.rs`, `chats/model.rs`, `chats/threads.rs`, `chats/runs.rs`, `subagents/mod.rs`, `subagents/parent.rs`, `subagents/server.rs`, `phone/policy.rs`, `lib.rs`.
 - UI: `components/BranchPicker.tsx`, `components/worktreeActions.tsx` (was `WorktreeMenu.tsx`), `components/ChatView.tsx`, `chats/branchNote.ts` (new), `chats/api.ts`, `chats/devMock.ts`, `chats/ProjectsTree.tsx`, `home/RecentChats.tsx`, `ui/Menu.tsx` (`MenuGroup` with an icon), `App.tsx`.
 
