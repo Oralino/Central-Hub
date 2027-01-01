@@ -3,6 +3,7 @@
 Closed tickets and releases, newest first. Open work: [TASKS.md](TASKS.md).
 
 
+- 2027-01-01: [T-220 Color in chat replies](tickets/done/T-220-chat-color.md), PR #190
 - 2026-12-29: [T-214 A plugin that needs a sign-in is treated as ready](tickets/done/T-214-plugin-sign-in.md), PR #183
 - 2026-12-29: [T-212 Discover extensions in the Extensions tab](tickets/done/T-212-discover-extensions.md), PR #183
 - 2026-12-29: [T-211 Find and add extensions from any chat](tickets/done/T-211-find-extensions.md), PR #182
