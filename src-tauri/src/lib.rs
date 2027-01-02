@@ -19,6 +19,7 @@ pub mod gemini_web;
 pub mod github;
 mod guard;
 pub mod harness;
+pub mod local_models;
 mod memory;
 pub mod notify;
 pub mod orchestrator;
@@ -570,6 +571,8 @@ pub fn run() {
             system::ollama_loaded,
             system::ollama_set_loaded,
             system::unload_other_local_models,
+            local_models::local_models,
+            local_models::unload_local_model,
             providers::strata_runtime::strata_models,
             providers::strata_runtime::strata_runs,
             providers::strata_runtime::strata_load,

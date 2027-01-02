@@ -522,8 +522,9 @@ pub(super) fn parse_codex_rate_limits(
 }
 
 /// Unix seconds of an RFC 3339 UTC timestamp ("2026-12-15T00:17:48.123Z"); None for any other
-/// shape (offsets are not handled). The inverse of `rfc3339_utc`, used by `codex_file_reading`.
-fn parse_rfc3339_utc(s: &str) -> Option<i64> {
+/// shape (offsets are not handled). The inverse of `rfc3339_utc`, used by `codex_file_reading` and
+/// `ollama::parse_loaded`.
+pub(crate) fn parse_rfc3339_utc(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 20 || !s.ends_with('Z') || b[10] != b'T' || b[4] != b'-' || b[7] != b'-' {
         return None;

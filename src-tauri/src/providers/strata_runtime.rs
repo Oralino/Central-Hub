@@ -867,6 +867,55 @@ impl StrataRuntime {
         self.stop_inner(app, id, false).map(|_| ())
     }
 
+    /// Stops a model only while nothing uses it; false when something does. Called by
+    /// `local_models::unload` (T-232).
+    pub fn stop_if_unused(&self, app: &AppHandle, id: &str) -> Result<bool, String> {
+        self.stop_inner(app, id, true)
+    }
+
+    /// Strata's runs, waiting subagents and idle stop, for `local_models::read` (T-232).
+    pub fn view(&self, app: &AppHandle) -> crate::local_models::StrataView {
+        let served = served_ids();
+        let minutes = app
+            .state::<crate::store::StoreState>()
+            .get_settings()
+            .strata_idle_minutes
+            .0;
+        let job = Self::job_on_strata(app);
+        let inner = self.lock();
+        let busy = inner.busy > 0;
+        // What `watch_idle` counts to; it looks every 20 s, so the stop can come a little later.
+        let unloads_at_ms = match (minutes, inner.last_use) {
+            (Some(m), Some(at)) if !busy && !job => {
+                let left = Duration::from_secs(u64::from(m) * 60).saturating_sub(at.elapsed());
+                Some(now_ms() + left.as_millis() as u64)
+            }
+            _ => None,
+        };
+        crate::local_models::StrataView {
+            runs: merge_runs(
+                inner.runs.values().map(|h| h.run.clone()).collect(),
+                &served,
+            ),
+            asks: inner.asks.values().cloned().collect(),
+            busy,
+            unloads_at_ms,
+        }
+    }
+
+    /// A model's memory need in GB, from the last read of Strata's list, and the context it was
+    /// loaded with. Never starts Strata's CLI.
+    pub fn facts(&self, id: &str) -> crate::local_models::Facts {
+        let need = self
+            .lock()
+            .models
+            .iter()
+            .flatten()
+            .find(|m| m.id == id)
+            .map(|m| m.fit_gb);
+        (need, loaded_context_tokens(id))
+    }
+
     fn stop_inner(&self, app: &AppHandle, id: &str, require_idle: bool) -> Result<bool, String> {
         if require_idle && Self::job_on_strata(app) {
             return Ok(false);
