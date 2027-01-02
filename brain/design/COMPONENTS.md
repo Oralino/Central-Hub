@@ -545,7 +545,7 @@ The column of tool buttons at the window's right edge (T-151, no reference image
 #### Props
 ```ts
 type RailProps = { children: ReactNode; className?: string; "aria-label": string }
-type RailButtonProps = { icon: IconName | ReactNode; label: string; shortcut?: string; pressed: boolean; count?: number; live?: boolean; detail?: string; onClick: () => void; onPointerDown?: (e: PointerEvent<HTMLButtonElement>) => void; name?: string; tone?: "accent" | "success" | "warning" | "danger"; mark?: ReactNode }
+type RailButtonProps = { icon: IconName | ReactNode; label: string; shortcut?: string; pressed: boolean; count?: number; live?: boolean; detail?: string; onClick: () => void; onPointerDown?: (e: PointerEvent<HTMLButtonElement>) => void; name?: string; tone?: "accent" | "success" | "warning" | "danger"; mark?: ReactNode; "aria-haspopup"?: AriaAttributes["aria-haspopup"] }
 type ShareRingProps = { pct: number; size?: number }
 ```
 

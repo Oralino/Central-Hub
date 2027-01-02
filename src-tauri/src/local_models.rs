@@ -169,8 +169,11 @@ fn ollama_rows(
             continue;
         }
         match out.iter_mut().find(|r| same_model(&r.model, &u.model)) {
-            // Something tries again after a failed load.
-            Some(r) if r.state == LocalState::Failed && u.since_ms > r.since_ms => {
+            // Something tries again after a failed load (jobs and handoffs don't say since when).
+            Some(r)
+                if r.state == LocalState::Failed
+                    && (u.since_ms.is_none() || u.since_ms > r.since_ms) =>
+            {
                 (r.state, r.since_ms, r.error) = (LocalState::Loading, u.since_ms, None);
             }
             Some(_) => {}
@@ -323,7 +326,6 @@ fn read(app: &AppHandle) -> LocalModels {
     // Before the loaded lists: a user that starts in between shows on the next poll.
     let users = all_users(app);
     let answer = ollama::loaded_details(ollama::DEFAULT_BASE_URL, Duration::from_millis(800));
-    let phases = ollama::phases();
     let now = now_ms();
     let mut models = {
         let mut memory = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
@@ -339,8 +341,9 @@ fn read(app: &AppHandle) -> LocalModels {
                 .map(|(_, list)| list.clone())
                 .unwrap_or_default(),
         };
+        ollama::forget_failures(&loaded);
         let seen = memory.seen.get_or_insert_with(HashSet::new);
-        ollama_rows(&loaded, &phases, &users, seen, now)
+        ollama_rows(&loaded, &ollama::phases(), &users, seen, now)
     };
     let rt = app.state::<StrataRuntime>();
     models.extend(strata_rows(&rt.view(app), &users, &|id| rt.facts(id)));
@@ -517,6 +520,10 @@ mod tests {
         let rows = ollama_rows(&[], &failed, &[later], none, NOW);
         assert_eq!(states(&rows), [LocalState::Loading]);
         assert_eq!(rows[0].error, None);
+        let mut job = user("j", "ollama", "a");
+        job.since_ms = None;
+        let rows = ollama_rows(&[], &failed, &[job], none, NOW);
+        assert_eq!(states(&rows), [LocalState::Loading]);
     }
 
     #[test]

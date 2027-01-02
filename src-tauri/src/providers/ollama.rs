@@ -404,6 +404,15 @@ pub fn phases() -> Vec<Phase> {
     PHASES.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Drops the failed loads of models that are in memory after all, so an old failure doesn't show
+/// again once they unload. Called by `local_models::read`.
+pub fn forget_failures(loaded: &[LoadedModel]) {
+    PHASES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|p| p.error.is_none() || !loaded.iter().any(|m| same_model(&m.name, &p.model)));
+}
+
 /// Replaces what `PHASES` says about `model`.
 fn note_phase(model: &str, phase: Option<Phase>) {
     let mut all = PHASES.lock().unwrap_or_else(|e| e.into_inner());
@@ -625,6 +634,23 @@ mod tests {
         assert_eq!(list[1].expires_ms, list[0].expires_ms);
         assert_eq!(parse_time_ms("soon"), None);
         assert!(parse_loaded("no").is_err());
+    }
+
+    #[test]
+    fn a_failed_load_is_forgotten_once_the_model_is_in_memory() {
+        let failed = |model: &str| Phase {
+            model: model.into(),
+            loading: true,
+            since_ms: 1,
+            error: Some("no room".into()),
+        };
+        // Names of its own: the list is shared with other tests.
+        note_phase("t232-a", Some(failed("t232-a")));
+        note_phase("t232-b", Some(failed("t232-b")));
+        forget_failures(&parse_loaded(r#"{"models":[{"name":"t232-a:latest"}]}"#).unwrap());
+        let left: Vec<String> = phases().into_iter().map(|p| p.model).collect();
+        assert!(!left.contains(&"t232-a".to_string()) && left.contains(&"t232-b".to_string()));
+        note_phase("t232-b", None);
     }
 
     #[test]
