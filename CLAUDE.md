@@ -2,7 +2,7 @@
 
 Windows desktop app that runs an orchestrator agent (e.g. Opus 5.5) which delegates tasks to other agents (Claude Code, Anthropic API, OpenAI/Codex, Grok, Ollama, Strata, Antigravity) to build software together. Goals and scope: [brain/product/REQUIREMENTS.md](brain/product/REQUIREMENTS.md).
 
-Status: beta `v0.1.20`, with signed auto-updates. Working: chats with Claude Code, Codex, Antigravity, Grok and local or API models (Ollama, Strata, Anthropic, OpenAI and Grok APIs, and your own FreeLLMAPI as Central API), with model switching inside a chat; build jobs with an LLM, Claude Code or Antigravity orchestrator and workers in their own git worktrees; rosters, usage and quotas, the Extensions tab, the Telemetry design system and custom themes. Open work: [TASKS.md](brain/work/TASKS.md). <!-- x-release-please-version -->
+Status: beta `v0.1.21`, with signed auto-updates. Working: chats with Claude Code, Codex, Antigravity, Grok and local or API models (Ollama, Strata, Anthropic, OpenAI and Grok APIs, and your own FreeLLMAPI as Central API), with model switching inside a chat; build jobs with an LLM, Claude Code or Antigravity orchestrator and workers in their own git worktrees; rosters, usage and quotas, the Extensions tab, the Telemetry design system and custom themes. Open work: [TASKS.md](brain/work/TASKS.md). <!-- x-release-please-version -->
 
 ## Stack
 Tauri 2 (Rust core in `src-tauri/`) + React + TypeScript + Tailwind CSS (UI in `src/`, Vite, rendered by WebView2). Windows only. Details: [ARCHITECTURE.md](brain/engineering/ARCHITECTURE.md).

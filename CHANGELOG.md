@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.1.21](https://github.com/Oralino/Central-Hub/compare/v0.1.20...v0.1.21) (2027-01-02)
+
+
+### Features
+
+* add Grok through its CLI and its API (T-230) ([4aabc76](https://github.com/Oralino/Central-Hub/commit/4aabc76826f242fe7bafa9b02bde779a07361c1b))
+* add the Grok CLI and the Grok API as providers (T-230) ([81beb98](https://github.com/Oralino/Central-Hub/commit/81beb98b6ff013f5c422311d45cbc2b530089d48))
+* list the local models in memory and who uses them (T-232) ([99bb817](https://github.com/Oralino/Central-Hub/commit/99bb817ec0b471bcdebd6be834efff86298ee13f))
+* show Grok in menus, settings, roster and usage (T-230) ([6490cdb](https://github.com/Oralino/Central-Hub/commit/6490cdb3024db120aa027db8f983389fc3fc0267))
+* show Grok's extensions and add MCP servers to it (T-230) ([1e1a354](https://github.com/Oralino/Central-Hub/commit/1e1a354f2245e780a46f0fe5695baaf33c19e3f3))
+* show the local models' load state in the rail (T-232) ([abce2c0](https://github.com/Oralino/Central-Hub/commit/abce2c06b9e3fd5ca07799acf615a9c606b18890))
+* show which local model is loaded (T-232) ([09347a7](https://github.com/Oralino/Central-Hub/commit/09347a7432908721574e595185cc76c77eb62a2d))
+
+
+### Bug Fixes
+
+* count a build job's lead as using its local model (T-232) ([fa522c9](https://github.com/Oralino/Central-Hub/commit/fa522c9002586f8d0eca81f5c8a7e663ab403614))
+* count Grok's cached tokens once and show its own error text (T-230) ([efa604f](https://github.com/Oralino/Central-Hub/commit/efa604f75f52e7520e40b7096365b0fcdd5d28af))
+* count the Grok API's context right and date far resets (T-230) ([928a73e](https://github.com/Oralino/Central-Hub/commit/928a73eedc402c2de6efaef268a3ec8d2f22e6fc))
+* forget a failed local model load once it works (T-232) ([cc7cc5e](https://github.com/Oralino/Central-Hub/commit/cc7cc5e5029d28fb27454aebfe091f88da7657d3))
+* keep Auto mode off local models after a model switch (T-231) ([589947e](https://github.com/Oralino/Central-Hub/commit/589947eeb7732adfb7cae38624af1bc69d4c1701))
+* one copy of the model code, and Auto mode off local models (T-231) ([9c6a1e9](https://github.com/Oralino/Central-Hub/commit/9c6a1e943493739d74e28fb2588bed988b0c4069))
+* say when a local model was started in Strata (T-232) ([a3b1baa](https://github.com/Oralino/Central-Hub/commit/a3b1baa11fc86623f03aa55bc0bb1ba51419b6a6))
+
 ## [0.1.20](https://github.com/Oralino/Central-Hub/compare/v0.1.19...v0.1.20) (2027-01-01)
 
 
