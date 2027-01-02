@@ -1,8 +1,9 @@
 // How far each plan window is used and whether it lasts until it resets (T-157). Pure, so it is
 // tested in tests/usage/pace.test.ts. Used by PlanLimits (Usage tab) and Home's Plans box.
-import type { ProviderQuota } from "./api";
+import type { ProviderQuota, QuotaPool } from "./api";
 
-export type WindowKind = "5h" | "week" | "month";
+/** "plan" is a window of no known length: Grok's, when it names no period or one not listed (T-230). */
+export type WindowKind = "5h" | "week" | "month" | "plan";
 
 export interface PlanWindow {
   kind: WindowKind;
@@ -12,6 +13,8 @@ export interface PlanWindow {
   resets: string | null;
   /** The reset as a time; null when the provider gave only words. */
   resetMs: number | null;
+  /** The provider's own word for a "plan" window ("daily"); absent when it gave none. */
+  word?: string;
 }
 
 export interface PlanLimit {
@@ -21,18 +24,21 @@ export interface PlanLimit {
   /** The pool's own name when the provider has several ("Gemini"), else null. */
   pool: string | null;
   five: PlanWindow | null;
-  /** The week, or the month on Codex's free plan. */
+  /** The week, the month on Codex's free plan, or Grok's plan period. */
   long: PlanWindow | null;
 }
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-const LENGTH_MS: Record<WindowKind, number> = { "5h": 300 * MINUTE, week: 7 * DAY, month: 30 * DAY };
+const LENGTH_MS: Record<Exclude<WindowKind, "plan">, number> = { "5h": 300 * MINUTE, week: 7 * DAY, month: 30 * DAY };
 export const WINDOW_NAME: Record<WindowKind, string> = {
   "5h": "5-hour window",
   week: "weekly window",
   month: "monthly window",
+  plan: "plan window",
 };
+/** A window's name for a sentence or a label, by the provider's word when it has one. */
+export const windowName = (w: PlanWindow): string => (w.word ? `${w.word} window` : WINDOW_NAME[w.kind]);
 
 /** A whole percentage from 0 to 100, so the colour always agrees with the number shown. */
 export const clampPct = (v: number | null): number | null =>
@@ -55,6 +61,14 @@ function windowOf(kind: WindowKind, remaining: number | null, resets: string | n
   return left === null ? null : { kind, used: 100 - left, resets, resetMs: isoMs(resets) };
 }
 
+/** A pool's long window; `longWindow` says whether it is a week (the default), a month or other. */
+function longWindowOf(p: QuotaPool): PlanWindow | null {
+  const name = p.longWindow || "weekly";
+  const kind = name === "weekly" ? "week" : name === "monthly" ? "month" : "plan";
+  const window = windowOf(kind, p.weeklyRemainingPct, p.weeklyResets);
+  return window && kind === "plan" && name !== "plan" ? { ...window, word: name } : window;
+}
+
 /** One limit per plan or model pool that reported a window, Claude Code first (as on Home). */
 export function planLimits(quotas: ProviderQuota[]): PlanLimit[] {
   const limits = quotas
@@ -65,7 +79,7 @@ export function planLimits(quotas: ProviderQuota[]): PlanLimit[] {
         provider: q.provider,
         pool: q.pools.length > 1 ? p.name.replace(/\s*pool$/i, "") : null,
         five: windowOf("5h", p.fiveHourRemainingPct, p.fiveHourResets),
-        long: windowOf(p.longWindow === "monthly" ? "month" : "week", p.weeklyRemainingPct, p.weeklyResets),
+        long: longWindowOf(p),
       })),
     )
     .filter((l) => l.five || l.long);
@@ -77,7 +91,7 @@ export const windowsOf = (l: PlanLimit): PlanWindow[] => [l.five, l.long].filter
 
 /** Percent of the window's time that has passed; null without a reset time still ahead. */
 export function timeGone(w: PlanWindow, now: number): number | null {
-  if (w.resetMs === null || w.resetMs <= now) return null;
+  if (w.kind === "plan" || w.resetMs === null || w.resetMs <= now) return null;
   const gone = 1 - (w.resetMs - now) / LENGTH_MS[w.kind];
   return Math.round(Math.max(0, Math.min(1, gone)) * 100);
 }
@@ -87,7 +101,7 @@ export function timeGone(w: PlanWindow, now: number): number | null {
  * when that can't be told (no reset time, or under a tenth of the window has passed).
  */
 export function fillsAt(w: PlanWindow, now: number): number | "lasts" | null {
-  if (w.resetMs === null || w.resetMs <= now) return null;
+  if (w.kind === "plan" || w.resetMs === null || w.resetMs <= now) return null;
   const passed = LENGTH_MS[w.kind] - (w.resetMs - now);
   if (passed < LENGTH_MS[w.kind] * 0.1) return null;
   if (w.used === 0) return "lasts";

@@ -10,6 +10,7 @@ const NAME: Partial<Record<ChatTool, string>> = {
   claudeCode: "Claude Code",
   codex: "Codex",
   antigravity: "Antigravity",
+  grok: "Grok",
 };
 
 export function pausedPlan(

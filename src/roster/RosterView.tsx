@@ -136,6 +136,8 @@ export function RosterView() {
             claudeCode: ids(c.claude),
             antigravity: ids(c.antigravity),
             codex: ids(c.codex),
+            grok: ids(c.grok),
+            grokApi: source("xai"),
             anthropicApi: source("anthropic"),
             openAi: source("openai"),
             ollama: source("ollama"),

@@ -39,6 +39,10 @@ static BUSY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// `RunForwarder::name_chat` when a new chat's first reply ended without one, and after each later
 /// reply. Until it works the chat keeps the title it has.
 pub fn name_later(app: &AppHandle, tool: Tool, id: &str) {
+    // Grok names its own chats from the conversation; asking again would use up the plan (T-230).
+    if tool == Tool::Grok {
+        return;
+    }
     if !app.state::<ChatsState>().is_unnamed(tool, id) {
         return;
     }

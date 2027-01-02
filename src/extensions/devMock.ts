@@ -19,6 +19,8 @@ import type {
   Tool,
 } from "./api";
 
+import { GROK_FROM_CLAUDE } from "./list";
+
 const pause = <T>(v: T, ms = 150) => new Promise<T>((r) => setTimeout(() => r(v), ms));
 
 function row(p: Partial<Extension> & Pick<Extension, "id" | "name" | "kind" | "tool">): Extension {
@@ -41,16 +43,22 @@ function row(p: Partial<Extension> & Pick<Extension, "id" | "name" | "kind" | "t
 }
 
 function mcp(id: string, name: string, tool: Tool, description: string, provides: string[], enabled = true) {
+  const fromClaude = tool === "claudeCode" && enabled ? [...provides, GROK_FROM_CLAUDE] : provides;
   return row({
     id,
     name,
     kind: "mcp",
     tool,
     description,
-    provides,
+    provides: fromClaude,
     enabled,
-    definedIn: tool === "antigravity" ? "~/.gemini/antigravity/mcp_config.json" : "~/.claude.json",
-    canEdit: true,
+    definedIn:
+      tool === "antigravity"
+        ? "~/.gemini/antigravity/mcp_config.json"
+        : tool === "grok"
+          ? "~/.grok/config.toml"
+          : "~/.claude.json",
+    canEdit: tool !== "grok" && tool !== "codex",
     canRemove: true,
     shareable: true,
     sharedWith: tool === "claudeCode" && name === "gateway" ? ["antigravity"] : [],
@@ -125,6 +133,7 @@ let rows: Extension[] = [
   mcp("m6", "context7", "claudeCode", "Up-to-date library documentation", ["URL: https://mcp.example.com"]),
   mcp("m7", "gateway", "antigravity", "Local API gateway for free-tier models", ["Command: node"]),
   mcp("m8", "sqlite", "antigravity", "Query a local SQLite database", ["Command: uvx"]),
+  mcp("m10", "linear", "grok", "Issues, projects and cycles in Linear", ["URL: mcp.linear.app"]),
   row({
     id: "m9",
     name: "billing-api",
@@ -150,6 +159,17 @@ let rows: Extension[] = [
   skill("s6", "xlsx", "claudeCode", "Create and edit spreadsheets", true, false),
   skill("s7", "docx", "claudeCode", "Create and edit Word documents", true),
   skill("s8", "workflow-notes", "antigravity", "Keep running notes during a long task"),
+  row({
+    id: "s9",
+    name: "commit",
+    kind: "skill",
+    tool: "grok",
+    description: "Create well-formatted git commits following conventional commits",
+    definedIn: "~/.grok/skills/commit/SKILL.md",
+    readOnly: true,
+    readOnlyReason: "Read-only here. Manage Grok skills in Grok with /skills or Show in folder.",
+    canToggle: false,
+  }),
   agent("a1", "engineer", "claudeCode", "Standard coding tasks from a written brief"),
   agent("a2", "code-reviewer", "claudeCode", "Read-only review of a diff"),
   agent("a3", "qa-checker", "claudeCode", "Lint, tests, builds and scans"),
@@ -171,6 +191,7 @@ export const listExtensions = (): Promise<Inventory> =>
       { tool: "claudeCode", installed: true, note: null },
       { tool: "antigravity", installed: true, note: null },
       { tool: "codex", installed: false, note: "Not found on this PC" },
+      { tool: "grok", installed: true, note: null },
       { tool: "claudeAi", installed: true, note: null },
     ],
     warnings: ["Could not read ~/.gemini/old-config.json. It was skipped."],
@@ -398,7 +419,7 @@ let mockSuggestions: Suggestion[] = [
             inputs: [],
             version: null,
             plugin: null,
-            tools: ["claudeCode", "codex", "antigravity"],
+            tools: ["claudeCode", "codex", "antigravity", "grok"],
             shown: "https://mcp.supabase.com/mcp",
           },
           {
@@ -452,7 +473,7 @@ let mockSuggestions: Suggestion[] = [
             ],
             version: "1.4.2",
             plugin: null,
-            tools: ["claudeCode", "codex", "antigravity"],
+            tools: ["claudeCode", "codex", "antigravity", "grok"],
             shown: "npx -y postgres-helper@1.4.2",
           },
         ],
@@ -502,7 +523,9 @@ export const planExtension = (
       ? "~/.gemini/antigravity/mcp_config.json"
       : tool === "codex"
         ? "~/.codex/config.toml"
-        : "~/.claude.json";
+        : tool === "grok"
+          ? "~/.grok/config.toml"
+          : "~/.claude.json";
   plans.set(
     planId,
     isPlugin
@@ -549,7 +572,7 @@ export const pluginSignInState = (tool: Tool, name: string): Promise<"needed" | 
   pause(!name.includes("linear") ? "notNeeded" : tool === "antigravity" ? "inTool" : "needed", 300);
 
 export const signInExtension = (tool: Tool, _name: string): Promise<"done" | "notNeeded" | "inTool" | "noServer"> => {
-  if (tool === "antigravity") return pause("inTool", 100);
+  if (tool === "antigravity" || tool === "grok") return pause("inTool", 100);
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => {
       signInCancelResolve = null;
@@ -606,7 +629,7 @@ function catMcp(
     topics?: string[];
   },
 ): CatalogueEntry {
-  const tools = opts.tools ?? ["claudeCode", "codex", "antigravity"];
+  const tools = opts.tools ?? ["claudeCode", "codex", "antigravity", "grok"];
   const options: CatalogueEntry["options"] = [];
   if (opts.onlineUrl) {
     options.push({
@@ -1305,13 +1328,23 @@ const mockCommunity: CatalogueEntry[] = [
 ];
 
 function installedFor(entry: CatalogueEntry): BrowseItem["installed"] {
-  return rows
+  const found: BrowseItem["installed"] = rows
     .filter(
       (r) =>
         r.kind === entry.kind &&
         (r.name.toLowerCase() === entry.id.toLowerCase() || r.name.toLowerCase() === entry.title.toLowerCase()),
     )
     .map((r) => ({ tool: r.tool, name: r.name, enabled: r.enabled }));
+  const cc = found.find((i) => i.tool === "claudeCode" && i.enabled);
+  if (
+    cc &&
+    entry.kind === "mcp" &&
+    entry.options.some((o) => o.tools.includes("grok")) &&
+    !found.some((i) => i.tool === "grok")
+  ) {
+    found.push({ tool: "grok", name: cc.name, enabled: true, from: "claudeCode" });
+  }
+  return found;
 }
 
 export const browseExtensions = (q: {
@@ -1397,7 +1430,7 @@ function makePastedEntry(
         inputs,
         version: null,
         plugin: null,
-        tools: ["claudeCode", "codex", "antigravity"],
+        tools: ["claudeCode", "codex", "antigravity", "grok"],
         shown,
       },
     ],
@@ -1445,9 +1478,9 @@ export const readPastedExtension = (text: string): Promise<Pasted[]> => {
       return Promise.reject("That link is not a valid URL.");
     }
   }
-  // claude mcp add ...
+  // claude / codex / grok mcp add ...
   const urlMatch = trimmed.match(/https:\/\/\S+/i);
-  if (/^(claude|codex)\s+mcp\s+add\b/i.test(trimmed)) {
+  if (/^(claude|codex|grok)\s+mcp\s+add\b/i.test(trimmed)) {
     const tokens = trimmed.split(/\s+/);
     const values: Record<string, string> = {};
     for (let i = 0; i < tokens.length; i++) {

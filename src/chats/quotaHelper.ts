@@ -70,6 +70,11 @@ export function poolForTarget(
     const pool = prov?.pools.find((p) => p.name === "Codex") ?? prov?.pools[0];
     return pool ? { poolName: "Codex", pool } : null;
   }
+  if (tool === "grok") {
+    const prov = quotas.find((q) => q.status === "available" && q.provider === "grok");
+    const pool = prov?.pools[0];
+    return pool ? { poolName: "Grok", pool } : null;
+  }
   if (tool === "antigravity") {
     const prov = quotas.find((q) => q.status === "available" && q.provider === "antigravity");
     if (!prov) return null;
@@ -137,6 +142,19 @@ export function pickBestFallback(
         remainingPct: q.remainingPct,
         target: { tool: "codex", model: model.id, effort: defaultEffort(model), source: null, engine: null },
         label: `${model.label} (Codex)`,
+      });
+    }
+  }
+
+  if (!catalog.grokError && catalog.grok.length > 0 && currentPool !== "Grok") {
+    const model = catalog.grok[0];
+    const q = quotaForTarget(quotas, "grok", model.id, null);
+    if (q && q.remainingPct > 0) {
+      candidates.push({
+        poolName: q.poolName,
+        remainingPct: q.remainingPct,
+        target: { tool: "grok", model: model.id, effort: defaultEffort(model), source: null, engine: null },
+        label: `${model.label} (Grok)`,
       });
     }
   }

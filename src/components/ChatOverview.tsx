@@ -7,7 +7,7 @@ import { useLiveChat } from "../chats/liveRuns";
 import type { Job } from "../jobs/api";
 import { useLoaded } from "../lib/useLoaded";
 import { api as usageApi } from "../usage/client";
-import { longWindowName } from "../usage/api";
+import { capitalized, longWindowName } from "../usage/api";
 import { Button, LedgerRow, Menu, MenuItem, Meter, PanelBlock, PanelBox, StatusDot, toProvider } from "../ui";
 import { BackgroundTasksRow } from "./BackgroundTasksRow";
 import { ChatConnectorsSection } from "./ChatConnectorsSection";
@@ -119,7 +119,10 @@ function PlanLimitsRow({ chat }: { chat: ChatSummary }) {
   if (!pool) return null;
   const limits = [
     { label: "5 hours", left: pool.fiveHourRemainingPct },
-    { label: longWindowName(pool) === "monthly" ? "Month" : "Week", left: pool.weeklyRemainingPct },
+    {
+      label: capitalized(longWindowName(pool).replace(/^(week|month)ly$/, "$1")),
+      left: pool.weeklyRemainingPct,
+    },
   ].flatMap((l) => (l.left === null ? [] : [{ label: l.label, used: Math.round(100 - l.left) }]));
   if (limits.length === 0) return null;
   return (

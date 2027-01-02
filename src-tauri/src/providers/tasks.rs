@@ -141,6 +141,8 @@ impl TaskBoard {
                         .as_str()
                         .or(s["name"].as_str())
                         .or(s["description"].as_str())
+                        // Grok's plan entries (ACP, T-230).
+                        .or(s["content"].as_str())
                         .unwrap_or_default(),
                 );
                 (!subject.is_empty()).then_some((subject, s["status"].as_str().unwrap_or("")))

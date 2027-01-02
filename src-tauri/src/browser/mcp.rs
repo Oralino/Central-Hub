@@ -17,6 +17,7 @@ use tauri::{AppHandle, Manager};
 use crate::orchestrator::hub_mcp::{
     generate_hex_token, json_rpc_error, read_http_request, refuse, write_http_response,
 };
+use crate::providers::process::LineParser;
 
 /// The MCP server's name; Claude Code prefixes its tools with `mcp__hub-browser__`.
 const SERVER: &str = "hub-browser";
@@ -53,6 +54,27 @@ pub fn claude_args() -> Vec<String> {
         ],
         None => Vec::new(),
     }
+}
+
+/// Gives a Grok chat the browser tools (T-230), in the request that opens its session, with the
+/// run's id as Claude Code's config sends it. Called by `chats::runs::cli_start` after the other
+/// servers were added.
+pub fn arm_grok(parser: LineParser, run_id: &str) -> LineParser {
+    let Some((url, token)) = endpoint() else {
+        return parser;
+    };
+    let run_id = run_id.to_string();
+    crate::subagents::parent::rewrite_writes(parser, move |v| {
+        crate::providers::acp::add_http_server(
+            v,
+            SERVER,
+            &url,
+            &[
+                ("Authorization", &format!("Bearer {token}")),
+                ("X-Hub-Run", &run_id),
+            ],
+        );
+    })
 }
 
 /// Starts the server and writes its config into `dir`, this run's own folder. Errors leave chats without the browser.

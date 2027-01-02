@@ -2,6 +2,7 @@
 //! Ollama, Strata, Antigravity, mock). Every adapter reports into the same `ProviderEvent`
 //! stream, so the orchestrator, UI and usage tracking never care which model ran.
 
+pub mod acp;
 pub mod anthropic_api;
 pub mod antigravity;
 pub mod antigravity_acp;
@@ -13,6 +14,8 @@ pub mod claude_cli;
 pub mod codex_app_server;
 pub mod credentials;
 pub mod freellm;
+pub mod grok;
+pub mod grok_acp;
 pub mod mock;
 pub mod ollama;
 pub mod ollama_relay;
@@ -657,8 +660,16 @@ pub fn provider_statuses_with(
 
     let anthropic_key = credentials::provider_key_status(store, "anthropic").ok();
     let openai_key = credentials::provider_key_status(store, "openai").ok();
+    let xai_key = credentials::provider_key_status(store, "xai").ok();
     let freellm_key = credentials::provider_key_status(store, "freellm").ok();
     // Workers run the codex program, so only a found program counts as installed (T-071).
+    let grok_installed = roots.is_some_and(|r| r.grok_exe().is_file());
+    let grok_signed_in = roots.is_some_and(grok::signed_in);
+    let grok_key = xai_key
+        .as_ref()
+        .filter(|k| k.configured && !grok_signed_in)
+        .and_then(|k| k.masked.clone());
+    let grok_ready = grok_signed_in || grok_key.is_some();
     let codex_installed = openai::find_codex().is_some();
     let codex_signed_in = roots.is_some_and(|r| openai::codex_logged_in(&r.codex_dir()))
         || openai_key.as_ref().is_some_and(|k| k.configured);
@@ -703,6 +714,16 @@ pub fn provider_statuses_with(
             available: openai_key.as_ref().is_some_and(|k| k.configured),
             configured: openai_key.as_ref().is_some_and(|k| k.configured),
             masked_key: openai_key.and_then(|k| k.masked),
+            detail: None,
+            models: Vec::new(),
+        },
+        ProviderStatus {
+            id: "xai".into(),
+            label: "Grok API".into(),
+            kind: ProviderKind::Api,
+            available: xai_key.as_ref().is_some_and(|k| k.configured),
+            configured: xai_key.as_ref().is_some_and(|k| k.configured),
+            masked_key: xai_key.and_then(|k| k.masked),
             detail: None,
             models: Vec::new(),
         },
@@ -771,6 +792,23 @@ pub fn provider_statuses_with(
             } else {
                 Vec::new()
             },
+        },
+        ProviderStatus {
+            id: "grok".into(),
+            label: "Grok".into(),
+            kind: ProviderKind::Cli,
+            available: grok_installed,
+            configured: grok_installed && grok_ready,
+            // Only when the key is what signs Grok in: Settings says which one is used.
+            masked_key: grok_key,
+            detail: if !grok_installed {
+                Some("not installed".into())
+            } else if !grok_ready {
+                Some("not signed in".into())
+            } else {
+                None
+            },
+            models: Vec::new(),
         },
         ProviderStatus {
             id: "antigravity".into(),
@@ -2352,12 +2390,15 @@ mod tests {
 
         let store = MemoryCredentialStore::new();
         save_provider_key(&store, "anthropic", "sk-ant-secret-1234").unwrap();
+        save_provider_key(&store, "xai", "xai-secret-9876").unwrap();
         save_provider_key(&store, "freellm", "gw-secret-5678").unwrap();
 
         let tmp = tempfile::tempdir().unwrap();
         let roots = crate::extensions::roots::Roots::new(tmp.path().to_path_buf());
         let ollama_url = format!("http://{ollama_addr}");
         let freellm_url = format!("http://{freellm_addr}");
+        std::fs::create_dir_all(roots.grok_dir().join("bin")).unwrap();
+        std::fs::write(roots.grok_dir().join("bin").join("grok.exe"), b"").unwrap();
         let statuses = provider_statuses_with(
             &store,
             Some(&roots),
@@ -2373,6 +2414,18 @@ mod tests {
         assert!(anthropic.configured);
         assert!(anthropic.available);
         assert_eq!(anthropic.masked_key.as_deref(), Some("••••1234"));
+
+        let xai = statuses.iter().find(|s| s.id == "xai").unwrap();
+        assert_eq!(xai.label, "Grok API");
+        assert_eq!(xai.kind, ProviderKind::Api);
+        assert!(xai.configured);
+        assert!(xai.available);
+        assert_eq!(xai.masked_key.as_deref(), Some("••••9876"));
+
+        // Installed but not signed in: the saved key runs it, and the row says so.
+        let grok = statuses.iter().find(|s| s.id == "grok").unwrap();
+        assert!(grok.available && grok.configured);
+        assert_eq!(grok.masked_key.as_deref(), Some("••••9876"));
 
         let ollama = statuses.iter().find(|s| s.id == "ollama").unwrap();
         assert!(ollama.available);

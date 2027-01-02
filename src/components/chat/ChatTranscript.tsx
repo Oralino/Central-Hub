@@ -25,7 +25,16 @@ import { Button, Icon, WorkLine, useToast } from "../../ui";
 // hundreds of finished messages that must not be drawn again.
 /** A sent message, with a "Steering" status while a message sent into a running reply is unread (T-110). The file list the hub adds for Claude Code (`withAttachments`) is shown as file
  * chips, not as the instruction text the agent reads. */
-export const UserBubble = memo(function UserBubble({ text, steering = false }: { text: string; steering?: boolean }) {
+export const UserBubble = memo(function UserBubble({
+  text,
+  steering = false,
+  steerAfterReply = false,
+}: {
+  text: string;
+  steering?: boolean;
+  /** The tool answers it after the current answer instead of reading it on the way (Grok, T-230). */
+  steerAfterReply?: boolean;
+}) {
   const { text: typed, files } = splitAttached(stripHubNote(text));
   return (
     <>
@@ -53,7 +62,7 @@ export const UserBubble = memo(function UserBubble({ text, steering = false }: {
       {steering && (
         <p className="flex items-center gap-1 self-end text-[11px] text-text-muted">
           <Icon name="clock" size={12} className="shrink-0" />
-          Steering: read after the current step
+          {steerAfterReply ? "Sent: answered after the current reply" : "Steering: read after the current step"}
         </p>
       )}
     </>
@@ -157,6 +166,7 @@ export function TranscriptBlocks({
   blocks,
   workFor,
   toolName,
+  steerAfterReply,
   chatId,
   runStartedAt,
   onViewHandoff,
@@ -166,6 +176,7 @@ export function TranscriptBlocks({
   /** What a reply started (T-149); absent before the chat exists. */
   workFor?: (replyKey: string) => ReactNode;
   toolName: string;
+  steerAfterReply?: boolean;
   chatId: string | null;
   runStartedAt: number | null;
   onViewHandoff: (h: { text: string; tokens?: number }) => void;
@@ -182,7 +193,7 @@ export function TranscriptBlocks({
     <>
       {blocks.map((b, i) =>
         b.kind === "user" ? (
-          <UserBubble key={b.key} text={b.text} steering={b.steering} />
+          <UserBubble key={b.key} text={b.text} steering={b.steering} steerAfterReply={steerAfterReply} />
         ) : b.kind === "switch" ? (
           <div key={b.key} className="my-1 flex items-center gap-2.5 text-[11px] text-text-muted">
             <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-line-strong" />

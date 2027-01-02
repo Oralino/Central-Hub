@@ -33,7 +33,7 @@ import Verdict from "./Verdict";
 import { Button, Callout, Chip, EmptyState, Icon, SectionHeader, Segmented, inputClass, useToast } from "../ui";
 
 type ExtensionsTab = "installed" | "discover";
-const TOOLS: Tool[] = ["claudeCode", "antigravity", "codex", "claudeAi"];
+const TOOLS: Tool[] = ["claudeCode", "antigravity", "codex", "grok", "claudeAi"];
 const COLLAPSED_KEY = "hub.extensions.collapsed";
 const NOTHING: Extension[] = [];
 /** Keeps the chosen Installed / Discover view while the app runs (T-212). */
@@ -132,7 +132,6 @@ export default function ExtensionsView() {
   // While looking for something nothing is folded, shortened or tucked away, so no match is hidden.
   const narrowed = query.trim() !== "" || offOnly;
   const filtering = narrowed || kind !== "all" || tool !== "all";
-  const codexInstalled = inv?.tools.find((t) => t.tool === "codex")?.installed ?? false;
 
   const groups = KINDS.map((k) => {
     const items = found.filter((e) => e.kind === k.id);
@@ -523,7 +522,7 @@ export default function ExtensionsView() {
                                   updating={updatingId === e.id}
                                   q={query}
                                   open={e.id === openId}
-                                  codexInstalled={codexInstalled}
+                                  tools={inv.tools}
                                   onOpen={() => setOpenId((id) => (id === e.id ? null : e.id))}
                                   onAction={(a) => onAction(e, a)}
                                   onUpdate={(u) => void startUpdate(u)}

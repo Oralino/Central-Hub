@@ -125,8 +125,11 @@ pub fn canonical_provider(provider: &str) -> Result<&'static str, String> {
     match provider.trim() {
         "anthropic" | "anthropic_api" | "anthropicApi" => Ok("anthropic"),
         "openai" | "codex" => Ok("openai"),
+        "xai" | "grok_api" | "grokApi" => Ok("xai"),
         "freellm" | "free_llm_api" | "freeLlmApi" => Ok("freellm"),
-        _ => Err("Unknown API key provider. Expected 'anthropic', 'openai', or 'freellm'.".into()),
+        _ => Err(
+            "Unknown API key provider. Expected 'anthropic', 'openai', 'xai', or 'freellm'.".into(),
+        ),
     }
 }
 
@@ -487,6 +490,22 @@ mod tests {
         assert_eq!(fl.provider, "freellm");
         assert!(fl.configured);
         assert_eq!(fl.masked.as_deref(), Some("••••ef12"));
+
+        let xai = save_provider_key(&store, "grokApi", "xai-secret-9012").unwrap();
+        assert_eq!(xai.provider, "xai");
+        assert!(xai.configured);
+        assert_eq!(xai.masked.as_deref(), Some("••••9012"));
+        assert_eq!(canonical_provider("xai").unwrap(), "xai");
+        assert_eq!(canonical_provider("grok_api").unwrap(), "xai");
+        assert_eq!(canonical_provider("grokApi").unwrap(), "xai");
+        assert_eq!(
+            load_provider_key(&store, "grok_api")
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "xai-secret-9012"
+        );
+        assert!(canonical_provider("unknown").unwrap_err().contains("'xai'"));
     }
 
     #[test]

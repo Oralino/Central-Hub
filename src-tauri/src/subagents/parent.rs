@@ -99,6 +99,20 @@ pub fn arm(
                 None => inner(line),
             })
         }
+        // Grok also asks over ACP (T-230). Its own agents stay as they are: no switch for them
+        // works in agent mode.
+        Tool::Grok => {
+            let mut inner = rewrite_writes(parser, move |v| {
+                add_acp_server(v, &url, &token);
+                if has.branch {
+                    add_branch_rule(v, moves::instructions(has.own_folder));
+                }
+            });
+            Box::new(move |line: &str| match allow_own_tool(line) {
+                Some(answer) => vec![ProviderEvent::Write { line: answer }],
+                None => inner(line),
+            })
+        }
         _ => parser,
     }
 }
@@ -151,38 +165,28 @@ fn add_codex_server(v: &mut Value, url: &str, own_agents: &[(String, Value)]) {
     }
 }
 
-/// Antigravity (`agy acp`): the server in `session/new` / `session/resume` `mcpServers`. ACP
-/// passes header values as they are, so the token is in the request itself (stdin only).
+/// Antigravity and Grok: the server in `session/new` / `session/resume` `mcpServers`.
 fn add_acp_server(v: &mut Value, url: &str, token: &str) {
-    if !matches!(v["method"].as_str(), Some("session/new" | "session/resume")) {
-        return;
-    }
-    if let Some(params) = v.get_mut("params").and_then(Value::as_object_mut) {
-        params.insert(
-            "mcpServers".into(),
-            json!([{
-                "type": "http",
-                "name": SERVER,
-                "url": url,
-                "headers": [{ "name": "Authorization", "value": format!("Bearer {token}") }]
-            }]),
-        );
-    }
+    crate::providers::acp::add_http_server(
+        v,
+        SERVER,
+        url,
+        &[("Authorization", &format!("Bearer {token}"))],
+    );
 }
 
 /// Antigravity doesn't pass a server's own instructions on to its model (found by test: it ran
 /// `git switch` in the shared folder, where Claude Code and Codex used the tool), so the branch
 /// rule goes at the end of its system prompt.
 fn add_branch_rule(v: &mut Value, rule: &str) {
-    if !matches!(v["method"].as_str(), Some("session/new" | "session/resume")) {
+    let Some(append) = crate::providers::acp::instructions_slot(v) else {
         return;
-    }
-    let append = &mut v["params"]["_meta"]["antigravity"]["systemPrompt"]["append"];
+    };
     let before = append.as_str().unwrap_or_default();
     *append = json!(format!("{before} {rule}").trim());
 }
 
-/// Antigravity asks before every MCP call. The hub's own tools are allowed here instead of on a
+/// Antigravity and Grok ask before every MCP call. The hub's own tools are allowed here instead of on a
 /// card (the server applies the owner's limits); `approvals::acp` leaves them to this.
 pub(crate) fn allow_own_tool(line: &str) -> Option<String> {
     let v: Value = serde_json::from_str(line).ok()?;
@@ -190,7 +194,19 @@ pub(crate) fn allow_own_tool(line: &str) -> Option<String> {
         return None;
     }
     let title = v["params"]["toolCall"]["title"].as_str()?;
-    let name = title.strip_prefix("MCP Tool ")?.trim();
+    // Grok names the call itself beside its title; another server's tool can't carry ours.
+    let input = &v["params"]["toolCall"]["rawInput"];
+    let name = if input["variant"] == "MCPTool" {
+        input["tool_name"]
+            .as_str()?
+            .strip_prefix(SERVER)?
+            .strip_prefix("__")?
+    } else if v["params"]["toolCall"]["_meta"]["x.ai/tool"].is_object() {
+        // Any other Grok step: its title is free text and proves nothing.
+        return None;
+    } else {
+        title.strip_prefix("MCP Tool ")?.trim()
+    };
     if !TOOLS.contains(&name) && !suggest::TOOLS.contains(&name) && !moves::TOOLS.contains(&name) {
         return None;
     }

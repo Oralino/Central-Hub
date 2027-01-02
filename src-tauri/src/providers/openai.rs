@@ -20,6 +20,7 @@ use super::{
 };
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+pub const GROK_API_BASE_URL: &str = "https://api.grok.com/v1";
 
 /// Which OpenAI HTTP streaming endpoint to call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -29,15 +30,20 @@ pub enum OpenAiApiMode {
     ChatCompletions,
 }
 
-/// Configuration for `OpenAiProvider` (also usable for OpenAI-compatible local servers).
+/// Configuration for `OpenAiProvider` (also usable for OpenAI-compatible servers such as
+/// the Grok API or local servers).
 #[derive(Debug, Clone)]
 pub struct OpenAiConfig {
     pub base_url: String,
     pub api_mode: OpenAiApiMode,
     pub system: Option<String>,
-    /// When true, fails immediately if `CentralHub:openai` is missing from `CredentialStore`.
+    /// When true, fails immediately if `CentralHub:<credential_id>` is missing from `CredentialStore`.
     pub require_auth: bool,
     pub idle_timeout: Duration,
+    /// Credential Manager provider id (`"openai"` by default, `"xai"` for Grok API) and `Provider::name`.
+    pub credential_id: String,
+    /// Display name used in error texts (`"OpenAI API"` by default, `"Grok API"` for Grok API).
+    pub label: String,
 }
 
 impl Default for OpenAiConfig {
@@ -48,6 +54,22 @@ impl Default for OpenAiConfig {
             system: None,
             require_auth: true,
             idle_timeout: Duration::from_secs(30 * 60),
+            credential_id: "openai".to_string(),
+            label: "OpenAI API".to_string(),
+        }
+    }
+}
+
+impl OpenAiConfig {
+    /// Configuration for xAI's Grok API (`https://api.grok.com/v1`, Chat Completions,
+    /// `"xai"` credential, `"Grok API"` error texts). Used by `chats::runs` and tests.
+    pub fn grok_api() -> Self {
+        Self {
+            base_url: GROK_API_BASE_URL.to_string(),
+            api_mode: OpenAiApiMode::ChatCompletions,
+            credential_id: "xai".to_string(),
+            label: "Grok API".to_string(),
+            ..Self::default()
         }
     }
 }
@@ -73,7 +95,7 @@ impl OpenAiProvider {
 
 impl Provider for OpenAiProvider {
     fn name(&self) -> &str {
-        "openai"
+        &self.config.credential_id
     }
 
     fn start(&self, request: TaskRequest) -> RunningTask {
@@ -81,18 +103,24 @@ impl Provider for OpenAiProvider {
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancel_slot = Arc::new(CancelSlot::default());
 
-        let api_key = match load_provider_key(self.store.as_ref(), "openai") {
-            Ok(Some(k)) => Some(k),
-            Ok(None) if !self.config.require_auth => None,
-            Ok(None) => {
-                let _ = tx.send(ProviderEvent::Failed {
-                    error: "OpenAI API key is not configured in Windows Credential Manager.".into(),
-                });
-                return RunningTask::new(rx, Box::new(|| {}));
-            }
-            Err(e) => {
-                let _ = tx.send(ProviderEvent::Failed { error: e });
-                return RunningTask::new(rx, Box::new(|| {}));
+        let api_key = if !self.config.require_auth {
+            None
+        } else {
+            match load_provider_key(self.store.as_ref(), &self.config.credential_id) {
+                Ok(Some(k)) => Some(k),
+                Ok(None) => {
+                    let _ = tx.send(ProviderEvent::Failed {
+                        error: format!(
+                            "{} key is not configured in Windows Credential Manager.",
+                            self.config.label
+                        ),
+                    });
+                    return RunningTask::new(rx, Box::new(|| {}));
+                }
+                Err(e) => {
+                    let _ = tx.send(ProviderEvent::Failed { error: e });
+                    return RunningTask::new(rx, Box::new(|| {}));
+                }
             }
         };
 
@@ -151,7 +179,8 @@ impl Provider for OpenAiProvider {
             }
 
             let mut sse = SseFeed::default();
-            let mut parser = OpenAiStreamParser::new(config.api_mode);
+            let mut parser = OpenAiStreamParser::with_label(config.api_mode, &config.label)
+                .uncached_input(config.credential_id == "xai");
             let mut ended = false;
 
             let outcome = stream_lines(
@@ -249,6 +278,25 @@ impl OpenAiStreamParser {
         }
     }
 
+    /// Creates a stream parser whose fallback error messages name `label` (such as `"Grok API"`).
+    /// Called by `OpenAiProvider::start` so OpenAI-compatible providers keep their own errors.
+    pub fn with_label(mode: OpenAiApiMode, label: impl Into<String>) -> Self {
+        match mode {
+            OpenAiApiMode::Responses => Self::Responses(ResponsesParser::with_label(label)),
+            OpenAiApiMode::ChatCompletions => {
+                Self::ChatCompletions(ChatCompletionsParser::with_label(label))
+            }
+        }
+    }
+
+    /// Has the parser count cached input apart from the rest, as `usage::pricing` expects for Grok.
+    fn uncached_input(mut self, on: bool) -> Self {
+        if let Self::ChatCompletions(p) = &mut self {
+            p.uncached_input = on;
+        }
+        self
+    }
+
     pub fn feed(&mut self, event_name: &str, data: &str) -> Vec<ProviderEvent> {
         match self {
             Self::Responses(p) => p.feed(event_name, data),
@@ -273,6 +321,9 @@ struct PendingChatTool {
 /// Pure OpenAI Chat Completions (`/v1/chat/completions`) SSE `data:` parser.
 #[derive(Debug, Default)]
 pub struct ChatCompletionsParser {
+    label: Option<String>,
+    /// Report the input without its cached part (the Grok API, T-230).
+    uncached_input: bool,
     started: bool,
     response: String,
     usage: Option<Usage>,
@@ -282,6 +333,18 @@ pub struct ChatCompletionsParser {
 }
 
 impl ChatCompletionsParser {
+    /// Creates a parser that uses `label` in fallback error texts (defaults to `"OpenAI API"`).
+    pub fn with_label(label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..Self::default()
+        }
+    }
+
+    fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or("OpenAI API")
+    }
+
     pub fn feed(&mut self, data: &str) -> Vec<ProviderEvent> {
         if self.ended {
             return Vec::new();
@@ -298,10 +361,11 @@ impl ChatCompletionsParser {
         };
         if !v["error"].is_null() {
             self.ended = true;
+            let fallback = format!("{} error", self.label());
             let msg = v["error"]["message"]
                 .as_str()
                 .or_else(|| v["error"].as_str())
-                .unwrap_or("OpenAI API error");
+                .unwrap_or(&fallback);
             return vec![ProviderEvent::Failed {
                 error: shorten(msg, 300),
             }];
@@ -371,6 +435,15 @@ impl ChatCompletionsParser {
                     .unwrap_or(0),
                 cache_write_tokens: 0,
             };
+            // Grok's usage leaves the cached part out of the input, as from its CLI (T-230).
+            let usage = if self.uncached_input {
+                Usage {
+                    input_tokens: usage.input_tokens.saturating_sub(usage.cache_read_tokens),
+                    ..usage
+                }
+            } else {
+                usage
+            };
             self.usage = Some(usage);
             out.push(ProviderEvent::Usage(usage));
         }
@@ -387,7 +460,7 @@ impl ChatCompletionsParser {
         }
         self.ended = true;
         vec![ProviderEvent::Failed {
-            error: "OpenAI stream closed before completing.".into(),
+            error: format!("{} stream closed before completing.", self.label()),
         }]
     }
 
@@ -424,6 +497,7 @@ impl ChatCompletionsParser {
 /// Pure OpenAI Responses (`/v1/responses`) SSE parser.
 #[derive(Debug, Default)]
 pub struct ResponsesParser {
+    label: Option<String>,
     started: bool,
     response: String,
     tool_names: HashMap<String, String>,
@@ -433,6 +507,18 @@ pub struct ResponsesParser {
 }
 
 impl ResponsesParser {
+    /// Creates a parser that uses `label` in fallback error texts (defaults to `"OpenAI API"`).
+    pub fn with_label(label: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..Self::default()
+        }
+    }
+
+    fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or("OpenAI API")
+    }
+
     pub fn feed(&mut self, event_name: &str, data: &str) -> Vec<ProviderEvent> {
         if self.ended {
             return Vec::new();
@@ -548,19 +634,21 @@ impl ResponsesParser {
             }
             "response.failed" => {
                 self.ended = true;
+                let fallback = format!("{} response failed", self.label());
                 let msg = v["response"]["error"]["message"]
                     .as_str()
-                    .unwrap_or("OpenAI response failed");
+                    .unwrap_or(&fallback);
                 vec![ProviderEvent::Failed {
                     error: shorten(msg, 300),
                 }]
             }
             "error" => {
                 self.ended = true;
+                let fallback = format!("{} error", self.label());
                 let msg = v["error"]["message"]
                     .as_str()
                     .or_else(|| v["message"].as_str())
-                    .unwrap_or("OpenAI API error");
+                    .unwrap_or(&fallback);
                 vec![ProviderEvent::Failed {
                     error: shorten(msg, 300),
                 }]
@@ -575,7 +663,10 @@ impl ResponsesParser {
         }
         self.ended = true;
         vec![ProviderEvent::Failed {
-            error: "OpenAI Responses stream closed before response.completed.".into(),
+            error: format!(
+                "{} Responses stream closed before response.completed.",
+                self.label()
+            ),
         }]
     }
 }
@@ -2029,6 +2120,161 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
             Some(&ProviderEvent::Done {
                 response: "Hello world".into()
             })
+        );
+    }
+
+    #[test]
+    fn openai_and_grok_api_keys_are_strictly_isolated_with_own_error_labels() {
+        // 1. Only an OpenAI key saved: Grok API must fail before connecting, naming Grok API.
+        let openai_only = Arc::new(MemoryCredentialStore::new());
+        save_provider_key(openai_only.as_ref(), "openai", "sk-openai-only-1111").unwrap();
+        let grok = OpenAiProvider::with_config(openai_only, OpenAiConfig::grok_api());
+        assert_eq!(grok.name(), "xai");
+        let events: Vec<_> = grok
+            .start(TaskRequest {
+                prompt: "hi".into(),
+                model: "grok-4.7".into(),
+                history: Vec::new(),
+            })
+            .events
+            .iter()
+            .collect();
+        match events.last() {
+            Some(ProviderEvent::Failed { error }) => {
+                assert!(error.contains("Grok API"), "{error}");
+                assert!(!error.contains("OpenAI"), "{error}");
+                assert!(!error.contains("sk-openai-only-1111"), "{error}");
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
+
+        // 2. Only an xAI key saved: OpenAI must fail before connecting, naming OpenAI API.
+        let xai_only = Arc::new(MemoryCredentialStore::new());
+        save_provider_key(xai_only.as_ref(), "xai", "xai-only-secret-2222").unwrap();
+        let openai = OpenAiProvider::new(xai_only);
+        assert_eq!(openai.name(), "openai");
+        let events: Vec<_> = openai
+            .start(TaskRequest {
+                prompt: "hi".into(),
+                model: "gpt-5.2".into(),
+                history: Vec::new(),
+            })
+            .events
+            .iter()
+            .collect();
+        match events.last() {
+            Some(ProviderEvent::Failed { error }) => {
+                assert!(error.contains("OpenAI API"), "{error}");
+                assert!(!error.contains("Grok"), "{error}");
+                assert!(!error.contains("xai-only-secret-2222"), "{error}");
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
+
+        // 3. Both keys in one store: each provider sends only its own key to its endpoint.
+        let both = Arc::new(MemoryCredentialStore::new());
+        save_provider_key(both.as_ref(), "openai", "sk-openai-shared-1111").unwrap();
+        save_provider_key(both.as_ref(), "xai", "xai-shared-secret-2222").unwrap();
+
+        let serve_and_capture = |fixture: &'static str| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let req = crate::providers::http::read_test_http_request(&mut stream);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    fixture.len(),
+                    fixture
+                );
+                crate::providers::http::write_test_http_response(&mut stream, resp.as_bytes());
+                req.to_ascii_lowercase()
+            });
+            (addr, server)
+        };
+
+        let (grok_addr, grok_srv) = serve_and_capture(CHAT_FIXTURE);
+        let grok_p = OpenAiProvider::with_config(
+            Arc::clone(&both) as Arc<dyn CredentialStore>,
+            OpenAiConfig {
+                base_url: format!("http://{grok_addr}/v1"),
+                ..OpenAiConfig::grok_api()
+            },
+        );
+        let _: Vec<_> = grok_p
+            .start(TaskRequest {
+                prompt: "hi".into(),
+                model: "grok-4.7".into(),
+                history: Vec::new(),
+            })
+            .events
+            .iter()
+            .collect();
+        let grok_req = grok_srv.join().unwrap();
+        assert!(
+            grok_req.contains("post /v1/chat/completions "),
+            "{grok_req}"
+        );
+        assert!(
+            grok_req.contains("authorization: bearer xai-shared-secret-2222"),
+            "{grok_req}"
+        );
+        assert!(
+            !grok_req.contains("sk-openai-shared-1111"),
+            "OpenAI key leaked to xAI: {grok_req}"
+        );
+
+        let (openai_addr, openai_srv) = serve_and_capture(CHAT_FIXTURE);
+        let openai_p = OpenAiProvider::with_config(
+            both,
+            OpenAiConfig {
+                base_url: format!("http://{openai_addr}/v1"),
+                api_mode: OpenAiApiMode::ChatCompletions,
+                ..OpenAiConfig::default()
+            },
+        );
+        let _: Vec<_> = openai_p
+            .start(TaskRequest {
+                prompt: "hi".into(),
+                model: "gpt-5.2".into(),
+                history: Vec::new(),
+            })
+            .events
+            .iter()
+            .collect();
+        let openai_req = openai_srv.join().unwrap();
+        assert!(
+            openai_req.contains("authorization: bearer sk-openai-shared-1111"),
+            "{openai_req}"
+        );
+        assert!(
+            !openai_req.contains("xai-shared-secret-2222"),
+            "xAI key leaked to OpenAI: {openai_req}"
+        );
+
+        // 4. Stream parser fallback errors carry the provider's label.
+        let mut p = OpenAiStreamParser::with_label(OpenAiApiMode::ChatCompletions, "Grok API");
+        assert_eq!(
+            p.feed("", r#"{"error":{}}"#),
+            vec![ProviderEvent::Failed {
+                error: "Grok API error".into()
+            }]
+        );
+        // Cached input is counted once: 20 prompt tokens, 4 of them cached.
+        let line = r#"{"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":8,"prompt_tokens_details":{"cached_tokens":4}}}"#;
+        for (grok, input) in [(true, 16), (false, 20)] {
+            let mut p = OpenAiStreamParser::with_label(OpenAiApiMode::ChatCompletions, "x")
+                .uncached_input(grok);
+            assert!(p.feed("message", line).iter().any(
+                |e| matches!(e, ProviderEvent::Usage(u) if u.input_tokens == input && u.cache_read_tokens == 4)
+            ));
+        }
+        let mut p2 = OpenAiStreamParser::with_label(OpenAiApiMode::ChatCompletions, "Grok API");
+        assert_eq!(
+            p2.finish(),
+            vec![ProviderEvent::Failed {
+                error: "Grok API stream closed before completing.".into()
+            }]
         );
     }
 }

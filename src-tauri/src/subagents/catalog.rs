@@ -15,7 +15,7 @@ use crate::providers::antigravity::ModelFamily;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubagentModel {
     /// `claude:<alias or full id>`, `agy:<family>`, `codex:<model>`, `local:<source>:<model>`,
-    /// `api:anthropic:<model>` or `api:openai:<model>`.
+    /// `api:anthropic:<model>`, `api:openai:<model>` or `api:xai:<model>`.
     pub key: String,
     pub label: String,
     pub provider: String,
@@ -36,7 +36,14 @@ pub struct Installed {
 }
 
 /// The groups, one per place models come from.
-pub const GROUPS: [&str; 5] = ["Claude Code", "Antigravity", "Codex", "Local", "Paid API"];
+pub const GROUPS: [&str; 6] = [
+    "Claude Code",
+    "Antigravity",
+    "Codex",
+    "Grok",
+    "Local",
+    "Paid API",
+];
 
 /// Every model this PC can run, by group (`GROUPS`), the groups read side by side.
 /// Lists that fail to load (a CLI not installed) are left out.
@@ -112,13 +119,25 @@ pub fn group(
                     .collect();
             }
         }
+        "Grok" => {
+            if let Ok(families) = runs::grok_models(roots, chat_runs, false) {
+                let pays = match crate::providers::grok::billing() {
+                    crate::usage::BillingKind::ApiBilled => "Grok API key, per token",
+                    _ => "Grok plan",
+                };
+                out = families
+                    .iter()
+                    .map(|f| family(format!("grok:{}", f.id), &f.label, "grok", group, pays))
+                    .collect();
+            }
+        }
         "Local" => {
             // Naming one local source keeps the paid APIs' lists from being fetched.
             let sources = runs::current_local_sources(roots, Some("ollama"));
             let installed = installed();
             for s in sources
                 .iter()
-                .filter(|s| !matches!(s.id.as_str(), "anthropic" | "openai"))
+                .filter(|s| !matches!(s.id.as_str(), "anthropic" | "openai" | "xai"))
             {
                 let on_disk = match s.id.as_str() {
                     "strata" => installed.strata.as_slice(),
@@ -131,7 +150,7 @@ pub fn group(
         "Paid API" => {
             for s in runs::current_local_sources(roots, None)
                 .iter()
-                .filter(|s| matches!(s.id.as_str(), "anthropic" | "openai"))
+                .filter(|s| matches!(s.id.as_str(), "anthropic" | "openai" | "xai"))
             {
                 out.extend(source_models(s));
             }
@@ -183,12 +202,15 @@ fn claude_models() -> Vec<SubagentModel> {
 }
 
 /// One Local · API source's models. Subagents need tools, so they run on the Claude Code
-/// engine; a source that can't (OpenAI API) is listed with the reason.
+/// engine; a source that can't (OpenAI API, Grok API) is listed with the reason.
 fn source_models(s: &LocalSource) -> Vec<SubagentModel> {
-    let paid = matches!(s.id.as_str(), "anthropic" | "openai");
+    let paid = matches!(s.id.as_str(), "anthropic" | "openai" | "xai");
     let unavailable = (!s.engines.contains(&Engine::ClaudeCode)).then(|| {
         if s.id == "openai" {
             "OpenAI API models can't use tools in the hub yet, so they can't work as subagents."
+                .to_string()
+        } else if s.id == "xai" {
+            "Grok API models can't use tools in the hub yet, so they can't work as subagents."
                 .to_string()
         } else {
             s.tools_note
@@ -300,6 +322,10 @@ mod tests {
     fn a_source_without_tools_says_why_it_cant_help() {
         let openai = source_models(&source("openai", vec![Engine::Plain]));
         assert!(openai[0].unavailable.is_some());
+        let xai = source_models(&source("xai", vec![Engine::Plain]));
+        assert_eq!(xai[0].key, "api:xai:m1");
+        assert_eq!(xai[0].group, "Paid API");
+        assert!(xai[0].unavailable.as_deref().unwrap().contains("Grok API"));
         assert!(
             claude_models()
                 .iter()

@@ -24,6 +24,7 @@ pub fn archive_key(tool: Tool, id: &str) -> String {
         Tool::ClaudeCode => "claudeCode",
         Tool::Antigravity => "antigravity",
         Tool::Codex => "codex",
+        Tool::Grok => "grok",
         Tool::Hub => "hub",
         Tool::ClaudeAi => "claudeAi",
     };

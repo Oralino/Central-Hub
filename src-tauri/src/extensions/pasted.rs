@@ -206,6 +206,7 @@ fn tool_of(program: &str) -> Option<Tool> {
         "claude" | "/plugin" => Some(Tool::ClaudeCode),
         "codex" => Some(Tool::Codex),
         "agy" => Some(Tool::Antigravity),
+        "grok" => Some(Tool::Grok),
         _ => None,
     }
 }
@@ -218,6 +219,12 @@ fn plugin(words: &[String]) -> Option<Result<Found, String>> {
     } else {
         words[1..].strip_prefix(&["plugin".to_string()])?
     };
+    if tool == Tool::Grok {
+        return Some(Err(
+            "Central doesn't install Grok plugins. Run that command in a terminal, or use /plugins in Grok."
+                .into(),
+        ));
+    }
     let target = match rest {
         [verb, target] if matches!(verb.as_str(), "install" | "add" | "i") => target,
         _ => {
@@ -443,7 +450,7 @@ fn build(raw: Raw) -> Result<Found, String> {
     };
     let headers = pairs(raw.headers, true)?;
     let env = pairs(raw.env, false)?;
-    let everywhere = vec![Tool::ClaudeCode, Tool::Codex, Tool::Antigravity];
+    let everywhere = vec![Tool::ClaudeCode, Tool::Codex, Tool::Antigravity, Tool::Grok];
     let (option, guess) = if let Some(url) = raw.url {
         let host = url
             .split_once("://")
@@ -592,6 +599,7 @@ mod tests {
             "claude mcp add --transport http linear https://mcp.linear.app/mcp",
             "$ claude mcp add --scope user --transport=http linear https://mcp.linear.app/mcp",
             "codex mcp add linear --url https://mcp.linear.app/mcp",
+            "grok mcp add --transport http linear https://mcp.linear.app/mcp",
             "agy mcp add linear \\\n  https://mcp.linear.app/mcp",
             r#"claude mcp add-json -s user linear '{"type":"http","url":"https://mcp.linear.app/mcp"}'"#,
             r#"claude mcp add-json linear '{"type":"http","url":"https://mcp.linear.app/mcp"}'"#,
@@ -659,6 +667,11 @@ mod tests {
         );
         assert!(read("claude plugin install --x").is_err());
         assert!(read("claude plugin marketplace add a/b").is_err());
+        assert!(
+            read("grok plugin install deploy-tools")
+                .unwrap_err()
+                .contains("/plugins")
+        );
     }
 
     #[test]

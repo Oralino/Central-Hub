@@ -11,9 +11,31 @@ const TOOL_LABELS: Record<ToolId, string> = {
   claude: "Claude Code",
   codex: "Codex CLI",
   antigravity: "Antigravity",
+  grok: "Grok",
   ollama: "Ollama",
   strata: "Strata",
 };
+
+/** Asks for a program file; null when cancelled. Used here and by the Grok row in Providers. */
+export async function pickProgram(): Promise<string | null> {
+  if ("__TAURI_INTERNALS__" in window) {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const selected = await open({
+      multiple: false,
+      directory: false,
+      filters: [{ name: "Programs", extensions: ["exe", "cmd"] }],
+    });
+    return typeof selected === "string" ? selected : null;
+  }
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".exe,.cmd";
+  return new Promise((resolve) => {
+    input.addEventListener("change", () => resolve(input.files?.[0]?.name ?? null));
+    input.addEventListener("cancel", () => resolve(null));
+    input.click();
+  });
+}
 
 export function ToolsSection({
   autoUpdate,
@@ -151,25 +173,7 @@ export function ToolsSection({
   const locate = async (id: ToolId) => {
     setError(null);
     try {
-      let path: string | null = null;
-      if ("__TAURI_INTERNALS__" in window) {
-        const { open } = await import("@tauri-apps/plugin-dialog");
-        const selected = await open({
-          multiple: false,
-          directory: false,
-          filters: [{ name: "Programs", extensions: ["exe", "cmd"] }],
-        });
-        path = typeof selected === "string" ? selected : null;
-      } else {
-        const input = document.createElement("input");
-        input.type = "file";
-        input.accept = ".exe,.cmd";
-        path = await new Promise((resolve) => {
-          input.addEventListener("change", () => resolve(input.files?.[0]?.name ?? null));
-          input.addEventListener("cancel", () => resolve(null));
-          input.click();
-        });
-      }
+      const path = await pickProgram();
       if (path) {
         await api.toolSetPath(id, path);
         await refresh();

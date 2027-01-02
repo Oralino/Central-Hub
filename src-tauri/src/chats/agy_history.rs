@@ -170,7 +170,7 @@ pub fn step_message(kind: i64, payload: &[u8]) -> Option<Message> {
     // A question asked with `ask_question` (T-121) reads back as the ` ```question ` block the
     // chat draws as a card, as it showed during the reply, instead of a tool line.
     // What Central told the agent after a denied step (T-140) isn't the owner's message.
-    if role == Role::User && text.starts_with(crate::providers::antigravity_acp::DENIED_NOTE) {
+    if role == Role::User && text.starts_with(crate::providers::acp::DENIED_NOTE) {
         return None;
     }
     let args = || {
@@ -274,7 +274,7 @@ fn field(buf: &[u8], want: u32) -> Option<&[u8]> {
 }
 
 /// Reads a base-128 varint at `*i` and moves past it.
-fn varint(buf: &[u8], i: &mut usize) -> Option<u64> {
+pub(super) fn varint(buf: &[u8], i: &mut usize) -> Option<u64> {
     let mut value = 0u64;
     for shift in (0..64).step_by(7) {
         let byte = *buf.get(*i)?;
@@ -304,7 +304,7 @@ mod send_time_tests {
     /// What Central tells the agent after a denied step isn't shown as the owner's words (T-140).
     #[test]
     fn a_denial_note_is_left_out() {
-        let note = format!("{}No.", crate::providers::antigravity_acp::DENIED_NOTE);
+        let note = format!("{}No.", crate::providers::acp::DENIED_NOTE);
         let mut payload = vec![0x9a, 0x01, note.len() as u8 + 2, 0x12, note.len() as u8];
         payload.extend(note.as_bytes());
         assert!(step_message(USER_INPUT, &payload).is_none());

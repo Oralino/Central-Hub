@@ -10,12 +10,13 @@
 //! history uses (`~/.gemini/antigravity-cli/conversations/<id>.db`); `session/resume` reopens
 //! print-mode conversations too, but takes the default model, so a reply sets the model again.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+use super::acp::{STEER_PREFIX, SteerState, request, write, write_line};
 use super::process::CliCommand;
 use super::{PermissionMode, ProviderEvent, Subagent, Usage, now_ms, shorten, tool_detail};
 
@@ -23,9 +24,6 @@ const INITIALIZE: u64 = 1;
 const OPEN: u64 = 2;
 /// The owner's prompt; the handshake requests take the ids between `OPEN` and this.
 const PROMPT: u64 = 100;
-/// Prefix of a steer's request id: `hub-steer-<uuid>`, the uuid being the id the chat shows.
-const STEER_PREFIX: &str = "hub-steer-";
-
 /// What the run opens: a new conversation, or the conversation with this id.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Open {
@@ -58,11 +56,6 @@ pub fn command(program: PathBuf, cwd: PathBuf, mode: PermissionMode) -> CliComma
     }
 }
 
-/// One JSON-RPC request line (no newline).
-fn request(id: impl Into<Value>, method: &str, params: Value) -> String {
-    json!({ "jsonrpc": "2.0", "id": id.into(), "method": method, "params": params }).to_string()
-}
-
 /// The model a conversation last ran on, from the newest `executor_metadata` row of its
 /// `.db` (field path 10 > 1 > 28, found by probe). `session/resume` doesn't restore it, so a
 /// reply sets it again. None when the file or field isn't there. Called by `chats::runs`.
@@ -81,118 +74,6 @@ pub fn last_model(db: &Path) -> Option<String> {
         .ok()?;
     crate::chats::agy_history::string_at(&row, &[10, 1, 28])
         .filter(|m| !m.is_empty() && m.len() < 80 && m.bytes().all(|b| b.is_ascii_graphic()))
-}
-
-// ---- steering (T-110)
-
-/// Steers sent into one session's running reply that the parser hasn't settled yet. Shared
-/// by the run's parser and `steer`, which `chats::runs::ChatRuns::steer` calls.
-#[derive(Default)]
-struct SteerState {
-    /// Steer ids (the uuids the chat shows) not yet taken by Antigravity.
-    unread: Vec<String>,
-    /// Steer prompts written whose response hasn't come back.
-    outstanding: usize,
-    /// The reply has ended: nothing more can be steered into it.
-    closed: bool,
-    /// The owner's prompt is on the process's input, so a steer goes in after it. Set by the
-    /// parser on the first line it reads after writing the prompt: the process layer writes a
-    /// parser's lines before reading the next one, so the prompt is in the pipe by then.
-    prompt_sent: bool,
-    /// Permission requests waiting for the owner. Antigravity takes no message meanwhile.
-    asking: usize,
-    /// A message to write once the running turn has ended (`deny`); counted in `outstanding`.
-    after_turn: Option<String>,
-}
-
-/// Starts the message that tells the agent its step was denied. Central wrote it, not the owner,
-/// so `chats::agy_history` leaves it out of the chat.
-pub const DENIED_NOTE: &str = "[Central] ";
-
-type Registry = HashMap<String, Arc<Mutex<SteerState>>>;
-static STEERS: Mutex<Option<Registry>> = Mutex::new(None);
-
-fn steers_of(session_id: &str) -> Option<Arc<Mutex<SteerState>>> {
-    STEERS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()?
-        .get(session_id)
-        .cloned()
-}
-
-/// Sends the owner's message into the running reply of `session_id` as a second
-/// `session/prompt`: Antigravity ends the running prompt and goes on under the new one
-/// (probe, 2026-12-14). `write` writes the line to the run's input. Fails when no reply of
-/// that session is running here, it has ended, or the write fails; the chat then queues the
-/// message. Returns whether the line went out. Called by `chats::runs::ChatRuns::steer`.
-pub fn steer(
-    session_id: &str,
-    id: &str,
-    text: &str,
-    write: impl FnOnce(&str) -> std::io::Result<()>,
-) -> bool {
-    let Some(state) = steers_of(session_id) else {
-        return false;
-    };
-    // Held across the write, so the parser can't end the reply between the count and the line.
-    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-    if s.closed || !s.prompt_sent || s.asking > 0 {
-        return false;
-    }
-    let line = request(
-        format!("{STEER_PREFIX}{id}"),
-        "session/prompt",
-        json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] }),
-    );
-    if write(&line).is_err() {
-        return false;
-    }
-    s.outstanding += 1;
-    s.unread.push(id.to_string());
-    true
-}
-
-/// Counts a permission request of `session_id` that starts or stops waiting for the owner, so
-/// `steer` leaves the owner's message for the chat to queue. Called by `approvals::acp`.
-pub fn set_asking(session_id: &str, on: bool) {
-    if let Some(state) = steers_of(session_id) {
-        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-        s.asking = if on {
-            s.asking + 1
-        } else {
-            s.asking.saturating_sub(1)
-        };
-    }
-}
-
-/// Denies a step (`refuse` writes that answer) and tells the agent why (T-140). Antigravity ends
-/// its turn on a denial without a word (probe, 2026-12-23), so `message` goes out as the next
-/// prompt when that turn returns, and the reply goes on. Called by `approvals::acp`.
-pub fn deny(
-    session_id: &str,
-    message: &str,
-    refuse: impl FnOnce() -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let Some(state) = steers_of(session_id) else {
-        return refuse();
-    };
-    // Held across the write, so the turn can't return before the message is in place.
-    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-    refuse()?;
-    // A second step denied in the same turn adds nothing: one message is enough.
-    if !s.closed && s.after_turn.is_none() {
-        s.after_turn = Some(request(
-            format!("{STEER_PREFIX}denied-{}", now_ms()),
-            "session/prompt",
-            json!({
-                "sessionId": session_id,
-                "prompt": [{ "type": "text", "text": format!("{DENIED_NOTE}{message}") }]
-            }),
-        ));
-        s.outstanding += 1;
-    }
-    Ok(())
 }
 
 // ---- the parser
@@ -677,13 +558,7 @@ impl Parser {
         if self.session.is_empty() {
             return self.fail("Antigravity didn't open a conversation.".into());
         }
-        let state = Arc::new(Mutex::new(SteerState::default()));
-        STEERS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_or_insert_with(HashMap::new)
-            .insert(self.session.clone(), Arc::clone(&state));
-        self.steers = Some(state);
+        self.steers = Some(super::acp::open_steers(&self.session));
         let sid = self.session.clone();
         let mut next = 3;
         if let Some(model) = &self.model {
@@ -838,15 +713,7 @@ impl Parser {
     /// No more steers into this session's reply.
     fn close(&mut self) {
         if let Some(state) = &self.steers {
-            state.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
-        }
-        if !self.session.is_empty()
-            && let Some(map) = STEERS.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
-            && map
-                .get(&self.session)
-                .is_some_and(|s| self.steers.as_ref().is_some_and(|m| Arc::ptr_eq(s, m)))
-        {
-            map.remove(&self.session);
+            super::acp::close_steers(&self.session, state);
         }
     }
 
@@ -989,16 +856,9 @@ impl Drop for Parser {
     }
 }
 
-fn write(v: Value) -> ProviderEvent {
-    write_line(v.to_string())
-}
-
-fn write_line(line: String) -> ProviderEvent {
-    ProviderEvent::Write { line }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::acp::{deny, set_asking, steer};
     use super::*;
 
     /// The lines the parser asked to write, as JSON.

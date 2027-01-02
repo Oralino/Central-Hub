@@ -21,6 +21,9 @@ export function providerBar(raw: string): string {
       return "bg-provider-antigravity";
     case "ollama":
       return "bg-provider-ollama";
+    case "grok":
+    case "grokApi":
+      return "bg-provider-grok";
     case "strata":
       return "bg-provider-strata";
     case "freellm":

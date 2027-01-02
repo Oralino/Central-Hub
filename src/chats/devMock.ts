@@ -94,6 +94,7 @@ const index: ChatIndex = {
           ),
         },
         { tool: "antigravity", chats: chats("antigravity", hub, ["Plan the job runner", "Antigravity CLI spike"], 2) },
+        { tool: "grok", chats: chats("grok", hub, ["Add CSV export"], 3) },
         { tool: "hub", chats: chats("hub", hub, ["Explain the run map"], 40) },
       ],
     },
@@ -120,6 +121,7 @@ const index: ChatIndex = {
     { tool: "claudeCode", installed: true, chats: 19 },
     { tool: "antigravity", installed: true, chats: 3 },
     { tool: "codex", installed: false, chats: 0 },
+    { tool: "grok", installed: true, chats: 1 },
   ],
   warnings: [],
   via: { "claudeCode-0": "qwen38-27b-64k via Ollama", "hub-40": "qwen38-27b-64k via Ollama" },
@@ -223,11 +225,13 @@ export const unarchiveChat = (tool: ChatTool, id: string): Promise<ArchiveResult
 
 export const previewDeleteChat = (tool: ChatTool, id: string): Promise<DeletePreview> => {
   const found = allMockChats().find((c) => c.tool === tool && c.id === id);
-  const canDelete = tool === "hub" || tool === "claudeCode" || tool === "antigravity" || tool === "codex";
+  const canDelete =
+    tool === "hub" || tool === "claudeCode" || tool === "antigravity" || tool === "codex" || tool === "grok";
   const mockFiles: Record<string, string> = {
     hub: `C:\\Users\\demo\\AppData\\Roaming\\Central Hub\\hub-chats\\${id}.json`,
     claudeCode: `C:\\Users\\demo\\.claude\\projects\\C--Documents-Script-Central-Hub\\${id}.jsonl`,
     antigravity: `C:\\Users\\demo\\.gemini\\antigravity-cli\\conversations\\${id}.db`,
+    grok: `C:\\Users\\demo\\.grok\\sessions\\${id}`,
     codex: `C:\\Users\\demo\\.codex\\sessions\\2026\\12\\15\\rollout-2026-12-15T10-00-00-${id}.jsonl`,
   };
   return pause({
@@ -721,6 +725,7 @@ function targetLabel(target: SwitchTarget): string {
       freellm: "Central API",
       anthropic: "Anthropic API",
       openai: "OpenAI API",
+      xai: "Grok API",
     };
     return `${target.model} (${names[target.source]})`;
   }
@@ -862,6 +867,7 @@ export const switchChatModel = (
           freellm: "Central API",
           anthropic: "Anthropic API",
           openai: "OpenAI API",
+          xai: "Grok API",
         }[target.source]
       }`
     : null;
@@ -980,6 +986,11 @@ export const listModels = (): Promise<ModelCatalog> =>
         { id: "gpt-5.6-luna", label: "GPT-5.6-Luna", efforts: ["low", "medium", "high", "xhigh", "max"] },
       ],
       codexError: null,
+      grok: [
+        { id: "grok-4.7", label: "Grok 4.7", efforts: ["low", "medium", "high", "xhigh"] },
+        { id: "grok-4.6", label: "Grok 4.6", efforts: ["low", "medium", "high", "xhigh"] },
+      ],
+      grokError: null,
       local: [
         {
           id: "ollama",
@@ -1040,6 +1051,15 @@ export const listModels = (): Promise<ModelCatalog> =>
           note: "No key saved. Add one in Settings > Providers.",
           engines: ["plain"],
           toolsNote: "Claude Code can't use OpenAI's API.",
+        },
+        {
+          id: "xai",
+          label: "Grok API",
+          hint: "per token",
+          models: [],
+          note: "No key saved. Add one in Settings > Providers.",
+          engines: ["plain"],
+          toolsNote: null,
         },
       ],
     },

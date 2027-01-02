@@ -100,8 +100,8 @@ You need Windows 10 or 11 (64-bit) and at least one agent, API key or local mode
 
 | Type | Providers |
 |---|---|
-| **Agents you log in to** | Claude Code, Codex, Antigravity |
-| **APIs** | Anthropic, OpenAI, your own FreeLLMAPI as "Central API" |
+| **Agents you log in to** | Claude Code, Codex, Grok, Antigravity |
+| **APIs** | Anthropic, OpenAI, Grok API, your own FreeLLMAPI as "Central API" |
 | **Local models** | Ollama, Strata |
 
 A build job can be led by Claude Code, Antigravity, or an API or local model. Codex can write and review in one, but not lead it, and the OpenAI API can't be a worker yet. API keys are kept in Windows Credential Manager, never in files or logs.

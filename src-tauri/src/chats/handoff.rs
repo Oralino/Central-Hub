@@ -346,6 +346,13 @@ pub fn context_window_tokens(
     match source {
         Some("anthropic") => 200_000,
         Some("openai") => 200_000,
+        Some("xai") => {
+            if lower.starts_with("grok-4.3") {
+                1_000_000
+            } else {
+                500_000
+            }
+        }
         Some("freellm") => {
             if lower.contains("claude") {
                 200_000
@@ -375,6 +382,7 @@ pub fn context_window_tokens(
             // reports (`ChatRuns::context_windows`), never this.
             Tool::ClaudeCode => 200_000,
             Tool::Codex => 200_000,
+            Tool::Grok => 256_000,
             Tool::Antigravity => {
                 if lower.starts_with("claude-") {
                     200_000
@@ -1228,6 +1236,13 @@ pub(crate) fn build_initial_segment(
             }
         }
         Tool::Antigravity => (String::new(), "Antigravity".into(), None, None),
+        // Grok's saved model id is also its label.
+        Tool::Grok => (
+            claude_raw_model.unwrap_or_default().to_string(),
+            claude_raw_model.unwrap_or("Grok").to_string(),
+            None,
+            None,
+        ),
         // Codex's own model id (from the session's last turn) is also its label.
         Tool::Codex => (
             claude_raw_model.unwrap_or_default().to_string(),
@@ -1736,6 +1751,26 @@ mod tests {
         assert_eq!(
             context_window_tokens(Tool::Hub, Some("strata"), "unknown", None),
             32_000
+        );
+        assert_eq!(
+            context_window_tokens(Tool::Hub, Some("xai"), "grok-4.7", None),
+            500_000
+        );
+        assert_eq!(
+            context_window_tokens(Tool::Hub, Some("xai"), "grok-4.6", None),
+            500_000
+        );
+        assert_eq!(
+            context_window_tokens(Tool::Hub, Some("xai"), "grok-4.5", None),
+            500_000
+        );
+        assert_eq!(
+            context_window_tokens(Tool::Hub, Some("xai"), "grok-4.3", None),
+            1_000_000
+        );
+        assert_eq!(
+            context_window_tokens(Tool::Hub, Some("xai"), "grok-5-beta", None),
+            500_000
         );
     }
 

@@ -314,6 +314,333 @@ fn an_online_server_is_written_the_way_each_tool_reads_it() {
     add(Tool::Codex, false).unwrap();
 }
 
+/// Helper: marks Grok as installed in the temp fixture home by creating `.grok/bin/grok.exe`.
+fn install_grok(home: &Path) {
+    let exe = home.join(".grok/bin/grok.exe");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(exe, b"").unwrap();
+}
+
+/// Grok list, add, turn off/on, remove, backup, comments, secret masking and Claude name clash (T-230).
+#[test]
+fn grok_mcp_servers_list_add_toggle_remove_and_keep_comments_and_backups() {
+    let e = env();
+    // Before grok.exe exists, Grok is reported as not installed.
+    let inv = e.state.list();
+    let grok_status = inv.tools.iter().find(|t| t.tool == Tool::Grok).unwrap();
+    assert!(!grok_status.installed);
+
+    install_grok(&e.home);
+    let path = e.home.join(".grok/config.toml");
+    let before = "# my grok config\n[models]\ndefault = \"grok-4.5\"\n\n# keep this note\n[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"-y\", \"docs\"]\n\n[mcp_servers.docs.env]\nTOKEN = \"fake-secret-env\"\n";
+    std::fs::write(&path, before).unwrap();
+
+    // List finds Grok's MCP server, notes Claude Code servers loaded by Grok, and hides secrets.
+    let inv = e.state.list();
+    assert!(
+        inv.tools
+            .iter()
+            .any(|t| t.tool == Tool::Grok && t.installed)
+    );
+    let docs = inv
+        .extensions
+        .iter()
+        .find(|x| x.id == "grok:mcp:docs")
+        .unwrap();
+    assert!(docs.enabled && docs.can_toggle && docs.can_remove && !docs.can_edit && docs.shareable);
+    assert_eq!(
+        docs.provides,
+        vec!["Command: npx", "2 arguments", "1 environment variable"]
+    );
+    let cc_active = inv
+        .extensions
+        .iter()
+        .find(|x| x.id == "claudeCode:mcp:3daistudio")
+        .unwrap();
+    assert!(
+        cc_active
+            .provides
+            .iter()
+            .any(|p| p == super::scan::GROK_FROM_CLAUDE),
+        "{:?}",
+        cc_active.provides
+    );
+    let cc_parked = inv
+        .extensions
+        .iter()
+        .find(|x| x.id == "claudeCode:mcp:old-tool")
+        .unwrap();
+    assert!(
+        !cc_parked
+            .provides
+            .iter()
+            .any(|p| p == super::scan::GROK_FROM_CLAUDE)
+    );
+    assert_no_secrets(&serde_json::to_string(&inv).unwrap());
+    assert!(writer::mcp_form(&e.state.roots, "grok:mcp:docs").is_err());
+
+    // Name clash with an active server loaded from ~/.claude.json is refused; parked one is allowed.
+    let clash = Change::AddMcp {
+        tool: Tool::Grok,
+        spec: spec(
+            "3daistudio",
+            "npx",
+            vec![ArgInput::Set("-y".into())],
+            vec![],
+        ),
+    };
+    let err = e.state.plan(&clash).unwrap_err();
+    assert!(
+        err.contains("Claude Code") && err.contains("3daistudio"),
+        "{err}"
+    );
+
+    // Add an HTTP server: uses `headers` (not `http_headers`), preserves comments, makes a backup, masks secrets.
+    let add_http = Change::AddMcp {
+        tool: Tool::Grok,
+        spec: McpSpec {
+            name: "remote-api".into(),
+            transport: Transport::Http,
+            sse: false,
+            command: None,
+            args: vec![],
+            url: Some("https://mcp.example.dev/mcp?token=fake-secret-url".into()),
+            url_keep: false,
+            env: vec![],
+            headers: vec![SecretInput {
+                key: "Authorization".into(),
+                value: Some("Bearer fake-secret-header".into()),
+            }],
+        },
+    };
+    let plan = e.state.plan(&add_http).unwrap();
+    assert_no_secrets(&format!("{plan:?}"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    let added = e.state.apply(&plan.plan_id).unwrap();
+    assert_eq!(added.backups.len(), 1);
+    let after_add = std::fs::read_to_string(&path).unwrap();
+    assert!(after_add.starts_with(before));
+    assert!(after_add.contains("[mcp_servers.remote-api.headers]"));
+    assert!(!after_add.contains("http_headers"));
+    assert!(after_add.contains("Bearer fake-secret-header"));
+
+    // Turn off and turn back on: comments and unrelated settings survive, no secrets in diff.
+    let off = e
+        .state
+        .plan(&Change::SetEnabled {
+            id: "grok:mcp:docs".into(),
+            enabled: false,
+        })
+        .unwrap();
+    assert_no_secrets(&format!("{off:?}"));
+    e.state.apply(&off.plan_id).unwrap();
+    assert!(
+        !e.state
+            .list()
+            .extensions
+            .into_iter()
+            .find(|x| x.id == "grok:mcp:docs")
+            .unwrap()
+            .enabled
+    );
+    let on = e
+        .state
+        .plan(&Change::SetEnabled {
+            id: "grok:mcp:docs".into(),
+            enabled: true,
+        })
+        .unwrap();
+    e.state.apply(&on.plan_id).unwrap();
+    assert!(
+        e.state
+            .list()
+            .extensions
+            .into_iter()
+            .find(|x| x.id == "grok:mcp:docs")
+            .unwrap()
+            .enabled
+    );
+
+    // Remove drops the server and its subtable, keeps comments & other servers, makes a backup, and can Undo.
+    let before_rm = std::fs::read_to_string(&path).unwrap();
+    let rm = e
+        .state
+        .plan(&Change::RemoveMcp {
+            id: "grok:mcp:remote-api".into(),
+        })
+        .unwrap();
+    assert_no_secrets(&format!("{rm:?}"));
+    let removed = e.state.apply(&rm.plan_id).unwrap();
+    assert_eq!(removed.backups.len(), 1);
+    let after_rm = std::fs::read_to_string(&path).unwrap();
+    assert!(after_rm.contains("# my grok config") && after_rm.contains("# keep this note"));
+    assert!(after_rm.contains("default = \"grok-4.5\"") && after_rm.contains("[mcp_servers.docs]"));
+    assert!(!after_rm.contains("remote-api") && !after_rm.contains("fake-secret-header"));
+    let backups: Vec<_> = std::fs::read_dir(e.state.backups_dir().join("grok"))
+        .unwrap()
+        .collect();
+    assert!(backups.len() >= 3);
+
+    // Undo restores the exact bytes before removal.
+    let undo = e
+        .state
+        .plan(&Change::Undo {
+            change_id: removed.change_id,
+        })
+        .unwrap();
+    assert_no_secrets(&format!("{undo:?}"));
+    e.state.apply(&undo.plan_id).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before_rm);
+
+    // Grok plugins are unsupported with a clear /plugins message.
+    assert!(
+        e.state
+            .plan(&Change::InstallPlugin {
+                tool: Tool::Grok,
+                target: "deploy-tools".into(),
+            })
+            .unwrap_err()
+            .contains("/plugins")
+    );
+}
+
+/// Grok skills list read-only from Grok/.agents/.cursor/paths/bundled and skip ~/.claude/ (T-230).
+#[test]
+fn grok_skills_are_read_only_and_exclude_claude_folders() {
+    let e = env();
+    install_grok(&e.home);
+    let put = |rel: &str, body: &str| {
+        let p = e.home.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    put(
+        ".grok/config.toml",
+        "[compat.claude]\nmcps = false\n\n[skills]\npaths = [\"~/team-skills\"]\nignore = [\"~/team-skills/wip\"]\ndisabled = [\"agent-helper\"]\n",
+    );
+    put(
+        ".grok/skills/nested/deploy/SKILL.md",
+        "---\nname: deploy\ndescription: Deploy the app.\n---\n",
+    );
+    put(
+        ".grok/commands/quick.md",
+        "---\ndescription: Quick slash command.\n---\n",
+    );
+    put(
+        ".agents/skills/agent-helper/SKILL.md",
+        "---\nname: agent-helper\ndescription: Shared agents skill.\n---\n",
+    );
+    put(
+        ".cursor/skills/cursor-one/SKILL.md",
+        "---\nname: cursor-one\ndescription: From Cursor.\n---\n",
+    );
+    put(
+        ".cursor/skills/shell/SKILL.md",
+        "---\nname: shell\ndescription: Cursor default.\n---\n",
+    );
+    put(
+        "team-skills/extra/SKILL.md",
+        "---\nname: extra\ndescription: Team skill.\n---\n",
+    );
+    put(
+        "team-skills/wip/SKILL.md",
+        "---\nname: wip\ndescription: Ignored.\n---\n",
+    );
+    put(
+        ".grok/bundled/skills/bundled-one/SKILL.md",
+        "---\nname: bundled-one\ndescription: Bundled.\n---\n",
+    );
+
+    let inv = e.state.list();
+    let grok_skills: Vec<_> = inv
+        .extensions
+        .iter()
+        .filter(|x| x.tool == Tool::Grok && x.kind == Kind::Skill)
+        .collect();
+    let names: Vec<&str> = grok_skills.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "agent-helper",
+            "bundled-one",
+            "cursor-one",
+            "deploy",
+            "extra",
+            "quick"
+        ]
+    );
+    // Claude's own skill (`developing-with-streamlit`) is not duplicated under Grok.
+    assert!(!names.contains(&"developing-with-streamlit"));
+    // Cursor's default `shell` skill and ignored `wip` skill are excluded.
+    assert!(!names.contains(&"shell") && !names.contains(&"wip"));
+    for s in &grok_skills {
+        assert!(s.read_only && !s.can_toggle && !s.can_remove);
+    }
+    let disabled = grok_skills
+        .iter()
+        .find(|s| s.name == "agent-helper")
+        .unwrap();
+    assert!(!disabled.enabled);
+
+    // With `[compat.claude] mcps = false`, Claude Code servers aren't tagged as loaded by Grok
+    // and adding the same name to Grok is allowed.
+    let cc = inv
+        .extensions
+        .iter()
+        .find(|x| x.id == "claudeCode:mcp:3daistudio")
+        .unwrap();
+    assert!(
+        !cc.provides
+            .iter()
+            .any(|p| p == super::scan::GROK_FROM_CLAUDE)
+    );
+    assert!(
+        e.state
+            .plan(&Change::AddMcp {
+                tool: Tool::Grok,
+                spec: spec("3daistudio", "npx", vec![], vec![]),
+            })
+            .is_ok()
+    );
+}
+
+/// Grok servers can be shared with other tools' workers, and Claude servers aren't shared to Grok (T-230).
+#[test]
+fn grok_sharing_works_without_duplicating_claude_servers() {
+    let e = env();
+    install_grok(&e.home);
+    std::fs::write(
+        e.home.join(".grok/config.toml"),
+        "[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"-y\", \"docs\"]\n[mcp_servers.docs.env]\nTOKEN = \"fake-secret-env\"\n",
+    )
+    .unwrap();
+    e.state
+        .set_shared("grok:mcp:docs", &[Tool::ClaudeCode, Tool::Grok])
+        .unwrap();
+    let cfg = e.state.worker_mcp_config(Tool::ClaudeCode);
+    assert_eq!(cfg["mcpServers"]["docs"]["env"]["TOKEN"], "fake-secret-env");
+
+    // Antigravity server shared to Grok works.
+    e.state
+        .set_shared("antigravity:mcp:gateway", &[Tool::Grok])
+        .unwrap();
+    let grok_cfg = e.state.worker_mcp_config(Tool::Grok);
+    assert!(grok_cfg["mcpServers"]["gateway"].is_object());
+
+    // Claude Code server is not stored as shared to Grok (Grok loads ~/.claude.json itself).
+    e.state
+        .set_shared("claudeCode:mcp:3daistudio", &[Tool::Grok, Tool::Codex])
+        .unwrap();
+    let cc = e
+        .state
+        .list()
+        .extensions
+        .into_iter()
+        .find(|x| x.id == "claudeCode:mcp:3daistudio")
+        .unwrap();
+    assert_eq!(cc.shared_with, vec![Tool::Codex]);
+}
+
 // ---------- the edit form ----------
 
 #[test]

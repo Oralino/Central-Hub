@@ -1,7 +1,8 @@
 // The answer at the top of the Extensions tab (T-159): files the scan couldn't read, otherwise how many
 // extensions are on, with the ones that are off as links to their rows. Rendered by ExtensionsView.
 import type { Extension, Inventory } from "./api";
-import { byName, TOOL_LABEL } from "./list";
+import { byName } from "./list";
+import { formatToolList } from "./suggest";
 import { Answer, Button } from "../ui";
 
 /** Names listed before the rest is behind "and 4 more". */
@@ -24,7 +25,7 @@ export default function Verdict({
   const off = inv.extensions.filter((e) => !e.enabled && !tucked.has(e.id)).sort(byName);
   // Off along with their plugin, so the names add up to the count in the title.
   const inside = total - on - off.length;
-  const missing = inv.tools.filter((t) => !t.installed).map((t) => TOOL_LABEL[t.tool]);
+  const missing = inv.tools.filter((t) => !t.installed).map((t) => t.tool);
   const skipped = inv.warnings.length;
   const count = on === total ? `All ${total} extensions are on` : `${on} of ${total} extensions are on`;
   const title =
@@ -64,7 +65,7 @@ export default function Verdict({
               )}
               {missing.length > 0 && (
                 <span className="text-text-muted">
-                  {missing.join(" and ")} {missing.length > 1 ? "are" : "is"} not installed.
+                  {formatToolList(missing)} {missing.length > 1 ? "are" : "is"} not installed.
                 </span>
               )}
             </div>

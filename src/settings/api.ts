@@ -294,7 +294,7 @@ export interface ProviderStatus {
   models: string[];
 }
 
-export type ToolId = "claude" | "codex" | "antigravity" | "ollama" | "strata";
+export type ToolId = "claude" | "codex" | "antigravity" | "grok" | "ollama" | "strata";
 export type InstallRecipe = { kind: "command"; display: string } | { kind: "url"; url: string };
 export interface ToolSetupStatus {
   id: ToolId;
@@ -384,6 +384,8 @@ export async function themeBackgroundUrl(file: string): Promise<string> {
 export const listSystemFonts = () => invoke<string[]>("list_system_fonts");
 
 export const providerStatuses = () => invoke<ProviderStatus[]>("provider_statuses");
+/** Signs in to Grok in the browser; resolves when that finished, rejects with why it didn't. */
+export const signInGrok = () => invoke<void>("grok_sign_in");
 /** The FreeLLMAPI connected as Central API (T-205). */
 export interface CentralApiView {
   connection: { router: "freellmapi"; address: string } | null;

@@ -80,6 +80,9 @@ pub enum Loads {
     Codex,
     /// Antigravity: `AGENTS.md` and `GEMINI.md`.
     Antigravity,
+    /// Grok Build in agent mode: none of the project's files, only the ones in the home folder
+    /// (probe, T-230).
+    Grok,
     /// Claude Code or Codex with its own loading turned off (a subagent): the hub also sends the
     /// tool's own global file, which it would have followed.
     ClaudeOff,
@@ -101,6 +104,8 @@ impl Loads {
             Loads::Claude | Loads::ClaudeProject => &["CLAUDE.md"],
             Loads::Codex => &["AGENTS.md"],
             Loads::Antigravity => &["AGENTS.md", "GEMINI.md"],
+            // True only of its `own_globals`: `collect` sends the project's files.
+            Loads::Grok => &["AGENTS.md", "CLAUDE.md"],
             Loads::ClaudeOff | Loads::CodexOff | Loads::Nothing => &[],
         };
         path.file_name()
@@ -113,7 +118,7 @@ impl Loads {
         match self {
             Loads::Claude | Loads::ClaudeProject | Loads::ClaudeOff => "CLAUDE.md",
             Loads::Antigravity => "GEMINI.md",
-            Loads::Codex | Loads::CodexOff | Loads::Nothing => "AGENTS.md",
+            Loads::Codex | Loads::CodexOff | Loads::Grok | Loads::Nothing => "AGENTS.md",
         }
     }
 
@@ -128,6 +133,7 @@ impl Loads {
                 ".gemini/config/GEMINI.md",
                 ".gemini/config/AGENTS.md",
             ],
+            Loads::Grok => &[".grok/AGENTS.md", ".claude/CLAUDE.md"],
             Loads::ClaudeProject | Loads::Nothing => &[],
         }
     }
@@ -265,7 +271,7 @@ pub fn collect(
                             .unwrap_or_else(|_| name.to_string()),
                         root: root.clone(),
                         folder: Some(folder),
-                        native: loads.loads(&path),
+                        native: loads != Loads::Grok && loads.loads(&path),
                         path,
                     });
                 }
@@ -945,6 +951,7 @@ pub fn get_chat_rules(
         Tool::ClaudeCode => Loads::Claude,
         Tool::Codex => Loads::Codex,
         Tool::Antigravity => Loads::Antigravity,
+        Tool::Grok => Loads::Grok,
         // A plain chat gets no rules (T-194); a claude.ai chat is only read here, never answered
         // by the hub.
         Tool::Hub | Tool::ClaudeAi => return Ok(Vec::new()),

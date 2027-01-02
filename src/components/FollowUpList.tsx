@@ -9,6 +9,7 @@ export function FollowUpList({
   items,
   paused,
   canSteerNow,
+  steerAfterReply = false,
   onEdit,
   onRemove,
   onSteerNow,
@@ -17,6 +18,8 @@ export function FollowUpList({
   paused: FollowUps["paused"];
   /** A reply is running and this chat can take a message into it. */
   canSteerNow: boolean;
+  /** Grok answers a message sent into a reply after the current answer (T-230), so it isn't "steering". */
+  steerAfterReply?: boolean;
   onEdit: (item: FollowUp) => void;
   onRemove: (item: FollowUp) => void;
   onSteerNow: (item: FollowUp) => void;
@@ -59,7 +62,7 @@ export function FollowUpList({
               </Button>
               {canSteerNow && (
                 <Button variant="ghost" size="sm" icon="send" onClick={() => onSteerNow(item)}>
-                  Steer now
+                  {steerAfterReply ? "Send now" : "Steer now"}
                 </Button>
               )}
               <Button

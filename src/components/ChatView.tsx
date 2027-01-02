@@ -285,11 +285,14 @@ export default function ChatView({
     !chatWt?.removed
       ? suggestion.text
       : null;
-  // T-110: Claude Code, Antigravity (`agy acp`) and Codex (`codex app-server`) take a message
-  // into a running reply; every other tool queues. In a switched chat the reply runs on the
+  // T-110: Claude Code, Antigravity (`agy acp`), Codex (`codex app-server`) and Grok (`grok agent`)
+  // take a message into a running reply; every other tool queues. Grok answers it after the current
+  // answer (T-230), so its texts don't say the reply reads it on the way. In a switched chat the reply runs on the
   // active segment's tool.
   const steerTool = transcript?.tool ?? chat?.tool;
-  const canSteer = steerTool === "claudeCode" || steerTool === "antigravity" || steerTool === "codex";
+  const canSteer =
+    steerTool === "claudeCode" || steerTool === "antigravity" || steerTool === "codex" || steerTool === "grok";
+  const steerAfterReply = steerTool === "grok";
   // T-127: background tasks a finished Claude Code reply left running. The next message goes into
   // that same process (a steer), so they keep going; only a send that needs a new process (files,
   // a model change) would end them, and that asks first.
@@ -339,15 +342,19 @@ export default function ChatView({
   /** The models a tool offers, once the catalog is read. */
   const listedModels = (tool: ChatTool): ModelFamily[] | undefined => {
     const lists = newChat.catalog;
-    return tool === "claudeCode" ? lists?.claude : tool === "antigravity" ? lists?.antigravity : lists?.codex;
+    if (tool === "claudeCode") return lists?.claude;
+    if (tool === "antigravity") return lists?.antigravity;
+    return tool === "grok" ? lists?.grok : lists?.codex;
   };
   /** A model's name in the menu; undefined until the catalog is read, or for a model it doesn't list. */
   const listedName = (tool: ChatTool, model: string | null | undefined) =>
     model ? matchModel(listedModels(tool) ?? [], model)?.label : undefined;
   // Until the history is read, a chat just started shows what was picked, by its name in the menu
-  // (T-215). Codex's history names a model only by its id.
+  // (T-215). Codex's and Grok's histories name a model only by its id.
   const savedName =
-    (transcript?.tool === "codex" ? listedName("codex", transcript.model) : null) ?? transcript?.modelLabel;
+    (transcript?.tool === "codex" || transcript?.tool === "grok"
+      ? listedName(transcript.tool, transcript.model)
+      : null) ?? transcript?.modelLabel;
   const pendingName = chat && (listedName(chat.tool, chat.pendingModel) ?? chat.pendingModel);
   const activeModelLabel = chat ? (savedName ?? chat.via ?? (pendingName || TOOL_NAME[chat.tool])) : "";
   const activeEffort: Effort | null = chat ? (transcript?.effort ?? chat.pendingEffort ?? null) : null;
@@ -1290,7 +1297,9 @@ ${d}`
           ? (newChat.catalog?.claude[0]?.id ?? "sonnet")
           : activeTool === "codex"
             ? (newChat.catalog?.codex[0]?.id ?? "")
-            : "";
+            : activeTool === "grok"
+              ? (newChat.catalog?.grok[0]?.id ?? "")
+              : "";
     const model = activeModel || fallbackModel;
     if (!model) return false;
     const agyFam = activeTool === "antigravity" && !src ? matchModel(newChat.catalog?.antigravity ?? [], model) : null;
@@ -1641,7 +1650,9 @@ ${d}`
         ? inferredModelForQuota.toLowerCase().includes("claude") || inferredModelForQuota.toLowerCase().includes("gpt")
           ? "Claude / GPT"
           : "Gemini"
-        : null);
+        : chat?.tool === "grok"
+          ? "Grok"
+          : null);
   const fallback = calloutVisible ? pickBestFallback(quotas, newChat.catalog, fallbackPoolToExclude) : null;
 
   const handoffStatusText = !handoffInfo
@@ -1811,6 +1822,7 @@ ${d}`
               suggestions={chatSuggestions}
               onExtensionAdded={canAnswer ? stableExtensionAdded : undefined}
               toolName={toolName}
+              steerAfterReply={steerAfterReply}
               chatId={chat.id}
               runStartedAt={live.run?.startedAt ?? null}
               onViewHandoff={setViewHandoff}
@@ -1859,6 +1871,7 @@ ${d}`
                 return (key) => (placed.get(key) ?? []).map((s) => <SuggestionCard key={s.id} suggestion={s} />);
               })()}
               toolName={TOOL_NAME[newChat.picks.tool]}
+              steerAfterReply={newChat.picks.tool === "grok"}
               chatId={null}
               runStartedAt={live.run?.startedAt ?? null}
               onViewHandoff={setViewHandoff}
@@ -2058,6 +2071,7 @@ ${d}`
                   items={followUps.items}
                   paused={followUps.paused}
                   canSteerNow={canSteer && running && !chatWt?.removed}
+                  steerAfterReply={steerAfterReply}
                   onEdit={editFollowUp}
                   onRemove={(item) => currentChatKey && removeFollowUp(currentChatKey, item.id)}
                   onSteerNow={steerFollowUpNow}
@@ -2234,9 +2248,11 @@ ${d}`
                 {composer.listening}
                 {chat && running && (
                   <p className="px-1 text-[11px] text-text-muted">
-                    {canSteer
-                      ? "Enter to steer, Ctrl+Enter to queue"
-                      : `${toolName} reads messages after this reply. Enter to queue.`}
+                    {steerAfterReply
+                      ? "Enter to send (answered after this reply), Ctrl+Enter to queue"
+                      : canSteer
+                        ? "Enter to steer, Ctrl+Enter to queue"
+                        : `${toolName} reads messages after this reply. Enter to queue.`}
                   </p>
                 )}
                 <FitRow max={BOTTOM_ROW.max} className="mt-1.5 flex items-center gap-1">
@@ -2259,10 +2275,16 @@ ${d}`
                           variant="primary"
                           size="lg"
                           icon="send"
-                          tooltip={canSteer ? "Steer: the reply reads it at its next step (Enter)" : "Queue (Enter)"}
+                          tooltip={
+                            steerAfterReply
+                              ? "Send: answered after this reply (Enter)"
+                              : canSteer
+                                ? "Steer: the reply reads it at its next step (Enter)"
+                                : "Queue (Enter)"
+                          }
                           onClick={() => void send("steer")}
                         >
-                          {canSteer ? "Steer" : "Queue"}
+                          {steerAfterReply ? "Send" : canSteer ? "Steer" : "Queue"}
                         </Button>
                       )}
                     </>
@@ -2493,6 +2515,10 @@ function formatResetLabel(raw: string | null): string | null {
   const ms = Date.parse(raw);
   if (!Number.isNaN(ms)) {
     const time = new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    // A reset further off than a day needs its date (Codex and Grok plans run for a month).
+    if (ms - Date.now() > 86_400_000) {
+      return `resets ${new Date(ms).toLocaleDateString([], { day: "numeric", month: "short" })} at ${time}`;
+    }
     return `resets at ${time}`;
   }
   return raw;

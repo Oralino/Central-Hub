@@ -66,10 +66,12 @@ const PREFIXES: [string, ProviderKind][] = [
   ["claude:", "claudeCode"],
   ["agy:", "antigravity"],
   ["codex:", "codex"],
+  ["grok:", "grok"],
   ["local:ollama:", "ollama"],
   ["local:strata:", "strata"],
   ["local:freellm:", "freeLlmApi"],
   ["api:anthropic:", "anthropicApi"],
+  ["api:xai:", "grokApi"],
 ];
 
 /**

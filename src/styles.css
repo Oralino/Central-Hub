@@ -36,6 +36,7 @@
   --provider-freellm: #4d7c0f;
   --provider-strata: #be185d;
   --provider-codex: #52525b;
+  --provider-grok: #27272a;
   --chart-input: #a1a1aa;
   --chart-1: #2a8a80;
   --chart-2: #6f5fd0;
@@ -91,6 +92,7 @@
   --provider-freellm: #7da82c;
   --provider-strata: #db5d97;
   --provider-codex: #a1a1a1;
+  --provider-grok: #dededb;
   --chart-input: #4a4a4a;
   --chart-1: #4fb3a9;
   --chart-2: #9b8cf0;
@@ -146,6 +148,7 @@
   --provider-freellm: #8bb33a;
   --provider-strata: #db5d97;
   --provider-codex: #a6a39a;
+  --provider-grok: #dedbd2;
   --chart-input: #5b5a56;
   --chart-1: #4fb3a9;
   --chart-2: #9b8cf0;
@@ -202,6 +205,7 @@
   --provider-freellm: #7da82c;
   --provider-strata: #ee7fac;
   --provider-codex: #a1a1a1;
+  --provider-grok: #dededb;
   --chart-input: #4a4a4a;
   --chart-1: #4fb3a9;
   --chart-2: #9b8cf0;
@@ -279,6 +283,7 @@
   --color-provider-freellm: var(--provider-freellm);
   --color-provider-strata: var(--provider-strata);
   --color-provider-codex: var(--provider-codex);
+  --color-provider-grok: var(--provider-grok);
   --color-chart-input: var(--chart-input);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);

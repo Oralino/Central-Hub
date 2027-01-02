@@ -28,13 +28,14 @@ pub struct ModelQuota {
     pub exhausted: bool,
 }
 
-/// Maps a subagent model key (`claude:*`, `codex:*`, `agy:*`) to its `(pool_key, pool_label)`.
+/// Maps a subagent model key (`claude:*`, `codex:*`, `grok:*`, `agy:*`) to its `(pool_key, pool_label)`.
 /// Local and paid API models have no plan quota and return `None`.
 pub fn pool_for_model(key: &str) -> Option<(&'static str, &'static str)> {
     let (kind, rest) = key.split_once(':')?;
     match kind {
         "claude" => Some(("claude", "Claude")),
         "codex" => Some(("codex", "Codex")),
+        "grok" => Some(("grok", "Grok")),
         "agy" => {
             let lower = rest.to_ascii_lowercase();
             if lower.starts_with("claude") || lower.contains("gpt") {
@@ -96,6 +97,10 @@ fn find_pool<'a>(pool_key: &str, quotas: &'a [ProviderQuota]) -> Option<&'a Quot
                     .find(|p| p.name == "Codex")
                     .or_else(|| q.pools.first())
             }),
+        "grok" => quotas
+            .iter()
+            .find(|q| q.status == QuotaStatus::Available && q.provider == "grok")
+            .and_then(|q| q.pools.first()),
         "agy:claude_gpt" => quotas
             .iter()
             .find(|q| q.status == QuotaStatus::Available && q.provider == "antigravity")
@@ -262,6 +267,23 @@ mod tests {
         )
         .unwrap();
         assert!(q.exhausted);
+    }
+
+    #[test]
+    fn a_grok_member_reads_the_grok_plan_window() {
+        let quotas = vec![pq(
+            "grok",
+            vec![QuotaPool {
+                name: "Grok".into(),
+                weekly_remaining_pct: Some(76.5),
+                long_window: Some("plan".into()),
+                ..Default::default()
+            }],
+        )];
+        let q = model_quota("grok:grok-4.7", &quotas, None).unwrap();
+        assert_eq!(q.remaining_pct, Some(76.5));
+        assert_eq!(q.window_label, "plan");
+        assert!(model_quota("api:xai:grok-4.7", &quotas, None).is_none());
     }
 
     #[test]

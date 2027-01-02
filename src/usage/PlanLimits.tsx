@@ -6,7 +6,7 @@ import { OPEN_SETTINGS_EVENT } from "../components/ModelControl";
 import { formatAge } from "../lib/time";
 import { useNow } from "../lib/useNow";
 import { Answer, Button, Callout, ExpandRow, PaceBar, ProviderMark, SectionHeader, toProvider } from "../ui";
-import type { ProviderQuota, QuotaStatus } from "./api";
+import { capitalized, type ProviderQuota, type QuotaStatus } from "./api";
 import {
   closest,
   fillsAt,
@@ -16,7 +16,7 @@ import {
   span,
   timeGone,
   usedLevel,
-  WINDOW_NAME,
+  windowName,
   windowsOf,
   type PlanLimit,
   type PlanWindow,
@@ -129,8 +129,10 @@ export function PlanLimits({
                   <span className="flex min-w-0 items-center gap-2">
                     <PlanMark provider={l.provider} />
                     <span className="truncate text-text">{limitName(l)}</span>
-                    {l.long?.kind === "month" && (
-                      <span className="hidden shrink-0 text-[11px] text-text-muted @3xl:inline">monthly</span>
+                    {l.long && l.long.kind !== "week" && (
+                      <span className="hidden shrink-0 text-[11px] text-text-muted @3xl:inline">
+                        {l.long.word ?? (l.long.kind === "month" ? "monthly" : "plan")}
+                      </span>
                     )}
                   </span>
                   <WindowCell window={l.five} name={limitName(l)} now={now} />
@@ -146,7 +148,7 @@ export function PlanLimits({
             "Checking your plans…"
           ) : (
             <>
-              No plan limits to show. Sign in to Claude Code, Antigravity or Codex to see them here.
+              No plan limits to show. Sign in to Claude Code, Antigravity, Codex or Grok to see them here.
               <Button
                 size="sm"
                 onClick={() => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: "providers" }))}
@@ -193,8 +195,8 @@ function WindowCell({ window: w, name, now }: { window: PlanWindow | null; name:
   const resets = resetShort(w.resets, now);
   return (
     <span className="grid grid-cols-[2.5rem_minmax(2rem,1fr)_2.5rem_6rem] items-center gap-2.5 font-mono text-[12px] tabular-nums @3xl:grid-cols-[minmax(2rem,1fr)_2.5rem_6rem]">
-      <span className="text-[11px] text-text-muted @3xl:hidden">{w.kind}</span>
-      <PaceBar used={w.used} mark={timeGone(w, now)} label={`${name}, ${WINDOW_NAME[w.kind]} used`} />
+      <span className="text-[11px] text-text-muted @3xl:hidden">{w.word ?? w.kind}</span>
+      <PaceBar used={w.used} mark={timeGone(w, now)} label={`${name}, ${windowName(w)} used`} />
       <span className={`text-right ${LEVEL_TEXT[usedLevel(w.used)]}`}>{w.used}%</span>
       <span className="truncate text-[11px] text-text-muted">
         {resets && <span className="sr-only">resets </span>}
@@ -206,7 +208,7 @@ function WindowCell({ window: w, name, now }: { window: PlanWindow | null; name:
 
 /** How a window is going, in one sentence, for an opened row. */
 function paceText(w: PlanWindow, now: number): string {
-  const name = WINDOW_NAME[w.kind][0].toUpperCase() + WINDOW_NAME[w.kind].slice(1);
+  const name = capitalized(windowName(w));
   const reset = w.resetMs !== null && w.resetMs > now ? moment(w.resetMs, now) : null;
   if (w.used >= 100) return `${name}: full.${reset ? ` It opens again at ${reset}.` : ""}`;
   const gone = timeGone(w, now);
@@ -223,7 +225,7 @@ function Verdict({ limits, now }: { limits: PlanLimit[]; now: number }) {
   if (!top) return null;
   const { limit, window: w } = top;
   const name = limitName(limit);
-  const kind = WINDOW_NAME[w.kind];
+  const kind = windowName(w);
   const resets = resetShort(w.resets, now);
   const ahead = w.resetMs !== null && w.resetMs > now ? w.resetMs : null;
   const level = usedLevel(w.used);

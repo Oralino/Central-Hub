@@ -1,5 +1,5 @@
 //! Real-API `RawModel` adapters for Harness B: the Anthropic Messages API and any
-//! OpenAI-compatible `/v1/chat/completions` endpoint (Ollama, FreeLLMAPI, Strata).
+//! OpenAI-compatible `/v1/chat/completions` endpoint (Grok API, Ollama, FreeLLMAPI, Strata).
 //! Requests are plain non-streaming JSON POSTs over `providers::http`; building and parsing
 //! are pure functions so they can be tested with canned JSON. Keys are never logged.
 
@@ -557,8 +557,8 @@ pub fn parse_anthropic_response(resp: &Value) -> Result<ModelStep, String> {
     })
 }
 
-/// OpenAI-compatible chat-completions backend for the Harness B tool loop (Ollama,
-/// FreeLLMAPI, Strata). `base_url` is the API root ending in `/v1`.
+/// OpenAI-compatible chat-completions backend for the Harness B tool loop (Grok API,
+/// Ollama, FreeLLMAPI, Strata). `base_url` is the API root ending in `/v1`.
 pub struct OpenAiCompatRawModel {
     base_url: String,
     bearer: Option<SecretString>,
@@ -752,12 +752,21 @@ pub fn parse_openai_response(resp: &Value) -> Result<ModelStep, String> {
     let message = resp
         .pointer("/choices/0/message")
         .ok_or("response has no choices[0].message")?;
-    let usage = usage_from(
+    let mut usage = usage_from(
         resp.get("usage"),
         "prompt_tokens",
         "completion_tokens",
         None,
     );
+    if let Some(u) = usage.as_mut()
+        && let Some(cached) = resp
+            .pointer("/usage/prompt_tokens_details/cached_tokens")
+            .and_then(Value::as_u64)
+    {
+        // `Usage` keeps the cached part out of the input.
+        u.input_tokens = u.input_tokens.saturating_sub(cached);
+        u.cache_read_tokens = cached;
+    }
     if resp
         .pointer("/choices/0/finish_reason")
         .and_then(Value::as_str)
@@ -1076,9 +1085,27 @@ mod tests {
             }
             other => panic!("expected ToolCalls, got {other:?}"),
         }
-        let fin = json!({ "choices": [{ "message": { "content": "done", "tool_calls": [] } }] });
+        let fin = json!({
+            "choices": [{ "message": { "content": "done", "tool_calls": [] } }],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 20,
+                "prompt_tokens_details": { "cached_tokens": 40 }
+            }
+        });
         match parse_openai_response(&fin).unwrap() {
-            ModelStep::Final { response, .. } => assert_eq!(response, "done"),
+            ModelStep::Final { response, usage } => {
+                assert_eq!(response, "done");
+                assert_eq!(
+                    usage,
+                    Some(Usage {
+                        input_tokens: 60,
+                        output_tokens: 20,
+                        cache_read_tokens: 40,
+                        cache_write_tokens: 0,
+                    })
+                );
+            }
             other => panic!("expected Final, got {other:?}"),
         }
         assert!(parse_openai_response(&json!({})).is_err());

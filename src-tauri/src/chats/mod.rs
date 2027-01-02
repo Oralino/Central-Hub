@@ -12,6 +12,7 @@ pub mod claude;
 pub mod claude_models;
 pub mod codex;
 pub mod composer;
+pub mod grok;
 pub mod handoff;
 pub mod hub;
 pub mod model;
@@ -44,7 +45,13 @@ use model::{
 const STITCHED_TRANSCRIPT_KEEP: usize = 400;
 
 /// Order of tool rows inside a folder.
-const TOOL_ORDER: [Tool; 4] = [Tool::ClaudeCode, Tool::Antigravity, Tool::Codex, Tool::Hub];
+const TOOL_ORDER: [Tool; 5] = [
+    Tool::ClaudeCode,
+    Tool::Antigravity,
+    Tool::Codex,
+    Tool::Grok,
+    Tool::Hub,
+];
 
 pub struct ChatsState {
     pub roots: Roots,
@@ -152,6 +159,7 @@ impl ChatsState {
 
         chats.extend(antigravity::scan(&[&app_db, &cli_db], &mut warnings));
         chats.extend(codex::scan(&codex_sessions(&self.roots), &mut warnings));
+        chats.extend(grok::scan(&self.roots.grok_sessions(), &mut warnings));
         chats.extend(hub_chats.iter().map(hub::HubChat::summary));
 
         let mut archived_keys = hub_archived.clone();
@@ -210,6 +218,7 @@ impl ChatsState {
                 &chats,
             ),
             status(Tool::Codex, self.roots.codex_dir().is_dir(), &chats),
+            status(Tool::Grok, self.roots.grok_dir().is_dir(), &chats),
         ];
         self.worktrees.reconcile();
         let branches = folder_branches(&chats);
@@ -448,6 +457,12 @@ impl ChatsState {
                 .into_iter()
                 .filter(|c| archived_keys.contains(&archives::archive_key(Tool::Codex, &c.id))),
         );
+        // Grok chats archived in the hub (T-230), the same way.
+        chats.extend(
+            grok::scan(&self.roots.grok_sessions(), &mut Vec::new())
+                .into_iter()
+                .filter(|c| archived_keys.contains(&archives::archive_key(Tool::Grok, &c.id))),
+        );
         if !thread_agy_ids.is_empty() {
             let app_db = self.roots.agy_app_db();
             let cli_db = self.roots.agy_cli_db();
@@ -609,7 +624,7 @@ impl ChatsState {
                         }
                     }
                 }
-                Tool::Hub | Tool::Codex | Tool::ClaudeAi => {}
+                Tool::Hub | Tool::Codex | Tool::Grok | Tool::ClaudeAi => {}
             }
         }
         if !archived {
@@ -636,7 +651,7 @@ impl ChatsState {
             .unwrap_or_else(|| id.to_string());
         if !matches!(
             tool,
-            Tool::Hub | Tool::ClaudeCode | Tool::Antigravity | Tool::Codex
+            Tool::Hub | Tool::ClaudeCode | Tool::Antigravity | Tool::Codex | Tool::Grok
         ) {
             return Ok(DeletePreview {
                 title,
@@ -661,6 +676,9 @@ impl ChatsState {
                 Tool::Codex => codex::find_file(&codex_sessions(&self.roots), &seg_id)
                     .into_iter()
                     .collect(),
+                Tool::Grok => grok::find_dir(&self.roots.grok_sessions(), &seg_id)
+                    .into_iter()
+                    .collect(),
                 Tool::ClaudeAi => {
                     archived_segments += 1;
                     Vec::new()
@@ -683,7 +701,7 @@ impl ChatsState {
         })
     }
 
-    /// Permanently deletes the session files (Hub, Claude Code, Antigravity, Codex) for `(tool, id)`
+    /// Permanently deletes the session files (Hub, Claude Code, Antigravity, Codex, Grok) for `(tool, id)`
     /// and its thread segments, archiving any non-deletable segments and clearing thread/archive state.
     pub fn delete_chat(&self, tool: Tool, id: &str) -> Result<(), String> {
         if !runs::valid_id(id) {
@@ -691,7 +709,7 @@ impl ChatsState {
         }
         if !matches!(
             tool,
-            Tool::Hub | Tool::ClaudeCode | Tool::Antigravity | Tool::Codex
+            Tool::Hub | Tool::ClaudeCode | Tool::Antigravity | Tool::Codex | Tool::Grok
         ) {
             return Err("This kind of chat can't be permanently deleted.".into());
         }
@@ -742,6 +760,10 @@ impl ChatsState {
                         delete_chat_file(&path, &sessions, &["jsonl"])?;
                     }
                     archive_cleanup.push(archives::archive_key(Tool::Codex, seg_id));
+                }
+                Tool::Grok => {
+                    grok::delete_session(&self.roots.grok_sessions(), seg_id)?;
+                    archive_cleanup.push(archives::archive_key(Tool::Grok, seg_id));
                 }
                 Tool::ClaudeAi => {
                     // Claude.ai chats aren't ours to delete; hide them if part of a mixed thread.
@@ -799,6 +821,12 @@ impl ChatsState {
                 let path = codex::find_file(&codex_sessions(&self.roots), id)
                     .ok_or("This chat's file is gone. Refresh and try again.")?;
                 codex::read_transcript_full(&path)
+                    .map_err(|e| format!("Couldn't read this chat's history: {e}."))
+            }
+            Tool::Grok => {
+                let dir = grok::find_dir(&self.roots.grok_sessions(), id)
+                    .ok_or("This chat's file is gone. Refresh and try again.")?;
+                grok::read_transcript_full(&dir)
                     .map_err(|e| format!("Couldn't read this chat's history: {e}."))
             }
             _ => Err("History is not available for this tool.".into()),
@@ -968,6 +996,17 @@ impl ChatsState {
             // Unreadable or missing history keeps the "stays in Codex" note rather than failing.
             if let Some(path) = codex::find_file(&codex_sessions(&self.roots), id)
                 && let Ok((messages, hidden, model)) = codex::read_transcript_from(&path, from)
+            {
+                transcript.history_available = true;
+                transcript.messages = messages;
+                transcript.hidden = hidden;
+                transcript.model_label = model.clone();
+                transcript.model = model;
+            }
+        } else if tool == Tool::Grok {
+            // Unreadable or missing history keeps the "stays in Grok" note rather than failing.
+            if let Some(dir) = grok::find_dir(&self.roots.grok_sessions(), id)
+                && let Ok((messages, hidden, model)) = grok::read_transcript_from(&dir, from)
             {
                 transcript.history_available = true;
                 transcript.messages = messages;
@@ -1169,6 +1208,7 @@ pub fn can_continue(roots: &Roots, tool: Tool, id: &str) -> bool {
         Tool::Antigravity => runs::valid_id(id) && roots.agy_cli_conversation(id).is_file(),
         // `codex exec resume` continues any saved Codex chat, including ones started in the CLI (T-108).
         Tool::Codex => runs::valid_id(id),
+        Tool::Grok => grok::find_dir(&roots.grok_sessions(), id).is_some(),
         _ => false,
     }
 }

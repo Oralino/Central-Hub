@@ -1,8 +1,8 @@
 // One extension as one line of the list (T-159, T-212): logo, name, what it does, optional update
 // button and its switch. Rendered by ExtensionsView; opens in place to ExtensionDetails.
-import type { Extension, ExtensionUpdate, Tool } from "./api";
+import type { Extension, ExtensionUpdate, Tool, ToolStatus } from "./api";
 import ExtensionDetails from "./ExtensionDetails";
-import { TOOL_LABEL } from "./list";
+import { GROK_FROM_CLAUDE, TOOL_LABEL } from "./list";
 import { Highlight, toolProvider } from "./ui";
 import { Button, ExpandRow, ProviderMark, Toggle } from "../ui";
 
@@ -15,7 +15,7 @@ export default function ExtensionRow({
   updating,
   q,
   open,
-  codexInstalled,
+  tools,
   onOpen,
   onAction,
   onUpdate,
@@ -28,13 +28,20 @@ export default function ExtensionRow({
   updating?: boolean;
   q: string;
   open: boolean;
-  codexInstalled: boolean;
+  tools: readonly ToolStatus[];
   onOpen: () => void;
   onAction: (a: RowAction) => void;
   onUpdate?: (u: ExtensionUpdate) => void;
   onShared: (id: string, tools: Tool[]) => void;
 }) {
   const shared = ext.sharedWith.filter((t) => t !== ext.tool).map((t) => TOOL_LABEL[t]);
+  const grokFromClaude = ext.provides.includes(GROK_FROM_CLAUDE);
+  const trailingNote = [
+    shared.length > 0 ? `Shared with ${shared.join(" and ")}` : null,
+    grokFromClaude ? GROK_FROM_CLAUDE : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
   const state = ext.canToggle ? (
     <Toggle
       checked={ext.enabled}
@@ -63,15 +70,7 @@ export default function ExtensionRow({
           <span className="flex min-w-12 justify-end text-[11px] text-text-muted">{state}</span>
         </span>
       }
-      details={
-        <ExtensionDetails
-          ext={ext}
-          contents={contents}
-          codexInstalled={codexInstalled}
-          onAction={onAction}
-          onShared={onShared}
-        />
-      }
+      details={<ExtensionDetails ext={ext} contents={contents} tools={tools} onAction={onAction} onShared={onShared} />}
     >
       <span className="flex items-start gap-3 @2xl:items-center">
         <span className={`flex ${ext.enabled ? "" : "opacity-50"}`}>
@@ -93,9 +92,7 @@ export default function ExtensionRow({
             )}
             {ext.description && <Highlight text={ext.description} q={q} />}
           </span>
-          {shared.length > 0 && (
-            <span className="shrink-0 text-[12px] text-text-muted">Shared with {shared.join(" and ")}</span>
-          )}
+          {trailingNote && <span className="shrink-0 text-[12px] text-text-muted">{trailingNote}</span>}
         </span>
       </span>
     </ExpandRow>

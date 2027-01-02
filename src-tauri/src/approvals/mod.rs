@@ -1162,17 +1162,18 @@ impl Approvals {
         ))
     }
 
-    /// Opens approvals for one Antigravity run in `cwd` (T-140): its requests come over its own
+    /// Opens approvals for one Antigravity or Grok run (`agent`) in `cwd` (T-140): its requests come over its own
     /// output (`acp`), so it needs neither the server nor a config file. `asker` names a subagent.
     pub fn open_acp(
         &self,
+        agent: &str,
         source: ApprovalSource,
         cwd: &Path,
         asker: Option<String>,
     ) -> Result<ApprovalSession, String> {
         let broker = &self.inner.broker;
         let opened = broker.open_session(source, cwd.to_path_buf())?;
-        broker.set_asker(&opened.id, "Antigravity", asker);
+        broker.set_asker(&opened.id, agent, asker);
         Ok(ApprovalSession::new(
             broker.clone(),
             opened.id,

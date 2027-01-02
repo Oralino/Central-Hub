@@ -134,7 +134,7 @@ export async function answer(request: ApprovalRequest, a: ApprovalAnswer): Promi
   // A subagent's card moves only that subagent, so its chat keeps its mode (T-209).
   if (a.kind === "allowSwitchAuto" && request.source.kind === "chat" && request.source.chatId && !request.asker)
     chatSwitchedToAuto({
-      tool: request.agent === "Antigravity" ? "antigravity" : "claudeCode",
+      tool: request.agent === "Antigravity" ? "antigravity" : request.agent === "Grok" ? "grok" : "claudeCode",
       id: request.source.chatId,
     });
   if (request.source.kind === "chat") {

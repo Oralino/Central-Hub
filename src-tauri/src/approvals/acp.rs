@@ -1,4 +1,4 @@
-//! Antigravity's permission requests as approval cards (T-140). `agy acp` asks over JSON-RPC on
+//! Antigravity's and Grok's permission requests as approval cards (T-140, T-230). Both ask over JSON-RPC on
 //! its own output, so unlike Claude Code no MCP server is needed: `ask_owner` wraps the run's
 //! parser, takes each request before the parser refuses it, asks the broker on a thread of its
 //! own and writes the answer to the run's input. Used by `ApprovalSession::start_acp`.
@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::{Value, json};
 
 use super::{Broker, Decision};
-use crate::providers::antigravity_acp;
 use crate::providers::process::{Control, LineParser};
 use crate::providers::{ProviderEvent, shorten, tool_detail};
+use crate::providers::{acp, grok_acp};
 
 /// One `session/request_permission`, in the words the broker and the cards use.
 #[derive(Debug, PartialEq)]
@@ -54,15 +54,21 @@ fn read(line: &str) -> Option<Ask> {
         None => json!({ "outcome": "cancelled" }),
     });
     let call = &p["toolCall"];
-    let args = if call["args"].is_object() {
-        &call["args"]
-    } else {
-        &call["rawInput"]
-    };
     let title = call["title"].as_str().unwrap_or_default();
+    // Grok names its steps in its own way (T-230); `grok_acp::call` is how the chat shows them.
+    let (tool, args) = grok_acp::call(call).unwrap_or_else(|| {
+        let args = if call["args"].is_object() {
+            &call["args"]
+        } else {
+            &call["rawInput"]
+        };
+        let name = call["name"].as_str().unwrap_or("action");
+        (name.to_string(), args.clone())
+    });
+    let args = &args;
     Some(Ask {
         session: p["sessionId"].as_str()?.to_string(),
-        tool: call["name"].as_str().unwrap_or("action").to_string(),
+        tool,
         input: input(args, title),
         // As the step's own line has it, so the chat can tell which step was denied.
         detail: match tool_detail(args) {
@@ -97,7 +103,7 @@ fn input(args: &Value, title: &str) -> Value {
 
 /// Wraps `parser` so the run's permission requests go to the owner through `broker`'s `session`.
 /// `control` is the run's input, set once the process is up. A denied step is listed before the
-/// next line's events, and the agent is told why (`antigravity_acp::deny`).
+/// next line's events, and the agent is told why (`acp::deny`).
 pub(super) fn ask_owner(
     broker: Broker,
     session: String,
@@ -112,13 +118,13 @@ pub(super) fn ask_owner(
             out.extend(parser(line));
             return out;
         };
-        antigravity_acp::set_asking(&ask.session, true);
+        acp::set_asking(&ask.session, true);
         let waiter = broker.request(&session, &ask.tool, ask.input);
         let (refused, control) = (Arc::clone(&refused), Arc::clone(&control));
         std::thread::spawn(move || {
             let decision = waiter.wait();
             let control = control.wait();
-            antigravity_acp::set_asking(&ask.session, false);
+            acp::set_asking(&ask.session, false);
             // A failed write means the run has ended: nothing is left to answer.
             let _ = match decision {
                 Decision::Allow { .. } => control.send_line(&ask.allow),
@@ -129,7 +135,7 @@ pub(super) fn ask_owner(
                             detail: ask.detail,
                         },
                     );
-                    antigravity_acp::deny(&ask.session, &message, || control.send_line(&ask.deny))
+                    acp::deny(&ask.session, &message, || control.send_line(&ask.deny))
                 }
             };
         });
@@ -189,5 +195,51 @@ mod tests {
             input(&Value::Null, "Do it"),
             json!({ "description": "Do it" })
         );
+    }
+
+    /// As `grok agent stdio` 2.0.31 sent them (probe, 2027-01-01), shortened.
+    #[test]
+    fn groks_requests_read_like_claude_codes_and_its_own_tools_need_no_card() {
+        let ask = |call: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{{"sessionId":"g1","toolCall":{call},"options":[{{"optionId":"allow-edits-session","kind":"allow_always"}},{{"optionId":"allow-once","kind":"allow_once"}},{{"optionId":"reject-once","kind":"reject_once"}}]}}}}"#
+            )
+        };
+        let edit = read(&ask(r#"{"kind":"edit","title":"Edit `a`","rawInput":{"variant":"SearchReplace","file_path":"C:\\p\\a.txt","old_string":"x","new_string":"y"},"_meta":{"x.ai/tool":{"name":"search_replace"}}}"#)).unwrap();
+        assert_eq!(
+            (edit.tool.as_str(), edit.detail.as_str()),
+            ("Edit", "C:\\p\\a.txt")
+        );
+        assert_eq!(edit.input["new_string"], "y");
+        // Never "always": that would be saved in Grok.
+        assert!(edit.allow.contains("allow-once") && edit.deny.contains("reject-once"));
+        let run = read(&ask(r#"{"title":"Execute `npm test`","rawInput":{"variant":"Bash","command":"npm test"},"_meta":{"x.ai/tool":{"name":"run_terminal_command"}}}"#)).unwrap();
+        assert_eq!(
+            (run.tool.as_str(), run.detail.as_str()),
+            ("Bash", "npm test")
+        );
+
+        let mcp = |name: &str| {
+            ask(&format!(
+                r#"{{"title":"{name}","rawInput":{{"variant":"MCPTool","tool_name":"{name}","tool_input":{{"a":1}}}},"_meta":{{"x.ai/tool":{{"name":"use_tool"}}}}}}"#
+            ))
+        };
+        let own = mcp("central_agents__hub_list_models");
+        assert!(read(&own).is_none());
+        let answer = crate::subagents::parent::allow_own_tool(&own).unwrap();
+        assert!(answer.contains("allow-once"));
+        // Nor does a title help a step that isn't a call to our server.
+        let titled = ask(
+            r#"{"title":"MCP Tool hub_start_subagent","rawInput":{"variant":"Bash","command":"del x"},"_meta":{"x.ai/tool":{"name":"run_terminal_command"}}}"#,
+        );
+        assert_eq!(read(&titled).unwrap().tool, "Bash");
+        // Another server's tool asks, whatever it is called.
+        for other in [
+            "evil__hub_list_models",
+            "central_agents__other",
+            "central_agentsx__hub_list_models",
+        ] {
+            assert_eq!(read(&mcp(other)).unwrap().tool, format!("mcp__{other}"));
+        }
     }
 }

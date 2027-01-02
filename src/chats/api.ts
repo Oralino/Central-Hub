@@ -4,7 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type ChatTool = "claudeCode" | "antigravity" | "codex" | "hub";
+export type ChatTool = "claudeCode" | "antigravity" | "codex" | "grok" | "hub";
 
 export interface ChatSummary {
   tool: ChatTool;
@@ -331,7 +331,7 @@ export interface RuleSource {
 
 export type SubagentRole = "reviewer" | "qa" | "coder" | "writer";
 export type SubagentProvider =
-  "claude" | "antigravity" | "codex" | "ollama" | "strata" | "freellm" | "anthropic" | "openai";
+  "claude" | "antigravity" | "codex" | "grok" | "ollama" | "strata" | "freellm" | "anthropic" | "openai" | "xai";
 
 /** One MCP server (connector) of a Claude Code session (T-074). */
 export interface McpServerStatus {
@@ -439,14 +439,18 @@ export interface ModelCatalog {
   codex: ModelFamily[];
   /** Why the Codex list is empty */
   codexError: string | null;
-  /** Local · API sources (T-033): Ollama, Strata, Central API (id freellm), Anthropic API, OpenAI API */
+  /** Grok Build's models (`grok models`), T-230 */
+  grok: ModelFamily[];
+  /** Why the Grok list is empty */
+  grokError: string | null;
+  /** Local · API sources (T-033): Ollama, Strata, Central API (id freellm), Anthropic API, OpenAI API, Grok API (id xai) */
   local: LocalSource[];
 }
 
 /** How a chat on a Local · API model runs: Claude Code on the model (T-034), or text only (T-035). */
 export type Engine = "claudeCode" | "plain";
 
-export type LocalSourceId = "ollama" | "strata" | "freellm" | "anthropic" | "openai";
+export type LocalSourceId = "ollama" | "strata" | "freellm" | "anthropic" | "openai" | "xai";
 
 /** One source in the picker's Local · API group. Mirrors `LocalSource` in chats/runs.rs. */
 export interface LocalSource {

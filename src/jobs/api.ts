@@ -371,6 +371,19 @@ export function providerMeta(provider: string): ProviderMeta {
         textClass: "text-provider-codex",
         billed: false,
       };
+    case "grok":
+      return {
+        label: "Grok",
+        textClass: "text-provider-grok",
+        billed: false,
+      };
+    case "grokapi":
+    case "xai":
+      return {
+        label: "Grok API $",
+        textClass: "text-provider-grok",
+        billed: true,
+      };
     default:
       return {
         label: provider || "Provider",

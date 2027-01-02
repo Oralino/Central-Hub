@@ -29,6 +29,7 @@ impl ChatBackend {
             "freellm" => crate::providers::central_api::LABEL,
             "anthropic" => "Anthropic API",
             "openai" => "OpenAI API",
+            "xai" => "Grok API",
             other => other,
         };
         let model = self.model.strip_suffix(":latest").unwrap_or(&self.model);
@@ -122,6 +123,14 @@ mod tests {
         let again = Backends::load(dir.path());
         assert_eq!(again.get("s1"), Some(ollama));
         assert_eq!(again.labels()["s1"], "qwen38-27b-64k via Ollama");
+        assert_eq!(
+            ChatBackend {
+                source: "xai".into(),
+                model: "grok-4.7".into(),
+            }
+            .label(),
+            "grok-4.7 via Grok API"
+        );
         again.remove("s1").unwrap();
         assert!(Backends::load(dir.path()).get("s1").is_none());
         assert!(!dir.path().join("chat-backends.json.tmp").exists());

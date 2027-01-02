@@ -59,10 +59,18 @@ export function needsLine(entry: CatalogueEntry): string | null {
   return null;
 }
 
-/** Lists tools where an entry is already installed, flagging any that are turned off (T-212). */
+/** Lists tools where an entry is already installed, flagging disabled or inherited entries (T-212, T-230). */
 export function installedInLine(installed: BrowseItem["installed"]): string | null {
   if (installed.length === 0) return null;
-  return installed.map((i) => (i.enabled ? TOOL_LABEL[i.tool] : `${TOOL_LABEL[i.tool]} (turned off)`)).join(", ");
+  return installed
+    .map((i) =>
+      i.from
+        ? `${TOOL_LABEL[i.tool]} (from ${TOOL_LABEL[i.from]})`
+        : i.enabled
+          ? TOOL_LABEL[i.tool]
+          : `${TOOL_LABEL[i.tool]} (turned off)`,
+    )
+    .join(", ");
 }
 
 /** Header age label for the catalogue timestamp (unix seconds), or null when unknown (T-212). */

@@ -36,13 +36,13 @@ export type ProviderStatuses = Partial<Record<ProviderKind, ProviderStatus>>;
 const CUSTOM_MODEL = "__custom__";
 const JOB_HINT: Record<RoleKind, string> = { writer: "edits files", reviewer: "reads only", qa: "reads only" };
 const PROVIDER_GROUPS: { label: string; kinds: ProviderKind[] }[] = [
-  { label: "Plans", kinds: ["claudeCode", "antigravity", "codex"] },
+  { label: "Plans", kinds: ["claudeCode", "antigravity", "codex", "grok"] },
   { label: "On this PC", kinds: ["ollama", "strata"] },
   { label: "Central API", kinds: ["freeLlmApi"] },
-  { label: "Billed per use", kinds: ["anthropicApi", "openAi"] },
+  { label: "Billed per use", kinds: ["anthropicApi", "openAi", "grokApi"] },
 ];
 /** The core can't run a build job's lead on these. */
-const NOT_FOR_LEAD: ProviderKind[] = ["openAi", "codex"];
+const NOT_FOR_LEAD: ProviderKind[] = ["openAi", "codex", "grok", "grokApi"];
 /** These models take no effort setting. */
 const takesNoEffort = (model: string) => model.startsWith("gemini-pro-orchestrator");
 

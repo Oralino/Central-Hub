@@ -15,6 +15,9 @@ use super::roots::{PARKED_KEY, Roots};
 /// Hub sharing settings: extension id -> worker tools it is passed to.
 pub type Shares = BTreeMap<String, Vec<Tool>>;
 
+/// Note added to an enabled Claude Code MCP server when Grok loads `~/.claude.json` itself.
+pub const GROK_FROM_CLAUDE: &str = "Grok gets it from Claude Code";
+
 /// Scans every tool and applies the hub's sharing settings.
 pub fn scan(roots: &Roots, shares: &Shares) -> Inventory {
     let mut warnings = Vec::new();
@@ -22,6 +25,7 @@ pub fn scan(roots: &Roots, shares: &Shares) -> Inventory {
     let claude_installed = roots.claude_dir().is_dir() || roots.claude_json().is_file();
     let agy_installed = roots.gemini_config().is_dir();
     let codex_installed = roots.codex_dir().is_dir();
+    let grok_installed = roots.grok_exe().is_file();
 
     if claude_installed {
         scan_claude(roots, &mut exts, &mut warnings);
@@ -31,6 +35,25 @@ pub fn scan(roots: &Roots, shares: &Shares) -> Inventory {
     }
     if codex_installed {
         scan_codex(roots, &mut exts, &mut warnings);
+    }
+    let (grok_loads_claude, grok_mcps) = if grok_installed {
+        scan_grok(roots, &mut exts, &mut warnings)
+    } else {
+        (false, HashSet::new())
+    };
+
+    if grok_installed && grok_loads_claude {
+        for e in &mut exts {
+            if e.tool == Tool::ClaudeCode
+                && e.kind == Kind::Mcp
+                && e.parent.is_none()
+                && e.enabled
+                && !e.read_only
+                && !grok_mcps.contains(&e.name.to_lowercase())
+            {
+                e.provides.push(GROK_FROM_CLAUDE.into());
+            }
+        }
     }
 
     // Ids must be unique for the UI; suffix any repeat.
@@ -46,7 +69,18 @@ pub fn scan(roots: &Roots, shares: &Shares) -> Inventory {
         if e.shareable {
             let mut with: Vec<Tool> = shares
                 .get(&e.id)
-                .map(|t| t.iter().copied().filter(|t| *t != e.tool).collect())
+                .map(|t| {
+                    t.iter()
+                        .copied()
+                        .filter(|t| {
+                            *t != e.tool
+                                && !(e.tool == Tool::ClaudeCode
+                                    && *t == Tool::Grok
+                                    && grok_installed
+                                    && grok_loads_claude)
+                        })
+                        .collect()
+                })
                 .unwrap_or_default();
             with.sort();
             with.dedup();
@@ -68,6 +102,7 @@ pub fn scan(roots: &Roots, shares: &Shares) -> Inventory {
             status(Tool::ClaudeCode, claude_installed),
             status(Tool::Antigravity, agy_installed),
             status(Tool::Codex, codex_installed),
+            status(Tool::Grok, grok_installed),
             ToolStatus {
                 tool: Tool::ClaudeAi,
                 installed: connectors,
@@ -529,6 +564,346 @@ fn scan_codex_plugins(table: &toml::Table, shown: &str, exts: &mut Vec<Extension
         }
         exts.push(e);
     }
+}
+
+/// True when Grok reads `~/.claude.json` for MCP servers (the default unless `[compat.claude] mcps = false`).
+/// Called by `scan`, `discover` and `writer::plan_add`.
+pub fn grok_loads_claude_mcps(roots: &Roots) -> bool {
+    let Ok(text) = std::fs::read_to_string(roots.grok_config()) else {
+        return true;
+    };
+    let Ok(table) = toml::from_str::<toml::Table>(text.trim_start_matches('\u{feff}')) else {
+        return true;
+    };
+    grok_compat_flag(&table, "claude", "mcps")
+}
+
+/// Reads `[compat.<vendor>].<key>` from Grok's `config.toml`; Grok defaults every cell to `true`.
+fn grok_compat_flag(table: &toml::Table, vendor: &str, key: &str) -> bool {
+    table
+        .get("compat")
+        .and_then(toml::Value::as_table)
+        .and_then(|c| c.get(vendor))
+        .and_then(toml::Value::as_table)
+        .and_then(|v| v.get(key))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(true)
+}
+
+/// Grok Build: MCP servers in `~/.grok/config.toml` can be added, removed, turned off and shared;
+/// skills and plugins are listed read-only, leaving out Claude Code's own folders (T-230).
+/// Returns `(loads_claude_mcps, lowercase_mcp_names)`.
+fn scan_grok(
+    roots: &Roots,
+    exts: &mut Vec<Extension>,
+    warnings: &mut Vec<String>,
+) -> (bool, HashSet<String>) {
+    let path = roots.grok_config();
+    let table: Option<toml::Table> = match std::fs::read_to_string(&path) {
+        Ok(text) => match toml::from_str(text.trim_start_matches('\u{feff}')) {
+            Ok(t) => Some(t),
+            Err(_) => {
+                warnings.push(format!(
+                    "Couldn't read {}: not valid TOML.",
+                    roots.display(&path)
+                ));
+                None
+            }
+        },
+        Err(_) => None,
+    };
+
+    let loads_claude = table
+        .as_ref()
+        .is_none_or(|t| grok_compat_flag(t, "claude", "mcps"));
+    let loads_cursor_skills = table
+        .as_ref()
+        .is_none_or(|t| grok_compat_flag(t, "cursor", "skills"));
+
+    let mut grok_mcps = HashSet::new();
+    if let Some(table) = &table {
+        let disabled_mcps: HashSet<&str> = table
+            .get("disabled_mcp_servers")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .collect();
+        if let Some(servers) = table.get("mcp_servers").and_then(toml::Value::as_table) {
+            for (name, entry) in servers {
+                let json = serde_json::to_value(entry).unwrap_or(Value::Null);
+                grok_mcps.insert(name.to_lowercase());
+                let mut e = Extension::new(
+                    format!("grok:mcp:{name}"),
+                    name.clone(),
+                    Kind::Mcp,
+                    Tool::Grok,
+                    roots.display(&path),
+                );
+                e.provides = mcp_provides(&json);
+                e.description = json.get("description").and_then(Value::as_str).map(clip);
+                e.enabled = json.get("enabled").and_then(Value::as_bool).unwrap_or(true)
+                    && !disabled_mcps.contains(name.as_str());
+                e.read_only = false;
+                e.can_toggle = true;
+                e.can_remove = true;
+                e.shareable = true;
+                e.reveal = Some(path.clone());
+                e.can_reveal = true;
+                exts.push(e);
+            }
+        }
+    }
+
+    scan_grok_skills(roots, table.as_ref(), loads_cursor_skills, exts);
+    scan_grok_plugins(roots, table.as_ref(), exts, warnings);
+    (loads_claude, grok_mcps)
+}
+
+/// Scans Grok's user-level skill and command folders per its manual (`08-skills.md`), skipping
+/// `~/.claude/` (already listed under Claude Code) and respecting `[skills]` paths/ignore/disabled.
+fn scan_grok_skills(
+    roots: &Roots,
+    table: Option<&toml::Table>,
+    loads_cursor_skills: bool,
+    exts: &mut Vec<Extension>,
+) {
+    let skills_cfg = table
+        .and_then(|t| t.get("skills"))
+        .and_then(toml::Value::as_table);
+    let str_list = |key: &str| -> Vec<String> {
+        skills_cfg
+            .and_then(|s| s.get(key))
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .map(str::to_string)
+            .collect()
+    };
+    let ignore: Vec<PathBuf> = str_list("ignore")
+        .into_iter()
+        .map(|p| expand_home(&roots.home, &p))
+        .collect();
+    let disabled: HashSet<String> = str_list("disabled")
+        .into_iter()
+        .map(|n| norm_skill_name(&n))
+        .collect();
+    let extra_paths: Vec<PathBuf> = str_list("paths")
+        .into_iter()
+        .map(|p| expand_home(&roots.home, &p))
+        .collect();
+
+    let claude_dir = roots.claude_dir();
+    let is_skipped =
+        |p: &Path| p.starts_with(&claude_dir) || ignore.iter().any(|ig| p.starts_with(ig));
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut push = |name: String, desc: Option<String>, md: PathBuf, reveal: PathBuf| {
+        if is_skipped(&reveal) || is_skipped(&md) {
+            return;
+        }
+        let norm = norm_skill_name(&name);
+        if !seen.insert(norm.clone()) {
+            return;
+        }
+        let mut e = Extension::new(
+            format!("grok:skill:{name}"),
+            name,
+            Kind::Skill,
+            Tool::Grok,
+            roots.display(&md),
+        );
+        e.description = desc;
+        e.enabled = !disabled.contains(&norm);
+        e.read_only_reason = Some(
+            "Read-only here. Manage Grok skills in Grok with /skills or Show in folder.".into(),
+        );
+        e.reveal = Some(reveal);
+        e.can_reveal = true;
+        exts.push(e);
+    };
+
+    // Priority order from Grok's manual: ~/.grok, ~/.agents, ~/.cursor (leaving out ~/.claude),
+    // then [skills].paths, then ~/.grok/bundled/skills. Within each dir, skills/ beats commands/.
+    let mut homes: Vec<(PathBuf, bool)> = vec![
+        (roots.grok_dir(), false),
+        (roots.home.join(".agents"), false),
+    ];
+    if loads_cursor_skills {
+        homes.push((roots.home.join(".cursor"), true));
+    }
+    for (base, is_cursor) in homes {
+        for (dir, name, desc, md) in nested_skill_dirs(&base.join("skills"), 0) {
+            if is_cursor && is_cursor_default_skill(&name) {
+                continue;
+            }
+            push(name, desc, md, dir);
+        }
+        for (md, name, desc) in command_files(&base.join("commands")) {
+            if is_cursor && is_cursor_default_skill(&name) {
+                continue;
+            }
+            push(name, desc, md.clone(), md);
+        }
+    }
+    for p in extra_paths {
+        if p.is_file() && p.file_name().is_some_and(|f| f == "SKILL.md") {
+            if let Some(parent) = p.parent() {
+                let fm = frontmatter(&p);
+                let folder = parent
+                    .file_name()
+                    .map(|f| f.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let name = fm.get("name").cloned().unwrap_or(folder);
+                if !name.is_empty() {
+                    push(
+                        name,
+                        fm.get("description").map(|s| clip(s)),
+                        p.clone(),
+                        parent.to_path_buf(),
+                    );
+                }
+            }
+        } else if p.is_dir() {
+            for (dir, name, desc, md) in nested_skill_dirs(&p, 0) {
+                push(name, desc, md, dir);
+            }
+        }
+    }
+    for (dir, name, desc, md) in nested_skill_dirs(&roots.grok_dir().join("bundled/skills"), 0) {
+        push(name, desc, md, dir);
+    }
+}
+
+/// Scans Grok's own user plugins in `~/.grok/plugins/` as read-only rows (skipping `~/.claude/plugins/`).
+fn scan_grok_plugins(
+    roots: &Roots,
+    table: Option<&toml::Table>,
+    exts: &mut Vec<Extension>,
+    warnings: &mut Vec<String>,
+) {
+    let plugins_cfg = table
+        .and_then(|t| t.get("plugins"))
+        .and_then(toml::Value::as_table);
+    let names = |key: &str| -> HashSet<String> {
+        plugins_cfg
+            .and_then(|p| p.get(key))
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .map(|s| s.rsplit('/').next().unwrap_or(s).to_string())
+            .collect()
+    };
+    let enabled_set = names("enabled");
+    let disabled_set = names("disabled");
+    for dir in subdirs(&roots.grok_dir().join("plugins")) {
+        let manifest = read_json(&dir.join(".grok-plugin/plugin.json"), roots, warnings)
+            .or_else(|| read_json(&dir.join(".claude-plugin/plugin.json"), roots, warnings))
+            .or_else(|| read_json(&dir.join("plugin.json"), roots, warnings));
+        let folder = dir
+            .file_name()
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let name = manifest
+            .as_ref()
+            .and_then(|m| m.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or(&folder)
+            .to_string();
+        let enabled = enabled_set.contains(&name) && !disabled_set.contains(&name);
+        let mut e = Extension::new(
+            format!("grok:plugin:{name}"),
+            name,
+            Kind::Plugin,
+            Tool::Grok,
+            roots.display(&dir),
+        );
+        e.description = manifest
+            .as_ref()
+            .and_then(|m| m.get("description"))
+            .and_then(Value::as_str)
+            .map(clip);
+        e.enabled = enabled;
+        e.read_only_reason =
+            Some("Central doesn't manage Grok plugins. Manage them in Grok with /plugins.".into());
+        e.reveal = Some(dir);
+        e.can_reveal = true;
+        exts.push(e);
+    }
+}
+
+fn expand_home(home: &Path, raw: &str) -> PathBuf {
+    if raw == "~" {
+        return home.to_path_buf();
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return home.join(rest);
+    }
+    PathBuf::from(raw)
+}
+
+fn norm_skill_name(name: &str) -> String {
+    name.trim().to_lowercase().replace([' ', '_'], "-")
+}
+
+fn is_cursor_default_skill(name: &str) -> bool {
+    matches!(
+        norm_skill_name(name).as_str(),
+        "shell" | "canvas" | "statusline"
+    )
+}
+
+/// Recursively finds skill folders containing `SKILL.md`, up to 6 levels deep (for Grok's nested skills).
+fn nested_skill_dirs(dir: &Path, depth: usize) -> Vec<(PathBuf, String, Option<String>, PathBuf)> {
+    if depth > 6 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for d in subdirs(dir) {
+        if d.file_name()
+            .and_then(|f| f.to_str())
+            .is_some_and(|n| matches!(n, ".hub-disabled" | ".git"))
+        {
+            continue;
+        }
+        let md = d.join("SKILL.md");
+        if md.is_file() {
+            let fm = frontmatter(&md);
+            if let Some(folder) = d.file_name().map(|f| f.to_string_lossy().to_string()) {
+                let name = fm.get("name").cloned().unwrap_or(folder);
+                out.push((d.clone(), name, fm.get("description").map(|s| clip(s)), md));
+            }
+        }
+        out.extend(nested_skill_dirs(&d, depth + 1));
+    }
+    out
+}
+
+/// Direct `*.md` slash-command files inside a `commands/` folder: (path, name, description).
+fn command_files(dir: &Path) -> Vec<(PathBuf, String, Option<String>)> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "md"))
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+        .into_iter()
+        .map(|p| {
+            let fm = frontmatter(&p);
+            let stem = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let name = fm.get("name").cloned().unwrap_or(stem);
+            (p, name, fm.get("description").map(|s| clip(s)))
+        })
+        .collect()
 }
 
 /// Adds a plugin's skills, agents and MCP servers as child rows and counts them on the plugin.

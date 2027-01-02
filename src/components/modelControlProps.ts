@@ -72,12 +72,14 @@ export function buildModelControlProps(a: {
             ? newChat.catalog.antigravity
             : chat.tool === "codex"
               ? newChat.catalog.codex
-              : newChat.catalog.claude,
+              : chat.tool === "grok"
+                ? newChat.catalog.grok
+                : newChat.catalog.claude,
           a.activeModel,
         )
       : null;
   const activeEngine: Engine | null = a.activeSource ? (chat.tool === "hub" ? "plain" : "claudeCode") : null;
-  const canPickEffort = chat.tool === "claudeCode" || chat.tool === "antigravity" || chat.tool === "codex";
+  const canPickEffort = chat.tool !== "hub";
   const current: SwitchTarget | null =
     sentSwitch ??
     (family && canPickEffort

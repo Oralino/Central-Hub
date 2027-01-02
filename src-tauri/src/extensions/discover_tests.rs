@@ -113,6 +113,41 @@ fn browsing_narrows_orders_and_says_what_is_installed() {
 }
 
 #[test]
+fn discover_marks_claude_servers_as_available_in_grok() {
+    let d = tempfile::tempdir().unwrap();
+    let c = catalogue(d.path());
+    let home = d.path().join("home");
+    std::fs::create_dir_all(home.join(".grok/bin")).unwrap();
+    std::fs::write(home.join(".grok/bin/grok.exe"), b"").unwrap();
+    std::fs::write(
+        home.join(".claude.json"),
+        r#"{"mcpServers":{"supabase":{"type":"http","url":"https://mcp.supabase.com/mcp"}}}"#,
+    )
+    .unwrap();
+    let s = ExtensionsState::new(Roots::new(home), d.path().join("data"));
+    let all = c.all().unwrap();
+    let supa = items(narrow(all, "supabase", None, None), &s);
+    assert_eq!(supa.len(), 1);
+    assert_eq!(
+        supa[0].installed,
+        vec![
+            Installed {
+                tool: Tool::ClaudeCode,
+                name: "supabase".into(),
+                enabled: true,
+                from: None,
+            },
+            Installed {
+                tool: Tool::Grok,
+                name: "supabase".into(),
+                enabled: true,
+                from: Some(Tool::ClaudeCode),
+            },
+        ]
+    );
+}
+
+#[test]
 fn updates_are_offered_and_change_only_the_version() {
     let d = tempfile::tempdir().unwrap();
     let (c, s) = (catalogue(d.path()), state(d.path()));

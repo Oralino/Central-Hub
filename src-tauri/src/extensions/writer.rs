@@ -150,6 +150,7 @@ fn parse_id(id: &str) -> Result<(Tool, &str, &str), String> {
         Some("claudeCode") => Tool::ClaudeCode,
         Some("antigravity") => Tool::Antigravity,
         Some("codex") => Tool::Codex,
+        Some("grok") => Tool::Grok,
         Some("claudeAi") => Tool::ClaudeAi,
         _ => return Err("Unknown extension. Rescan and try again.".into()),
     };
@@ -217,6 +218,10 @@ fn read_only_msg(tool: Tool) -> String {
             "Central can add, remove and turn off Codex servers, but not change this. Edit it in Codex."
                 .into()
         }
+        Tool::Grok => {
+            "Central can add, remove and turn off Grok MCP servers, but not change this. Manage it in Grok."
+                .into()
+        }
         Tool::ClaudeAi => "claude.ai connectors are managed on claude.ai.".into(),
         _ => "This item is read-only here. Use Show in folder to change it.".into(),
     }
@@ -227,6 +232,7 @@ fn subtitle(tool: Tool) -> String {
         Tool::ClaudeCode => "Claude Code reads this file when a new session starts.".into(),
         Tool::Antigravity => "Antigravity reads this file on its next start.".into(),
         Tool::Codex => "Codex reads this file when a chat's next reply starts.".into(),
+        Tool::Grok => "Grok reads this file when a new session starts.".into(),
         _ => String::new(),
     }
 }
@@ -536,17 +542,18 @@ fn plan_set_enabled(
     let verb = if enabled { "Turn on" } else { "Turn off" };
     let done = if enabled { "Turned on" } else { "Turned off" };
     match (tool, kind) {
-        (Tool::Codex, "mcp" | "plugin") => {
-            let (display, original, text) = read_codex(roots)?;
+        (Tool::Codex, "mcp" | "plugin") | (Tool::Grok, "mcp") => {
+            let (display, original, text) = read_toml(roots, tool)?;
             let table = if kind == "mcp" {
                 "mcp_servers"
             } else {
                 "plugins"
             };
-            let new = super::codextoml::set_enabled(&text, table, name, enabled)?;
-            Ok(codex_plan(
+            let new = super::codextoml::set_enabled(tool, &text, table, name, enabled)?;
+            Ok(toml_plan(
                 roots,
                 backups_dir,
+                tool,
                 display,
                 original,
                 (format!("{verb} {name}"), format!("{done} {name}.")),
@@ -555,6 +562,9 @@ fn plan_set_enabled(
                 new,
                 name,
             ))
+        }
+        (Tool::Grok, "plugin") => {
+            Err("Central doesn't manage Grok plugins. Manage them in Grok with /plugins.".into())
         }
         (Tool::ClaudeCode | Tool::Antigravity, "mcp") => {
             let (loc, doc) = locate_mcp(roots, id)?;
@@ -697,14 +707,16 @@ fn plan_set_enabled(
         {
             super::moves::plan_toggle(roots, id, enabled)
         }
-        _ => Err(if tool == Tool::Codex || tool == Tool::ClaudeAi {
-            read_only_msg(tool)
-        } else {
-            format!(
-                "{} has no off switch for this. Use Show in folder to change it.",
-                tool.label()
-            )
-        }),
+        _ => Err(
+            if matches!(tool, Tool::Codex | Tool::Grok | Tool::ClaudeAi) {
+                read_only_msg(tool)
+            } else {
+                format!(
+                    "{} has no off switch for this. Use Show in folder to change it.",
+                    tool.label()
+                )
+            },
+        ),
     }
 }
 
@@ -722,7 +734,7 @@ fn mcp_file(roots: &Roots, tool: Tool) -> Result<JsonDoc, String> {
             JsonDoc::read(&p, &roots.display(&p), Some(json!({"mcpServers": {}})))
         }
         // `plan_add_codex` handles Codex's TOML before this is reached.
-        Tool::Codex => Err(read_only_msg(tool)),
+        Tool::Codex | Tool::Grok => Err(read_only_msg(tool)),
         Tool::ClaudeAi => Err("claude.ai connectors are managed on claude.ai.".into()),
         Tool::Hub => Err("The hub has no MCP servers of its own.".into()),
     }
@@ -751,12 +763,12 @@ fn plan_add(
         return Err("A new server has no stored values to keep. Fill in every field.".into());
     }
     let entry = build_entry(tool, spec, None, None)?;
-    if tool == Tool::Codex {
+    if matches!(tool, Tool::Codex | Tool::Grok) {
         let mut entry = entry;
-        if spec.transport == Transport::Stdio {
+        if tool == Tool::Codex && spec.transport == Transport::Stdio {
             entry["startup_timeout_sec"] = json!(CODEX_START_SECS);
         }
-        return plan_add_codex(roots, backups_dir, &spec.name, &entry);
+        return plan_add_toml(roots, backups_dir, tool, &spec.name, &entry);
     }
     let doc = mcp_file(roots, tool)?;
     if exists_anywhere(&doc.value, &spec.name) {
@@ -783,43 +795,87 @@ fn plan_add(
     ))
 }
 
-/// Codex keeps its servers in TOML, so it has its own path: `codextoml` adds the server at the end
-/// of the file, and the preview shows just the added lines (T-211).
-fn plan_add_codex(
+/// Codex and Grok keep their servers in TOML, so both share `codextoml`: the new server goes at
+/// the end of the file, and the preview shows only the masked added lines (T-211, T-230).
+fn plan_add_toml(
     roots: &Roots,
     backups_dir: &Path,
+    tool: Tool,
     name: &str,
     entry: &Value,
 ) -> Result<(Plan, Action), String> {
-    let (display, original, text) = read_codex(roots)?;
-    let new = super::codextoml::append_server(&text, name, entry)?;
-    let diff = super::codextoml::preview(name, entry)
+    let (display, original, text) = read_toml(roots, tool)?;
+    if tool == Tool::Grok
+        && super::scan::grok_loads_claude_mcps(roots)
+        && claude_has_active_mcp(roots, name)
+    {
+        return Err(format!(
+            "Grok already loads {name} from Claude Code ({}). Change it in Claude Code, or pick another name.",
+            roots.display(&roots.claude_json())
+        ));
+    }
+    let new = super::codextoml::append_server(tool, &text, name, entry)?;
+    let diff = super::codextoml::preview(tool, name, entry)
         .lines()
         .map(|l| super::model::DiffLine {
             kind: super::model::DiffKind::Add,
             text: l.to_string(),
         })
         .collect();
-    Ok(codex_plan(
+    Ok(toml_plan(
         roots,
         backups_dir,
+        tool,
         display,
         original,
-        (format!("Add {name} to Codex"), format!("Added {name}.")),
+        (
+            format!("Add {name} to {}", tool.label()),
+            format!("Added {name}."),
+        ),
         diff,
         new,
         name,
     ))
 }
 
-type CodexFile = (String, Option<Vec<u8>>, String);
+/// True when `~/.claude.json` has an active user-level MCP server matching `name`.
+fn claude_has_active_mcp(roots: &Roots, name: &str) -> bool {
+    let Ok(bytes) = std::fs::read(roots.claude_json()) else {
+        return false;
+    };
+    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    v.get("mcpServers")
+        .and_then(Value::as_object)
+        .is_some_and(|m| m.keys().any(|k| k.eq_ignore_ascii_case(name)))
+}
 
-/// Codex's config as shown to the owner, its exact bytes (`None`: no file yet) and its text.
-fn read_codex(roots: &Roots) -> Result<CodexFile, String> {
-    if !roots.codex_dir().is_dir() {
-        return Err("Codex isn't installed. Install it, then rescan.".into());
+type TomlFile = (String, Option<Vec<u8>>, String);
+
+fn toml_path(roots: &Roots, tool: Tool) -> PathBuf {
+    if tool == Tool::Grok {
+        roots.grok_config()
+    } else {
+        roots.codex_config()
     }
-    let path = roots.codex_config();
+}
+
+/// Codex's or Grok's config as shown to the owner, its exact bytes (`None`: no file yet) and text.
+fn read_toml(roots: &Roots, tool: Tool) -> Result<TomlFile, String> {
+    let installed = if tool == Tool::Grok {
+        roots.grok_exe().is_file()
+    } else {
+        roots.codex_dir().is_dir()
+    };
+    if !installed {
+        return Err(format!(
+            "{} isn't installed. Install it, then rescan.",
+            tool.label()
+        ));
+    }
+    let path = toml_path(roots, tool);
     let display = roots.display(&path);
     let original = read_opt(&path)?;
     let text = std::str::from_utf8(original.as_deref().unwrap_or_default())
@@ -828,11 +884,12 @@ fn read_codex(roots: &Roots) -> Result<CodexFile, String> {
     Ok((display, original, text))
 }
 
-/// The preview and write of a changed Codex config. `words` are the title and the done message.
+/// The preview and write of a changed Codex or Grok config. `words` are title and done message.
 #[allow(clippy::too_many_arguments)]
-fn codex_plan(
+fn toml_plan(
     roots: &Roots,
     backups_dir: &Path,
+    tool: Tool,
     display: String,
     original: Option<Vec<u8>>,
     words: (String, String),
@@ -840,11 +897,11 @@ fn codex_plan(
     new: String,
     name: &str,
 ) -> (Plan, Action) {
-    let path = roots.codex_config();
+    let path = toml_path(roots, tool);
     let mut notes = Vec::new();
     let mut backups = Vec::new();
     if original.is_some() {
-        backups.push(roots.display(&backup_path(backups_dir, Tool::Codex, &path, "<time>")));
+        backups.push(roots.display(&backup_path(backups_dir, tool, &path, "<time>")));
     } else {
         notes.push(
             "This file doesn't exist yet, so there's nothing to back up. The hub creates it."
@@ -855,7 +912,7 @@ fn codex_plan(
         plan_id: String::new(),
         file_label: "File to change".into(),
         title: words.0,
-        subtitle: subtitle(Tool::Codex),
+        subtitle: subtitle(tool),
         files: vec![display.clone()],
         diff,
         command: None,
@@ -863,7 +920,7 @@ fn codex_plan(
         notes,
     };
     let action = Action::WriteFile {
-        tool: Tool::Codex,
+        tool,
         path,
         display,
         expected: original,
@@ -872,6 +929,43 @@ fn codex_plan(
         message: words.1,
     };
     (plan, action)
+}
+
+/// Removes `[mcp_servers.<name>]` from `~/.grok/config.toml` through `codextoml::remove_server`,
+/// keeping comments and unrelated settings and backing up the file first (T-230).
+fn plan_remove_grok(
+    roots: &Roots,
+    backups_dir: &Path,
+    name: &str,
+) -> Result<(Plan, Action), String> {
+    let (display, original, text) = read_toml(roots, Tool::Grok)?;
+    let entry = toml::from_str::<toml::Table>(text.trim_start_matches('\u{feff}'))
+        .ok()
+        .and_then(|t| serde_json::to_value(t.get("mcp_servers")?.get(name)?).ok())
+        .ok_or_else(|| format!("{name} isn't in Grok's config any more. Rescan."))?;
+    let new = super::codextoml::remove_server(Tool::Grok, &text, name)?;
+    let diff = super::codextoml::preview(Tool::Grok, name, &entry)
+        .lines()
+        .map(|l| super::model::DiffLine {
+            kind: super::model::DiffKind::Del,
+            text: l.to_string(),
+        })
+        .collect();
+    let mut out = toml_plan(
+        roots,
+        backups_dir,
+        Tool::Grok,
+        display,
+        original,
+        (format!("Remove {name}"), format!("Removed {name}.")),
+        diff,
+        new,
+        name,
+    );
+    out.0
+        .notes
+        .push("Undo puts it back from the backup.".into());
+    Ok(out)
 }
 
 /// Codex's own `codex mcp remove`: it edits its TOML in place, which Central only appends to.
@@ -953,6 +1047,9 @@ fn plan_remove(roots: &Roots, backups_dir: &Path, id: &str) -> Result<(Plan, Act
     if let Ok((Tool::Codex, "mcp", name)) = parse_id(id) {
         return plan_remove_codex(roots, backups_dir, name);
     }
+    if let Ok((Tool::Grok, "mcp", name)) = parse_id(id) {
+        return plan_remove_grok(roots, backups_dir, name);
+    }
     let (loc, doc) = locate_mcp(roots, id)?;
     let mut v = doc.value.clone();
     v[loc.map_key]
@@ -987,9 +1084,9 @@ fn plan_update(
 ) -> Result<(Plan, Action), String> {
     let (tool, _, name) = parse_id(id)?;
     let words = (format!("Update {name}"), format!("Updated {name} to {to}."));
-    if tool == Tool::Codex {
-        let (display, original, text) = read_codex(roots)?;
-        let new = super::codextoml::set_arg(&text, name, from, to)?;
+    if matches!(tool, Tool::Codex | Tool::Grok) {
+        let (display, original, text) = read_toml(roots, tool)?;
+        let new = super::codextoml::set_arg(tool, &text, name, from, to)?;
         let line = |kind, text: &str| super::model::DiffLine {
             kind,
             text: text.to_string(),
@@ -998,9 +1095,10 @@ fn plan_update(
             line(super::model::DiffKind::Del, from),
             line(super::model::DiffKind::Add, to),
         ];
-        return Ok(codex_plan(
+        return Ok(toml_plan(
             roots,
             backups_dir,
+            tool,
             display,
             original,
             words,
@@ -1132,6 +1230,11 @@ fn plan_install(
         Tool::ClaudeCode => vec!["plugin".into(), "install".into(), t.to_string()],
         Tool::Antigravity => vec!["plugin".into(), "install".into(), t.to_string()],
         Tool::Codex => vec!["plugin".into(), "add".into(), t.to_string()],
+        Tool::Grok => {
+            return Err(
+                "Central doesn't manage Grok plugins. Manage them in Grok with /plugins.".into(),
+            );
+        }
         _ => return Err(read_only_msg(tool)),
     };
     cli_plan(
@@ -1146,6 +1249,11 @@ fn plan_install(
 
 fn plan_uninstall(roots: &Roots, backups_dir: &Path, id: &str) -> Result<(Plan, Action), String> {
     let (tool, kind, name) = parse_id(id)?;
+    if tool == Tool::Grok {
+        return Err(
+            "Central doesn't manage Grok plugins. Manage them in Grok with /plugins.".into(),
+        );
+    }
     if kind != "plugin" || tool == Tool::ClaudeAi {
         return Err(read_only_msg(tool));
     }
@@ -1178,7 +1286,11 @@ fn plan_undo(
     let known = super::backups::managed_files(roots)
         .into_iter()
         .map(|(_, p, _)| p)
-        .chain([roots.claude_installed_plugins(), roots.codex_config()])
+        .chain([
+            roots.claude_installed_plugins(),
+            roots.codex_config(),
+            roots.grok_config(),
+        ])
         .any(|p| p == rec.path);
     let backup_ok = rec
         .backup
@@ -1637,12 +1749,12 @@ pub(super) fn online_url(roots: &Roots, tool: Tool, name: &str) -> Result<(Strin
 
 /// A server as `tool` has it stored, secrets included: for use in the core only.
 pub(super) fn stored_entry(roots: &Roots, tool: Tool, name: &str) -> Result<Value, String> {
-    let entry = if tool == Tool::Codex {
-        let text = read_opt(&roots.codex_config())?.unwrap_or_default();
+    let entry = if matches!(tool, Tool::Codex | Tool::Grok) {
+        let text = read_opt(&toml_path(roots, tool))?.unwrap_or_default();
         toml::from_str::<toml::Table>(String::from_utf8_lossy(&text).trim_start_matches('\u{feff}'))
             .ok()
             .and_then(|t| serde_json::to_value(t.get("mcp_servers")?.get(name)?).ok())
-            .ok_or_else(|| format!("{name} isn't in Codex's config any more."))?
+            .ok_or_else(|| format!("{name} isn't in {}'s config any more.", tool.label()))?
     } else {
         raw_mcp_entry(roots, &format!("{}:mcp:{name}", tool.key()))?.2
     };
@@ -1652,6 +1764,30 @@ pub(super) fn stored_entry(roots: &Roots, tool: Tool, name: &str) -> Result<Valu
 /// The unmasked entry of an MCP server and whether it is on. Only for building a worker's
 /// MCP config file (share.rs); the value never goes to the UI.
 pub fn raw_mcp_entry(roots: &Roots, id: &str) -> Result<(Tool, String, Value, bool), String> {
+    if let Ok((Tool::Grok, "mcp", name)) = parse_id(id)
+        && !name.contains('/')
+    {
+        let text = read_opt(&roots.grok_config())?.unwrap_or_default();
+        let table = toml::from_str::<toml::Table>(
+            String::from_utf8_lossy(&text).trim_start_matches('\u{feff}'),
+        )
+        .map_err(|_| "Grok's config.toml isn't valid TOML.".to_string())?;
+        let entry = table
+            .get("mcp_servers")
+            .and_then(|m| m.get(name))
+            .and_then(|v| serde_json::to_value(v).ok())
+            .ok_or_else(|| format!("{name} isn't in Grok's config any more."))?;
+        let in_disabled = table
+            .get("disabled_mcp_servers")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(name)));
+        let on = entry
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+            && !in_disabled;
+        return Ok((Tool::Grok, name.to_string(), entry, on));
+    }
     let (loc, doc) = locate_mcp(roots, id)?;
     let entry = doc.value[loc.map_key][&loc.name].clone();
     let on = loc.map_key == "mcpServers"

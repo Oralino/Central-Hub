@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 export type Kind = "mcp" | "plugin" | "skill" | "agent" | "connector";
-export type Tool = "claudeCode" | "antigravity" | "codex" | "claudeAi";
+export type Tool = "claudeCode" | "antigravity" | "codex" | "grok" | "claudeAi";
 
 export interface Extension {
   id: string;
@@ -277,7 +277,7 @@ export function onSuggestionsChanged(handler: () => void): () => void {
 // Discover catalogue, community search, pasted installs and updates contract (T-212).
 export interface BrowseItem {
   entry: CatalogueEntry;
-  installed: { tool: Tool; name: string; enabled: boolean }[];
+  installed: { tool: Tool; name: string; enabled: boolean; from?: Tool | null }[];
 }
 
 export interface BrowsePage {

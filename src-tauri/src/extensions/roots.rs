@@ -64,6 +64,22 @@ impl Roots {
         }
         self.home.join(".gemini").join("bin").join("agy.exe")
     }
+    /// Grok Build's home folder (T-230).
+    pub fn grok_dir(&self) -> PathBuf {
+        self.home.join(".grok")
+    }
+    /// Grok's saved chats, one folder per chat id.
+    pub fn grok_sessions(&self) -> PathBuf {
+        self.grok_dir().join("agent-host").join("sessions")
+    }
+    pub fn grok_config(&self) -> PathBuf {
+        self.grok_dir().join("config.toml")
+    }
+    /// The Grok CLI: the owner's choice in Settings, else where its installer puts it.
+    pub fn grok_exe(&self) -> PathBuf {
+        crate::tools::override_for(crate::tools::ToolId::Grok)
+            .unwrap_or_else(|| self.grok_dir().join("bin").join("grok.exe"))
+    }
     /// Claude Code session history, one folder per project (T-009).
     pub fn claude_projects(&self) -> PathBuf {
         self.claude_dir().join("projects")

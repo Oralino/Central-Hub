@@ -17,6 +17,7 @@ use super::writer::{Action, UndoRecord, file_plan, fingerprint};
 /// Config files the hub writes, with the top-level keys it manages in each. `None` would mean
 /// the whole file. The plugin registry (`installed_plugins.json`) is left out: restoring it
 /// can't bring back plugin files, so it would point at plugins that aren't there.
+/// Codex and Grok `config.toml` files are backed up on every write and restored via Undo instead.
 pub fn managed_files(roots: &Roots) -> Vec<(Tool, PathBuf, Option<Vec<&'static str>>)> {
     vec![
         (

@@ -45,8 +45,8 @@ const CLAUDE_BLURB: Record<string, string> = {
 
 /** The providers each tab lists, in order. Local: runs on this PC. API: reached with a key or a hosted gateway. */
 const LOCAL_ORDER: LocalSourceId[] = ["ollama", "strata"];
-const API_ORDER: LocalSourceId[] = ["freellm", "anthropic", "openai"];
-const PAID: LocalSourceId[] = ["anthropic", "openai"];
+const API_ORDER: LocalSourceId[] = ["freellm", "anthropic", "openai", "xai"];
+const PAID: LocalSourceId[] = ["anthropic", "openai", "xai"];
 
 type Tab = "model" | "local" | "api";
 
@@ -61,6 +61,7 @@ const SOURCE_MARK: Record<LocalSourceId, Provider> = {
   freellm: "freellm",
   anthropic: "anthropicApi",
   openai: "openAi",
+  xai: "grokApi",
   strata: "strata",
 };
 
@@ -70,8 +71,8 @@ export const OPEN_SETTINGS_EVENT = "hub:open-settings";
 export const openSettings = (section: string) =>
   window.dispatchEvent(new CustomEvent<string>(OPEN_SETTINGS_EVENT, { detail: section }));
 
-/** The group that is open: a hosted agent ("claudeCode", "antigravity", "codex") or a local provider id. */
-type GroupId = "claudeCode" | "antigravity" | "codex" | LocalSourceId;
+/** The group that is open: a hosted agent ("claudeCode", "antigravity", "codex", "grok") or a local provider id. */
+type GroupId = "claudeCode" | "antigravity" | "codex" | "grok" | LocalSourceId;
 
 /** One line of a provider's status, and whether it is usable. */
 function sourceStatus(s: LocalSource): { on: boolean; text: string } {
@@ -121,14 +122,16 @@ function familyOf(catalog: ModelCatalog | null, pick: ModelPick | null): ModelFa
         ? catalog.antigravity
         : pick.tool === "codex"
           ? catalog.codex
-          : [];
+          : pick.tool === "grok"
+            ? catalog.grok
+            : [];
   return matchModel(list, pick.model);
 }
 
 /** The group that holds the picked model, so the menu opens with it showing. */
 function groupOf(pick: ModelPick | null): GroupId {
   if (pick?.source) return pick.source;
-  return pick?.tool === "antigravity" || pick?.tool === "codex" ? pick.tool : "claudeCode";
+  return pick?.tool === "antigravity" || pick?.tool === "codex" || pick?.tool === "grok" ? pick.tool : "claudeCode";
 }
 
 export function ModelControl(props: ModelControlProps) {
@@ -367,7 +370,7 @@ function OptionsTitle({ children }: { children: ReactNode }) {
 /** "N models", or "1 model". */
 const countLabel = (n: number) => `${n} ${n === 1 ? "model" : "models"}`;
 
-/** The Model tab: Claude Code, Antigravity and Codex groups, then options for the picked model. */
+/** The Model tab: Claude Code, Antigravity, Codex and Grok groups, then options for the picked model. */
 function ModelTab({
   catalog,
   family,
@@ -388,11 +391,13 @@ function ModelTab({
   const inClaude = !!value && !value.source && value.tool === "claudeCode";
   const inAgy = !!value && !value.source && value.tool === "antigravity";
   const inCodex = !!value && !value.source && value.tool === "codex";
+  const inGrok = !!value && !value.source && value.tool === "grok";
   const effortValue = family ? fitEffort(family, effort) : null;
   // The row each model is shown on, so only one row is ever checked.
   const claudeRow = inClaude ? matchModel(catalog.claude, value.model)?.id : undefined;
   const agyRow = inAgy ? matchModel(catalog.antigravity, value.model)?.id : undefined;
   const codexRow = inCodex ? matchModel(catalog.codex, value.model)?.id : undefined;
+  const grokRow = inGrok ? matchModel(catalog.grok, value.model)?.id : undefined;
   const currentRow =
     currentTarget && !currentTarget.source && currentTarget.tool === "claudeCode"
       ? matchModel(catalog.claude, currentTarget.model)?.id
@@ -450,7 +455,20 @@ function ModelTab({
           <ModelRow key={f.id} title={f.label} checked={f.id === codexRow} onSelect={() => onPickModel("codex", f)} />
         ))}
       </ProviderGroup>
-      {family && (inClaude || inAgy || inCodex) && (
+      <ProviderGroup
+        provider="grok"
+        title="Grok"
+        subtitle={catalog.grokError ?? countLabel(catalog.grok.length)}
+        hint={open !== "grok" && inGrok ? "current" : undefined}
+        open={open === "grok"}
+        disabled={catalog.grok.length === 0}
+        onToggle={() => toggle("grok")}
+      >
+        {catalog.grok.map((f) => (
+          <ModelRow key={f.id} title={f.label} checked={f.id === grokRow} onSelect={() => onPickModel("grok", f)} />
+        ))}
+      </ProviderGroup>
+      {family && (inClaude || ((inAgy || inCodex || inGrok) && family.efforts.length > 0)) && (
         <div className="sticky bottom-0 mt-1 border-t border-line bg-surface-overlay">
           <OptionsTitle>Options for {family.label}</OptionsTitle>
           {inClaude && (

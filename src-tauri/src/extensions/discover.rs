@@ -18,11 +18,14 @@ use super::writer;
 const PAGE: usize = 40;
 
 /// Where an entry is already installed. Mirrors `BrowseItem` in `api.ts`.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Installed {
     tool: Tool,
     name: String,
     enabled: bool,
+    /// Set when `tool` loads this server from another tool (e.g. Grok from Claude Code).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<Tool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -39,12 +42,14 @@ pub struct Page {
     fetched_at: Option<u64>,
 }
 
-/// A server matches by the name Central gives it, a plugin by its own name.
-fn installed(entry: &Entry, have: &[Extension]) -> Vec<Installed> {
+/// A server matches by the name Central gives it, a plugin by its own name. When Grok reads
+/// `~/.claude.json`, an active Claude Code MCP server also counts as installed in Grok.
+fn installed(entry: &Entry, have: &[Extension], grok_from_claude: bool) -> Vec<Installed> {
     let name = server_name(entry);
     let plugin = entry.options.iter().find_map(|o| o.plugin.as_deref());
     let short = plugin.map(|p| p.split('@').next().unwrap_or(p));
-    have.iter()
+    let mut out: Vec<Installed> = have
+        .iter()
         .filter(|e| e.parent.is_none() && e.kind == entry.kind)
         .filter(|e| entry.options.iter().any(|o| o.tools.contains(&e.tool)))
         .filter(|e| match (plugin, short) {
@@ -58,16 +63,39 @@ fn installed(entry: &Entry, have: &[Extension]) -> Vec<Installed> {
             tool: e.tool,
             name: e.name.clone(),
             enabled: e.enabled,
+            from: None,
         })
-        .collect()
+        .collect();
+    if grok_from_claude
+        && entry.kind == Kind::Mcp
+        && entry.options.iter().any(|o| o.tools.contains(&Tool::Grok))
+        && !out.iter().any(|i| i.tool == Tool::Grok)
+        && let Some(cc) = out
+            .iter()
+            .find(|i| i.tool == Tool::ClaudeCode && i.enabled)
+            .cloned()
+    {
+        out.push(Installed {
+            tool: Tool::Grok,
+            name: cc.name,
+            enabled: true,
+            from: Some(Tool::ClaudeCode),
+        });
+    }
+    out
 }
 
 fn items(entries: Vec<Entry>, state: &ExtensionsState) -> Vec<Item> {
-    let have = state.list().extensions;
+    let inv = state.list();
+    let grok_installed = inv
+        .tools
+        .iter()
+        .any(|t| t.tool == Tool::Grok && t.installed);
+    let grok_from_claude = grok_installed && super::scan::grok_loads_claude_mcps(&state.roots);
     entries
         .into_iter()
         .map(|entry| Item {
-            installed: installed(&entry, &have),
+            installed: installed(&entry, &inv.extensions, grok_from_claude),
             entry,
         })
         .collect()

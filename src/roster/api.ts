@@ -3,7 +3,16 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type ProviderKind =
-  "claudeCode" | "anthropicApi" | "openAi" | "codex" | "ollama" | "strata" | "antigravity" | "freeLlmApi";
+  | "claudeCode"
+  | "anthropicApi"
+  | "openAi"
+  | "codex"
+  | "ollama"
+  | "strata"
+  | "antigravity"
+  | "grok"
+  | "grokApi"
+  | "freeLlmApi";
 
 export type HarnessKind = "native" | "claudeCode" | "hubToolLoop" | "agyCli";
 
@@ -157,6 +166,22 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
     harnesses: ["native"],
     fallbackModels: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
   },
+  grok: {
+    kind: "grok",
+    label: "Grok",
+    billed: false,
+    defaultHarness: "native",
+    harnesses: ["native"],
+    fallbackModels: ["grok-4.7", "grok-4.6"],
+  },
+  grokApi: {
+    kind: "grokApi",
+    label: "Grok API",
+    billed: true,
+    defaultHarness: "hubToolLoop",
+    harnesses: ["hubToolLoop"],
+    fallbackModels: ["grok-4.7", "grok-4.6", "grok-4.3"],
+  },
 };
 
 export const HARNESS_LABELS: Record<HarnessKind, string> = {
@@ -190,6 +215,8 @@ const STATUS_ID_TO_PROVIDER: Record<string, ProviderKind> = {
   openai: "openAi",
   open_ai: "openAi",
   codex: "codex",
+  grok: "grok",
+  xai: "grokApi",
   ollama: "ollama",
   strata: "strata",
   antigravity: "antigravity",

@@ -114,7 +114,8 @@ pub fn install_command(tool: Tool, target: &str) -> String {
     match tool {
         Tool::Codex => format!("codex plugin add {target}"),
         Tool::Antigravity => format!("agy plugin install {target}"),
-        _ => format!("claude plugin install {target}"),
+        Tool::Grok => "Manage Grok plugins in Grok with /plugins.".into(),
+        Tool::ClaudeCode | Tool::ClaudeAi | Tool::Hub => format!("claude plugin install {target}"),
     }
 }
 

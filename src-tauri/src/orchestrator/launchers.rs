@@ -1,8 +1,9 @@
 //! Real worker launchers for build jobs (T-012): turns a `WorkerContext` into a running
 //! worker inside its task worktree. CLI tools (Claude Code, Antigravity, Codex) run as child
 //! processes in a Windows Job Object (`providers::process`); raw models (Anthropic API,
-//! Ollama, FreeLLMAPI, Strata) run in the hub's own tool loop (`harness::run_tool_loop`),
-//! confined to the worktree. Registered by `register_real_providers`, called from lib.rs.
+//! Grok API, Ollama, FreeLLMAPI, Strata) run in the hub's own tool loop
+//! (`harness::run_tool_loop`), confined to the worktree. Registered by
+//! `register_real_providers`, called from lib.rs.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use crate::providers::credentials::{CredentialStore, load_provider_key};
 use crate::providers::process::{self, CliCommand, Limits};
 use crate::providers::strata::{self, StrataHarness};
 use crate::providers::{
-    Effort, PermissionMode, RunningTask, antigravity, claude_cli, ollama, openai,
+    Effort, PermissionMode, RunningTask, antigravity, claude_cli, grok, grok_acp, ollama, openai,
 };
 use crate::rules::deliver::{check_job_fit, text_for, with_rules};
 use crate::rules::{Audience, Loads};
@@ -42,8 +43,12 @@ pub enum LaunchPlan {
     AntigravityCli,
     /// `codex exec` in the worktree (T-071).
     CodexCli,
+    /// `grok agent stdio` in the worktree (T-230).
+    GrokCli,
     /// The hub's tool loop driving a raw model.
     ToolLoop(Backend),
+    /// The hub's tool loop driving xAI's Grok API (cannot run through Claude Code).
+    GrokApiToolLoop,
 }
 
 /// Which model service a worker talks to; shared with hub chats since T-034.
@@ -62,11 +67,20 @@ pub fn plan_launch(provider: &str, harness: Option<&str>) -> Result<LaunchPlan, 
             return Ok(LaunchPlan::ClaudeCli(Backend::Anthropic));
         }
         "antigravity" | "agy" => return Ok(LaunchPlan::AntigravityCli),
+        "grok" => return Ok(LaunchPlan::GrokCli),
         "anthropicapi" | "anthropic" => Backend::AnthropicApi,
         "ollama" => Backend::Ollama,
         "freellmapi" | "freellm" => Backend::FreeLlm,
         "strata" => Backend::Strata,
         "codex" | "codexcli" => return Ok(LaunchPlan::CodexCli),
+        "grokapi" | "grok_api" | "xai" => {
+            if via_claude {
+                return Err(
+                    "Claude Code can't use the Grok API. Use the hub tool loop instead.".into(),
+                );
+            }
+            return Ok(LaunchPlan::GrokApiToolLoop);
+        }
         "openai" => {
             return Err(
                 "OpenAI API workers are not supported yet. Use Codex for OpenAI models.".into(),
@@ -321,6 +335,25 @@ impl RealLauncher {
         strata::read_connect(&bin, StrataHarness::ClaudeCode, Duration::from_secs(15))
     }
 
+    /// Builds an OpenAI-compatible `RawModel` for xAI's Grok API using the saved `xai` key.
+    /// Fails before making a request if no Grok API key is configured. Called by
+    /// `RealLauncher::start` and `OrchestratorLauncher::build`.
+    fn grok_api_model(
+        &self,
+        model_name: &str,
+        cancel: CancelToken,
+    ) -> Result<Arc<dyn RawModel>, String> {
+        let key = load_provider_key(self.store.as_ref(), "xai")?.ok_or_else(|| {
+            "No Grok API key is saved. Add one in Settings > Providers.".to_string()
+        })?;
+        Ok(Arc::new(OpenAiCompatRawModel::new(
+            openai::GROK_API_BASE_URL.to_string(),
+            Some(key),
+            model_name.to_string(),
+            cancel,
+        )))
+    }
+
     fn raw_model(
         &self,
         ctx: &WorkerContext,
@@ -451,6 +484,9 @@ impl OrchestratorLauncher for RealLauncher {
                 ctx.cancel.clone(),
                 Backend::Strata,
             )?)),
+            "grokapi" | "grok_api" | "xai" => Ok(OrchestratorBackend::RawModel(
+                self.grok_api_model(&ctx.model, ctx.cancel.clone())?,
+            )),
             "antigravity" | "agy" => {
                 let exe = self.roots.agy_exe();
                 if !exe.is_file() {
@@ -537,6 +573,33 @@ fn stop_after(
 }
 
 impl RealLauncher {
+    /// Launches a raw model inside the hub tool loop with the worker's sandbox and rules.
+    /// Shared by `LaunchPlan::ToolLoop` and `LaunchPlan::GrokApiToolLoop`.
+    fn start_tool_loop(&self, ctx: WorkerContext, model: Arc<dyn RawModel>) -> RunningTask {
+        let rules = text_for(&ctx.worktree_path, Loads::Nothing, Audience::Subagent);
+        let mut config = HarnessConfig {
+            system_prompt: (!rules.is_empty()).then_some(rules),
+            read_only: ctx.read_only,
+            ..HarnessConfig::default()
+        };
+        if ctx.read_only {
+            // Reviewer and QA: only `git` (the sandbox limits it to status, diff, log,
+            // show, rev-parse, ls-files, grep). python, npm, cargo etc. can write.
+            config.sandbox.allowlist = CommandAllowlist::from_names(["git"]);
+        } else if self.worker_permission(&ctx) == PermissionMode::FullAccess {
+            // Opt-in: any program, not only the build/test allowlist. File tools
+            // stay confined to the worktree.
+            config.sandbox.allowlist = CommandAllowlist::unrestricted();
+        }
+        run_tool_loop(
+            PathBuf::from(&ctx.worktree_path),
+            model,
+            ctx.prompt,
+            config,
+            ctx.cancel,
+        )
+    }
+
     fn start(&self, ctx: WorkerContext) -> Result<RunningTask, String> {
         let plan = plan_launch(&ctx.provider, ctx.harness.as_deref())?;
         if let LaunchPlan::ClaudeCli(backend) | LaunchPlan::ToolLoop(backend) = &plan {
@@ -546,6 +609,8 @@ impl RealLauncher {
                 _ => "",
             };
             check_job_fit(&ctx.worktree_path, Audience::Subagent, source, &ctx.model)?;
+        } else if matches!(plan, LaunchPlan::GrokApiToolLoop) {
+            check_job_fit(&ctx.worktree_path, Audience::Subagent, "", &ctx.model)?;
         }
         match plan {
             LaunchPlan::ClaudeCli(backend) => {
@@ -580,6 +645,67 @@ impl RealLauncher {
                     None => process::start(cmd, parse, Limits::default()),
                 }
                 .map_err(|e| format!("Couldn't start Claude Code: {e}."))
+            }
+            LaunchPlan::GrokCli => {
+                // As with Claude Code: a reader can't change anything, and "Ask every time" asks.
+                let mode = self.claude_permission(ctx.full_access);
+                let access = if ctx.read_only {
+                    grok_acp::Access::ReadOnly
+                } else {
+                    grok_acp::Access::Mode(mode)
+                };
+                let approval = match &self.approvals {
+                    Some(a) if !ctx.read_only && mode == PermissionMode::Ask => Some(a.open_acp(
+                        "Grok",
+                        ApprovalSource::Job {
+                            job_id: ctx.job_id.clone(),
+                            task_id: ctx.task_id.clone(),
+                            agent_id: ctx.agent_id.clone(),
+                            role: ctx.role.clone(),
+                            provider: ctx.provider.clone(),
+                            model: ctx.model.clone(),
+                        },
+                        &ctx.worktree_path,
+                        None,
+                    )?),
+                    _ => None,
+                };
+                let prompt = with_rules(
+                    &ctx.prompt,
+                    &ctx.worktree_path,
+                    Loads::Grok,
+                    Audience::Subagent,
+                );
+                let model = ctx.model.trim();
+                let (cmd, parser) = grok::run(
+                    &self.roots,
+                    self.store.as_ref(),
+                    grok::Start {
+                        open: grok_acp::Open::New,
+                        cwd: ctx.worktree_path.clone(),
+                        model: (!model.is_empty() && model != "default").then(|| model.to_string()),
+                        effort: parse_effort(ctx.effort.as_deref()),
+                        access,
+                        prompt: &prompt,
+                    },
+                )?;
+                // Only the MCP servers the job shares.
+                let parser = match &ctx.mcp_config_path {
+                    Some(path) => {
+                        let text = std::fs::read_to_string(path)
+                            .map_err(|e| format!("Couldn't read the job's MCP servers: {e}."))?;
+                        let servers = crate::providers::acp::servers_of(&text)?;
+                        crate::subagents::parent::rewrite_writes(parser, move |v| {
+                            crate::providers::acp::add_servers(v, &servers);
+                        })
+                    }
+                    None => parser,
+                };
+                match approval {
+                    Some(a) => a.start_acp(cmd, parser, Limits::default()),
+                    None => process::start_interactive_plain(cmd, parser, Limits::default()),
+                }
+                .map_err(|e| format!("Couldn't start Grok: {e}."))
             }
             LaunchPlan::AntigravityCli => {
                 let exe = self.roots.agy_exe();
@@ -626,28 +752,11 @@ impl RealLauncher {
             }
             LaunchPlan::ToolLoop(backend) => {
                 let model = self.raw_model(&ctx, backend)?;
-                let rules = text_for(&ctx.worktree_path, Loads::Nothing, Audience::Subagent);
-                let mut config = HarnessConfig {
-                    system_prompt: (!rules.is_empty()).then_some(rules),
-                    read_only: ctx.read_only,
-                    ..HarnessConfig::default()
-                };
-                if ctx.read_only {
-                    // Reviewer and QA: only `git` (the sandbox limits it to status, diff, log,
-                    // show, rev-parse, ls-files, grep). python, npm, cargo etc. can write.
-                    config.sandbox.allowlist = CommandAllowlist::from_names(["git"]);
-                } else if self.worker_permission(&ctx) == PermissionMode::FullAccess {
-                    // Opt-in: any program, not only the build/test allowlist. File tools
-                    // stay confined to the worktree.
-                    config.sandbox.allowlist = CommandAllowlist::unrestricted();
-                }
-                Ok(run_tool_loop(
-                    PathBuf::from(&ctx.worktree_path),
-                    model,
-                    ctx.prompt,
-                    config,
-                    ctx.cancel,
-                ))
+                Ok(self.start_tool_loop(ctx, model))
+            }
+            LaunchPlan::GrokApiToolLoop => {
+                let model = self.grok_api_model(&ctx.model, ctx.cancel.clone())?;
+                Ok(self.start_tool_loop(ctx, model))
             }
         }
     }
@@ -667,8 +776,10 @@ pub fn register_real_providers(
     for name in [
         "claudeCode",
         "antigravity",
+        "grok",
         "codex",
         "anthropicApi",
+        "grokApi",
         "ollama",
         "freeLlmApi",
         "strata",
@@ -748,6 +859,7 @@ mod tests {
             plan_launch("antigravity", None).unwrap(),
             LaunchPlan::AntigravityCli
         );
+        assert_eq!(plan_launch("grok", None).unwrap(), LaunchPlan::GrokCli);
         assert_eq!(
             plan_launch("anthropicApi", Some("hubToolLoop")).unwrap(),
             LaunchPlan::ToolLoop(Backend::AnthropicApi)
@@ -772,6 +884,19 @@ mod tests {
             plan_launch("codex", Some("native")).unwrap(),
             LaunchPlan::CodexCli
         );
+        assert_eq!(
+            plan_launch("grokApi", None).unwrap(),
+            LaunchPlan::GrokApiToolLoop
+        );
+        assert_eq!(
+            plan_launch("grokApi", Some("hubToolLoop")).unwrap(),
+            LaunchPlan::GrokApiToolLoop
+        );
+        assert_eq!(
+            plan_launch("xai", Some("native")).unwrap(),
+            LaunchPlan::GrokApiToolLoop
+        );
+        assert!(plan_launch("grokApi", Some("claudeCode")).is_err());
         assert!(plan_launch("openAi", None).is_err());
         assert!(plan_launch("nope", None).is_err());
     }
@@ -985,5 +1110,54 @@ mod tests {
         cancel.cancel();
         std::thread::sleep(Duration::from_millis(500));
         assert_eq!(hit.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn grok_api_launcher_uses_only_the_xai_key_for_workers_and_orchestrator() {
+        use crate::providers::credentials::{MemoryCredentialStore, save_provider_key};
+        let dir = tempfile::tempdir().unwrap();
+        let roots = Roots::new(dir.path().to_path_buf());
+
+        // An OpenAI key alone must never satisfy a Grok API worker or orchestrator.
+        let openai_only = Arc::new(MemoryCredentialStore::new());
+        save_provider_key(openai_only.as_ref(), "openai", "sk-openai-only-1234").unwrap();
+        let launcher_no_xai = RealLauncher::new(
+            roots.clone(),
+            openai_only,
+            Arc::new(WorkerSettings::default),
+            None,
+        );
+        let err = launcher_no_xai
+            .grok_api_model("grok-4.7", CancelToken::new())
+            .err()
+            .unwrap();
+        assert!(err.contains("Grok API"), "{err}");
+        assert!(!err.contains("sk-openai-only-1234"), "{err}");
+
+        // With an xAI key saved, both the worker raw model and orchestrator backend build.
+        let with_xai = Arc::new(MemoryCredentialStore::new());
+        save_provider_key(with_xai.as_ref(), "xai", "xai-worker-secret-5678").unwrap();
+        let launcher = RealLauncher::new(roots, with_xai, Arc::new(WorkerSettings::default), None);
+        let model = launcher
+            .grok_api_model("grok-4.7", CancelToken::new())
+            .unwrap();
+        assert_eq!(model.model_name(), "grok-4.7");
+
+        let ctx = OrchestratorContext {
+            job_id: "j-grok".into(),
+            provider: "grokApi".into(),
+            model: "grok-4.7".into(),
+            effort: None,
+            goal: "Test".into(),
+            repo_path: dir.path().join("repo"),
+            job_branch: "hub/job-j-grok".into(),
+            workers: Vec::new(),
+            runtime_dir: dir.path().join("runtime"),
+            cancel: CancelToken::new(),
+        };
+        assert!(matches!(
+            launcher.build(&ctx).unwrap(),
+            OrchestratorBackend::RawModel(m) if m.model_name() == "grok-4.7"
+        ));
     }
 }

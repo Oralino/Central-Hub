@@ -22,7 +22,7 @@ const NAME_RE = /^[A-Za-z0-9_-]+$/;
 // A hidden argument shows as "••••• #N", N being its position in the stored list, so lines
 // can be moved, added or deleted without a kept value landing in the wrong place.
 const KEPT_RE = /^•••••\s*#(\d+)$/;
-const ADD_TOOLS: Tool[] = ["claudeCode", "codex", "antigravity"];
+const ADD_TOOLS: Tool[] = ["claudeCode", "codex", "antigravity", "grok"];
 
 export default function McpFormDialog({
   mode,
@@ -199,7 +199,13 @@ export default function McpFormDialog({
               { value: "plugin", label: "Plugin" },
             ]}
             value={tab}
-            onChange={setTab}
+            onChange={(next) => {
+              setTab(next);
+              if (next === "plugin" && tool === "grok") {
+                const fallback = ADD_TOOLS.find((t) => t !== "grok" && installed(t)) ?? "claudeCode";
+                setTool(fallback);
+              }
+            }}
           />
         )}
 
@@ -208,7 +214,12 @@ export default function McpFormDialog({
             <span className={label}>Add to</span>
             <div className="flex flex-wrap gap-1">
               {ADD_TOOLS.map((t) => (
-                <Chip key={t} pressed={tool === t} disabled={!installed(t)} onToggle={() => setTool(t)}>
+                <Chip
+                  key={t}
+                  pressed={tool === t}
+                  disabled={!installed(t) || (tab === "plugin" && t === "grok")}
+                  onToggle={() => setTool(t)}
+                >
                   {TOOL_LABEL[t]}
                 </Chip>
               ))}
