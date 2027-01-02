@@ -3,8 +3,8 @@
 //! - `/api/tags` local model listing
 //! - Harness B streaming `/api/chat` NDJSON parser and `Provider` implementation
 
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -326,6 +326,100 @@ pub fn loaded_models(base_url: &str, timeout: Duration) -> Result<Vec<String>, S
     parse_ps(&String::from_utf8_lossy(&body))
 }
 
+/// A model in Ollama's memory, as `GET /api/ps` lists it (T-232).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedModel {
+    pub name: String,
+    /// Graphics memory and RAM together.
+    pub bytes: Option<u64>,
+    pub context_tokens: Option<u64>,
+    /// When Ollama unloads it if nothing uses it, ms since the Unix epoch.
+    pub expires_ms: Option<u64>,
+}
+
+/// Milliseconds since the Unix epoch of a time as Ollama writes it, with a fraction and an
+/// offset ("2027-01-02T01:05:09.1234567-08:00").
+fn parse_time_ms(s: &str) -> Option<u64> {
+    let utc = crate::usage::quota::parse_rfc3339_utc(&format!("{}Z", s.get(..19)?))?;
+    let zone = s
+        .get(19..)?
+        .trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    let offset = if zone == "Z" {
+        0
+    } else {
+        let (hours, minutes) = zone.get(1..)?.split_once(':')?;
+        let secs = hours.parse::<i64>().ok()? * 3600 + minutes.parse::<i64>().ok()? * 60;
+        match zone.as_bytes()[0] {
+            b'+' => secs,
+            b'-' => -secs,
+            _ => return None,
+        }
+    };
+    u64::try_from(utc - offset).ok().map(|secs| secs * 1000)
+}
+
+/// The models of an `/api/ps` body with what the rail's pop-up shows. Called by
+/// `loaded_details`.
+pub fn parse_loaded(body: &str) -> Result<Vec<LoadedModel>, String> {
+    let v: Value = serde_json::from_str(body)
+        .map_err(|_| "Ollama's loaded-model list couldn't be read.".to_string())?;
+    let models = v["models"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    Ok(models
+        .iter()
+        .filter_map(|m| {
+            Some(LoadedModel {
+                name: m["name"].as_str()?.to_string(),
+                bytes: m["size"].as_u64().filter(|&n| n > 0),
+                context_tokens: m["context_length"].as_u64().filter(|&n| n > 0),
+                expires_ms: m["expires_at"].as_str().and_then(parse_time_ms),
+            })
+        })
+        .collect())
+}
+
+/// The models Ollama has in memory now. Called by `local_models::read` (T-232).
+pub fn loaded_details(base_url: &str, timeout: Duration) -> Result<Vec<LoadedModel>, String> {
+    let (status, body) = get_json(&format!("{base_url}/api/ps"), &[], timeout)?;
+    if !(200..=299).contains(&status) {
+        return Err(format!("Ollama answered {status}."));
+    }
+    parse_loaded(&String::from_utf8_lossy(&body))
+}
+
+/// A load or unload Central asked Ollama for: running, or a load that failed (`error`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Phase {
+    pub model: String,
+    pub loading: bool,
+    pub since_ms: u64,
+    pub error: Option<String>,
+}
+static PHASES: Mutex<Vec<Phase>> = Mutex::new(Vec::new());
+
+/// The changes `set_loaded` is making now, and its failed loads. Ollama itself doesn't say.
+pub fn phases() -> Vec<Phase> {
+    PHASES.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Drops the failed loads of models that are in memory after all, so an old failure doesn't show
+/// again once they unload. Called by `local_models::read`.
+pub fn forget_failures(loaded: &[LoadedModel]) {
+    PHASES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|p| p.error.is_none() || !loaded.iter().any(|m| same_model(&m.name, &p.model)));
+}
+
+/// Replaces what `PHASES` says about `model`.
+fn note_phase(model: &str, phase: Option<Phase>) {
+    let mut all = PHASES.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|p| !same_model(&p.model, model));
+    all.extend(phase);
+}
+
 /// The context window Ollama is running `model` at now, from `GET /api/ps`
 /// (`context_length`); `None` when it isn't loaded or Ollama doesn't say. Called by
 /// `chats::handoff::context_window_tokens`, which prefers it to the model's declared size.
@@ -375,7 +469,17 @@ pub fn set_loaded(
     load: bool,
     timeout: Duration,
 ) -> Result<(), String> {
-    generate(base_url, &load_body(model, load), timeout)
+    let phase = |error| Phase {
+        model: model.into(),
+        loading: load,
+        since_ms: super::now_ms(),
+        error,
+    };
+    note_phase(model, Some(phase(None)));
+    let out = generate(base_url, &load_body(model, load), timeout);
+    let failed = out.as_ref().err().filter(|_| load);
+    note_phase(model, failed.map(|e| phase(Some(e.clone()))));
+    out
 }
 
 /// Sends a prompt-less `POST /api/generate`, which changes what Ollama keeps in memory, and
@@ -517,6 +621,38 @@ impl OllamaChatParser {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn loaded_models_carry_size_context_and_expiry() {
+        let body = r#"{"models":[{"name":"a:latest","size":14238508645,"context_length":65536,
+            "expires_at":"2027-01-01T16:00:10.1234567-08:00"},
+            {"name":"b","expires_at":"2027-01-02T00:00:10Z"},{"size":1}]}"#;
+        let list = parse_loaded(body).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].bytes, Some(14_238_508_645));
+        assert_eq!(list[0].context_tokens, Some(65_536));
+        assert_eq!(list[0].expires_ms, Some(1_798_848_010_000));
+        assert_eq!(list[1].expires_ms, list[0].expires_ms);
+        assert_eq!(parse_time_ms("soon"), None);
+        assert!(parse_loaded("no").is_err());
+    }
+
+    #[test]
+    fn a_failed_load_is_forgotten_once_the_model_is_in_memory() {
+        let failed = |model: &str| Phase {
+            model: model.into(),
+            loading: true,
+            since_ms: 1,
+            error: Some("no room".into()),
+        };
+        // Names of its own: the list is shared with other tests.
+        note_phase("t232-a", Some(failed("t232-a")));
+        note_phase("t232-b", Some(failed("t232-b")));
+        forget_failures(&parse_loaded(r#"{"models":[{"name":"t232-a:latest"}]}"#).unwrap());
+        let left: Vec<String> = phases().into_iter().map(|p| p.model).collect();
+        assert!(!left.contains(&"t232-a".to_string()) && left.contains(&"t232-b".to_string()));
+        note_phase("t232-b", None);
+    }
+
     #[test]
     fn chat_body_carries_the_context_window_and_keep_alive_only_when_set() {
         let msgs = json!([{ "role": "user", "content": "hi" }]);

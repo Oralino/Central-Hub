@@ -19,6 +19,7 @@ pub mod gemini_web;
 pub mod github;
 mod guard;
 pub mod harness;
+pub mod local_models;
 mod memory;
 pub mod notify;
 pub mod orchestrator;
@@ -77,6 +78,7 @@ const ASYNC_COMMANDS: &[&str] = &[
     "list_archived_chats",
     "list_chats",
     "load_transcript",
+    "local_models",
     "merge_subagent",
     "preview_delete_chat",
     "provider_statuses",
@@ -89,6 +91,7 @@ const ASYNC_COMMANDS: &[&str] = &[
     "terminal_resize",
     "terminal_write",
     "unarchive_chat",
+    "unload_local_model",
 ];
 
 /// Lets only the app's own webview call Central's commands (T-154). The web pages Central shows are
@@ -570,6 +573,8 @@ pub fn run() {
             system::ollama_loaded,
             system::ollama_set_loaded,
             system::unload_other_local_models,
+            local_models::local_models,
+            local_models::unload_local_model,
             providers::strata_runtime::strata_models,
             providers::strata_runtime::strata_runs,
             providers::strata_runtime::strata_load,

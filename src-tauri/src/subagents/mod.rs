@@ -2984,6 +2984,33 @@ impl Subagents {
         result
     }
 
+    /// The subagents that run on a local model or wait for it to load, for `local_models`
+    /// (T-232). Those still waiting for a free slot aren't using it yet.
+    pub fn local_users(&self) -> Vec<crate::local_models::ModelUser> {
+        let st = self.state();
+        st.subs
+            .iter()
+            .filter(|(id, s)| s.gpu && !s.ended && !st.queue.contains(id))
+            .filter_map(|(id, s)| {
+                let (source, model) = s.model.key.strip_prefix("local:")?.split_once(':')?;
+                let source = ["ollama", "strata"].into_iter().find(|k| *k == source)?;
+                let member = s.info.hub.as_deref().map(|h| h.member.clone());
+                Some(crate::local_models::ModelUser {
+                    id: id.clone(),
+                    kind: "subagent",
+                    name: member
+                        .filter(|m| !m.is_empty())
+                        .unwrap_or_else(|| s.model.label.clone()),
+                    chat: None,
+                    since_ms: Some(s.info.started_ms).filter(|ms| *ms > 0),
+                    source,
+                    model: model.to_string(),
+                    active: true,
+                })
+            })
+            .collect()
+    }
+
     /// The owner's Stop in the subagent's tab.
     pub fn cancel_by_owner(&self, id: &str) -> bool {
         let live = self.state().subs.get(id).is_some_and(|s| !s.ended);

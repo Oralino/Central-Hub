@@ -2,9 +2,10 @@
 // tool onto either half, and says what is going on while the panel is closed: how full the context
 // is, files changed, work still running, and a page the chat's agent opened. Used by App on Chat.
 import type { PointerEvent } from "react";
-import type { ChatRef, ChatTool } from "../chats/api";
+import { chatKey, type ChatRef, type ChatTool } from "../chats/api";
 import { api } from "../chats/client";
 import { useLiveChat } from "../chats/liveRuns";
+import { ModelsButton } from "../localmodels/ModelsButton";
 import { PhoneButton } from "../phones/PhoneButton";
 import { Button, Rail, RailButton, ShareRing } from "../ui";
 import { PANEL_TOOLS, type PanelTool } from "./panelTools";
@@ -84,6 +85,7 @@ export function PanelRail({
           {...signal(t.id)}
         />
       ))}
+      <ModelsButton currentChat={chat ? chatKey(chat) : null} />
       <PhoneButton onOpenSettings={onOpenPhoneSettings} />
     </Rail>
   );

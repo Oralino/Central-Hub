@@ -483,6 +483,7 @@ struct Run {
     tool: Tool,
     chat_id: String,
     ollama_model: Option<String>,
+    strata_model: Option<String>,
     cancel: Option<Box<dyn Fn() + Send>>,
     cancel_requested: bool,
 }
@@ -592,6 +593,41 @@ impl ChatRuns {
             .collect()
     }
 
+    /// The replies running on a local model, for `local_models` (T-232).
+    pub fn local_users(&self) -> Vec<crate::local_models::ModelUser> {
+        // One lock at a time, as in `browser_owner`.
+        let mut users: Vec<_> = self
+            .runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter_map(|(id, r)| {
+                let (source, model) = match (&r.ollama_model, &r.strata_model) {
+                    (Some(m), _) => ("ollama", m.clone()),
+                    (None, Some(m)) => ("strata", m.clone()),
+                    (None, None) => return None,
+                };
+                let tool = serde_json::to_value(r.tool).ok()?;
+                Some(crate::local_models::ModelUser {
+                    id: id.clone(),
+                    kind: "chat",
+                    name: String::new(),
+                    chat: (!r.chat_id.is_empty())
+                        .then(|| format!("{}:{}", tool.as_str().unwrap_or_default(), r.chat_id)),
+                    since_ms: None,
+                    source,
+                    model,
+                    active: true,
+                })
+            })
+            .collect();
+        let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        for u in &mut users {
+            u.since_ms = live.get(&u.id).map(|r| r.started_at_ms);
+        }
+        users
+    }
+
     /// The chat a browser tool call belongs to (T-125), as the panel's chat key
     /// (`<tool>:<chat id>`). `run` is the call's `X-Hub-Run`: a reply in flight, or one whose
     /// process still waits on background tasks. With no run (Antigravity, whose MCP config is
@@ -686,6 +722,7 @@ impl ChatRuns {
                 tool,
                 chat_id: id.to_string(),
                 ollama_model: None,
+                strata_model: None,
                 cancel: None,
                 cancel_requested: false,
             },
@@ -1707,6 +1744,10 @@ fn launch_with_reservation(
     let source = running_on.as_ref().map(|b| b.source.clone());
     // A reply on Strata keeps the model the hub started from its idle stop (T-038).
     let on_strata = source.as_deref() == Some("strata");
+    let strata_model = running_on
+        .as_ref()
+        .filter(|_| on_strata)
+        .map(|b| b.model.clone());
     let ollama_model = running_on.filter(|b| b.source == "ollama").map(|b| b.model);
     let model = hub
         .as_ref()
@@ -1756,6 +1797,7 @@ fn launch_with_reservation(
                 tool,
                 chat_id: chat_id.clone(),
                 ollama_model,
+                strata_model,
                 cancel: None,
                 cancel_requested: false,
             },
@@ -4139,6 +4181,7 @@ pub fn switch_chat_model(
                 tool,
                 chat_id: id.clone(),
                 ollama_model: None,
+                strata_model: None,
                 cancel: None,
                 cancel_requested: false,
             },
@@ -5268,6 +5311,7 @@ mod tests {
             tool,
             chat_id: chat_id.into(),
             ollama_model: None,
+            strata_model: None,
             cancel: None,
             cancel_requested: false,
         }
@@ -6283,6 +6327,7 @@ mod tests {
                     tool,
                     chat_id: "chat-a".into(),
                     ollama_model: None,
+                    strata_model: None,
                     cancel: None,
                     cancel_requested: false,
                 },
@@ -6332,6 +6377,7 @@ mod tests {
                 tool: Tool::ClaudeCode,
                 chat_id: "chat-a".into(),
                 ollama_model: None,
+                strata_model: None,
                 cancel: None,
                 cancel_requested: false,
             },

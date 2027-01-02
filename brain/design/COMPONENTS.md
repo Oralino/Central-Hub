@@ -537,14 +537,15 @@ type TabsProps = { tabs: TabsItem[]; activeId: string; onSelect: (id: string) =>
 The column of tool buttons at the window's right edge (T-151, no reference image in `components/img/` yet; mockup `mockups/side-panel-redesign.html`).
 
 - `Rail`: a 64px `nav` (`RAIL_WIDTH`) on `surface-sunk` with a `line-strong` left hairline, above a panel that slides over.
-- `RailButton`: 56 x 50px, an 18px icon over an 11px name. `text-muted` at rest, `text` on `surface-raised` on hover and while pressed (`aria-pressed`). A `count` badge (mono, "99+" at most) or a `live` dot sits top right. `detail` says in words what they mean and joins the button's name and tooltip, so neither is colour or number alone.
+- `RailButton`: 56 x 50px, an 18px icon over an 11px name. `text-muted` at rest, `text` on `surface-raised` on hover and while pressed (`aria-pressed`). A `count` badge (mono, "99+" at most) or a `live` dot sits top right. `detail` says in words what they mean and joins the button's name and tooltip, so neither is colour or number alone. Optional `name` replaces `label` in the accessible name and tooltip, `tone` ("accent", "success", "warning" or "danger") colours the icon and label, and `mark` puts a small dot or icon top right in place of the `live` dot.
 - `ShareRing`: an 18px ring that fills with a share, `warning` from 75% and `danger` from 90%. Decorative: put the number in words beside it or in the button's `detail`.
 - The Phone button sits apart at the bottom of the rail because it opens a popup, not a panel tool (T-192). The popup is 300px wide, has role `dialog`, and closes on Escape, an outside click or the button.
+- The model button (T-232) sits under Browser and a 36px hairline, and its label is the local models' state: No model, Loading, Unloading, In use, Loaded, Needs you or Failed. Blue marks Loading and In use, green Loaded, amber Needs you and red Failed, always with a dot or icon beside the colour. With several models it shows the most important state, in this order: Needs you, Failed, Loading, Unloading, In use, Loaded. A click opens a 330px popup, role `dialog`, titled "Models on this computer": one row per model with its provider logo, name, state, memory, context, who uses it or when it unloads, and Unload for a model nobody uses; a model started in the Strata app has no Unload. The popup closes on Escape, an outside click or the button, and closing it hides failed loads until they fail again; the button hides when neither Ollama nor Strata is installed.
 
 #### Props
 ```ts
 type RailProps = { children: ReactNode; className?: string; "aria-label": string }
-type RailButtonProps = { icon: IconName | ReactNode; label: string; shortcut?: string; pressed: boolean; count?: number; live?: boolean; detail?: string; onClick: () => void; onPointerDown?: (e: PointerEvent<HTMLButtonElement>) => void }
+type RailButtonProps = { icon: IconName | ReactNode; label: string; shortcut?: string; pressed: boolean; count?: number; live?: boolean; detail?: string; onClick: () => void; onPointerDown?: (e: PointerEvent<HTMLButtonElement>) => void; name?: string; tone?: "accent" | "success" | "warning" | "danger"; mark?: ReactNode; "aria-haspopup"?: AriaAttributes["aria-haspopup"] }
 type ShareRingProps = { pct: number; size?: number }
 ```
 

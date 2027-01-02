@@ -185,6 +185,8 @@ pub fn rule(cmd: &str) -> Option<Rule> {
         | "ollama_loaded"
         | "ollama_set_loaded"
         | "unload_other_local_models"
+        | "local_models"
+        | "unload_local_model"
         | "strata_models"
         | "strata_runs"
         | "strata_load"
