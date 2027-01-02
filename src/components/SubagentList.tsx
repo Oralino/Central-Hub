@@ -5,6 +5,7 @@ import { groupByMember, type MemberRuns } from "../chats/memberRuns";
 import { useLiveChat } from "../chats/liveRuns";
 import { chatKey } from "../chats/api";
 import { formatDuration } from "../lib/time";
+import { useLocalModels } from "../localmodels/store";
 import { useNow } from "../lib/useNow";
 import { Icon, ListRow, ProviderMark, StatusDot, toProvider } from "../ui";
 import type { Status } from "../ui/StatusDot";
@@ -111,6 +112,16 @@ export function SubagentList({ chat, subs }: { chat: ChatRef; subs: Subagent[] }
   );
 }
 
+/** What a live subagent's local model is waiting for (T-232), from the list the rail's button shows too;
+ * null when its model is ready or runs elsewhere. Used by `MemberRow`. */
+function useModelWait(sub: Subagent): { text: string; tone: string } | null {
+  const model = useLocalModels()?.models.find((m) => m.users.some((u) => u.id === sub.id));
+  if (!isLive(sub)) return null;
+  if (model?.state === "loading") return { text: "Loading its model", tone: "text-accent" };
+  if (model?.state === "waiting") return { text: "Needs you to load its model", tone: "text-warning" };
+  return null;
+}
+
 /** A member: state, logo, name and number of runs, then what it may do and its tokens in all. */
 function MemberRow({
   group,
@@ -125,6 +136,7 @@ function MemberRow({
   const latest = group.live.find((s) => s.status === "running") ?? group.live[0] ?? group.runs[0];
   const provider = latest.hub && toProvider(latest.hub.provider);
   const word = group.live.length > 1 ? `${group.live.length} working` : WORD[latest.status];
+  const wait = useModelWait(latest);
   // The state word already says it when the only failure is the latest run.
   const failures = group.failed > (latest.status === "failed" ? 1 : 0);
   return (
@@ -141,7 +153,7 @@ function MemberRow({
       }
       detail={
         <>
-          {word}
+          {wait && group.live.length < 2 ? <span className={wait.tone}>{wait.text}</span> : word}
           {failures && (
             <>
               {", "}

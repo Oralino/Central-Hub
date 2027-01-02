@@ -888,7 +888,8 @@ impl StrataRuntime {
         let unloads_at_ms = match (minutes, inner.last_use) {
             (Some(m), Some(at)) if !busy && !job => {
                 let left = Duration::from_secs(u64::from(m) * 60).saturating_sub(at.elapsed());
-                Some(now_ms() + left.as_millis() as u64)
+                // Whole seconds, so the same moment reads the same on every poll.
+                Some((now_ms() + left.as_millis() as u64 + 500) / 1000 * 1000)
             }
             _ => None,
         };

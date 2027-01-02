@@ -78,6 +78,7 @@ const ASYNC_COMMANDS: &[&str] = &[
     "list_archived_chats",
     "list_chats",
     "load_transcript",
+    "local_models",
     "merge_subagent",
     "preview_delete_chat",
     "provider_statuses",
@@ -90,6 +91,7 @@ const ASYNC_COMMANDS: &[&str] = &[
     "terminal_resize",
     "terminal_write",
     "unarchive_chat",
+    "unload_local_model",
 ];
 
 /// Lets only the app's own webview call Central's commands (T-154). The web pages Central shows are
