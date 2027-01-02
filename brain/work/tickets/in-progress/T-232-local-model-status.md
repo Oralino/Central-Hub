@@ -41,6 +41,6 @@ Dev app, with real models:
 
 Checks: clippy, cargo fmt, cargo test, lint, format, node tests, typecheck and build.
 
-Review (Gemini Hydrogen): two real findings, both fixed: a failed Ollama load could show again after the model had loaded in between, and a build job or handoff kept showing Failed while it tried again. Accepted: a chat that starts in the moment between the check and Ollama's unload; Ollama then loads the model again.
+Review (Gemini Hydrogen): three real findings, all fixed: a failed Ollama load could show again after the model had loaded in between, and a build job or handoff kept showing Failed while it tried again. The check of those fixes also showed that a build job's lead did not count as using its model, so Unload could have stopped it. Accepted: a chat that starts in the moment between the check and Ollama's unload; Ollama then loads the model again.
 
-Not tested live: a subagent on Ollama (no such member in the team), a build job on a local model, and a real Needs you wait (the saved settings load by themselves).
+Not tested live: a subagent on Ollama (no such member in the team), a build job on a local model (lead or worker; unit tests only), and a real Needs you wait (the saved settings load by themselves).

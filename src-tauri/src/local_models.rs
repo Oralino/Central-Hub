@@ -255,13 +255,29 @@ fn strata_rows(
     out
 }
 
-/// Workers of build jobs that aren't finished.
+/// A build job's lead. The job keeps only its model's name, not where it runs, so it counts as
+/// using a model of that name on either tool, and never as loading one. Called by `job_users`.
+fn lead_users(job_id: &str, title: &str, model: &str) -> [ModelUser; 2] {
+    ["ollama", "strata"].map(|source| ModelUser {
+        id: format!("{job_id}:lead"),
+        kind: "job",
+        name: title.to_string(),
+        chat: None,
+        since_ms: None,
+        source,
+        model: model.to_string(),
+        active: false,
+    })
+}
+
+/// Leads and workers of build jobs that aren't finished.
 fn job_users(app: &AppHandle) -> Vec<ModelUser> {
     let jobs = app
         .state::<crate::orchestrator::OrchestratorState>()
         .list_jobs();
     let mut out = Vec::new();
     for job in jobs.into_iter().filter(|j| !j.status.is_terminal()) {
+        out.extend(lead_users(&job.id, &job.title, &job.orchestrator_model));
         for agent in job.agents {
             let Some(source) = ["ollama", "strata"]
                 .into_iter()
@@ -492,6 +508,17 @@ mod tests {
         idle.active = false;
         let users = [user("s", "ollama", "gpt-oss:120b-cloud"), idle];
         assert!(ollama_rows(&[], &[], &users, &mut HashSet::new(), NOW).is_empty());
+    }
+
+    #[test]
+    fn a_jobs_lead_keeps_its_model_but_never_loads_one() {
+        let none = &mut HashSet::new();
+        let lead = lead_users("j", "Build it", "a");
+        let rows = ollama_rows(&[in_memory("a:latest")], &[], &lead, none, NOW);
+        assert_eq!(states(&rows), [LocalState::InUse]);
+        assert_eq!(rows[0].users.len(), 1);
+        let cloud = lead_users("j", "Build it", "opus");
+        assert!(ollama_rows(&[], &[], &cloud, none, NOW).is_empty());
     }
 
     #[test]
