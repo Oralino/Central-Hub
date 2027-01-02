@@ -1,24 +1,18 @@
 //! Ollama adapter (local HTTP at `http://127.0.0.1:11434`):
 //! - `/api/version` status check
 //! - `/api/tags` local model listing
-//! - Harness A worker env builder (`ANTHROPIC_BASE_URL=http://127.0.0.1:11434`, worker-only env)
 //! - Harness B streaming `/api/chat` NDJSON parser and `Provider` implementation
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
-use std::thread;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::http::{CancelSlot, StreamOutcome, get_json, post_json, stream_lines};
-use super::process::CliCommand;
-use super::{
-    Effort, PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, Usage, claude_cli,
-    shorten, tool_detail,
-};
+use super::api_stream::{self, ApiRequest, Framing, ReplyParser};
+use super::http::{CancelSlot, get_json, post_json, stream_lines};
+use super::{Provider, ProviderEvent, RunningTask, TaskRequest, Usage, shorten, tool_detail};
 
 pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:11434";
 
@@ -41,7 +35,7 @@ pub struct OllamaModel {
     pub quantization: Option<String>,
 }
 
-/// Normalizes an Ollama base URL for Anthropic-compatible Harness A (`http://127.0.0.1:11434`).
+/// Normalizes an Ollama base URL to its root (`http://127.0.0.1:11434`).
 pub fn normalize_base_url(base_url: Option<&str>) -> String {
     let raw = base_url
         .map(str::trim)
@@ -49,29 +43,6 @@ pub fn normalize_base_url(base_url: Option<&str>) -> String {
         .unwrap_or(DEFAULT_BASE_URL);
     let no_slash = raw.trim_end_matches('/');
     no_slash.strip_suffix("/v1").unwrap_or(no_slash).to_string()
-}
-
-/// Environment variables for a Harness A Claude Code worker pointing at Ollama.
-/// These must go ONLY into the worker child process environment, never into `~/.claude/settings.json`.
-pub fn harness_a_env(base_url: Option<&str>) -> Vec<(String, String)> {
-    vec![
-        ("ANTHROPIC_BASE_URL".into(), normalize_base_url(base_url)),
-        ("ANTHROPIC_AUTH_TOKEN".into(), "ollama".into()),
-    ]
-}
-
-/// Builds a Harness A Claude Code command plus the worker-only env vars for Ollama.
-pub fn harness_a_command(
-    claude_program: PathBuf,
-    cwd: PathBuf,
-    prompt: &str,
-    mode: PermissionMode,
-    model: &str,
-    effort: Option<Effort>,
-    base_url: Option<&str>,
-) -> (CliCommand, Vec<(String, String)>) {
-    let cmd = claude_cli::new_command(claude_program, cwd, prompt, mode, model, effort);
-    (cmd, harness_a_env(base_url))
 }
 
 /// Parses `GET /api/version` JSON into a version string.
@@ -216,7 +187,6 @@ pub fn list_models(base_url: &str, timeout: Duration) -> Result<Vec<OllamaModel>
 pub struct OllamaProvider {
     pub base_url: String,
     pub system: Option<String>,
-    pub idle_timeout: Duration,
     /// `options.num_ctx` for the chat (T-089); `None` keeps the model's own window.
     pub num_ctx: Option<u64>,
     /// `keep_alive` for the chat (T-089): "5m", "30m", "1h" or "-1" (never); `None` keeps Ollama's own.
@@ -228,7 +198,6 @@ impl Default for OllamaProvider {
         Self {
             base_url: DEFAULT_BASE_URL.to_string(),
             system: None,
-            idle_timeout: Duration::from_secs(30 * 60),
             num_ctx: None,
             keep_alive: None,
         }
@@ -287,32 +256,7 @@ pub fn set_keep_alive(
     keep_alive: &str,
     timeout: Duration,
 ) -> Result<(), String> {
-    let body = keep_alive_body(model, keep_alive).to_string().into_bytes();
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let slot = Arc::new(CancelSlot::default());
-    let mut error: Option<String> = None;
-    let outcome = stream_lines(
-        "POST",
-        &format!("{base_url}/api/generate"),
-        &[("content-type", "application/json")],
-        Some(&body),
-        &cancelled,
-        &slot,
-        timeout,
-        &mut |line| {
-            if let Ok(v) = serde_json::from_str::<Value>(line)
-                && let Some(e) = v.get("error").and_then(Value::as_str)
-            {
-                error = Some(e.to_string());
-            }
-            true
-        },
-    );
-    match (outcome, error) {
-        (_, Some(e)) => Err(format!("Ollama: {e}")),
-        (Ok(_), None) => Ok(()),
-        (Err(e), None) => Err(shorten(&e, 300)),
-    }
+    generate(base_url, &keep_alive_body(model, keep_alive), timeout)
 }
 
 impl OllamaProvider {
@@ -330,87 +274,22 @@ impl Provider for OllamaProvider {
     }
 
     fn start(&self, request: TaskRequest) -> RunningTask {
-        let (tx, rx) = mpsc::channel();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let cancel_slot = Arc::new(CancelSlot::default());
-
         let base_url = normalize_base_url(Some(&self.base_url));
-        let system = self.system.clone();
-        let idle_timeout = self.idle_timeout;
-        let num_ctx = self.num_ctx;
-        let keep_alive = self.keep_alive.clone();
-        let flag = Arc::clone(&cancelled);
-        let slot = Arc::clone(&cancel_slot);
-
-        thread::spawn(move || {
-            let endpoint = format!("{base_url}/api/chat");
-            let messages =
-                super::chat_messages(system.as_deref(), &request.history, &request.prompt);
-
-            let payload = chat_body(
-                &request.model,
-                &json!(messages),
-                num_ctx,
-                keep_alive.as_deref(),
-            )
-            .to_string()
-            .into_bytes();
-
-            let mut parser = OllamaChatParser::default();
-            let mut ended = false;
-            let headers = [
-                ("content-type", "application/json"),
-                ("accept", "application/x-ndjson"),
-            ];
-
-            let outcome = stream_lines(
-                "POST",
-                &endpoint,
-                &headers,
-                Some(&payload),
-                &flag,
-                &slot,
-                idle_timeout,
-                &mut |line| {
-                    for ev in parser.line(line) {
-                        let terminal = ev.is_terminal();
-                        if tx.send(ev).is_err() {
-                            return false;
-                        }
-                        if terminal {
-                            ended = true;
-                            return false;
-                        }
-                    }
-                    true
-                },
-            );
-
-            if !ended {
-                match outcome {
-                    Ok(StreamOutcome::Cancelled) => {
-                        let _ = tx.send(ProviderEvent::Cancelled);
-                    }
-                    Ok(StreamOutcome::Completed) => {
-                        for ev in parser.finish() {
-                            let _ = tx.send(ev);
-                        }
-                    }
-                    Err(err) => {
-                        let _ = tx.send(ProviderEvent::Failed {
-                            error: shorten(&err, 300),
-                        });
-                    }
-                }
-            }
-        });
-
-        RunningTask::new(
-            rx,
-            Box::new(move || {
-                cancelled.store(true, Ordering::SeqCst);
-                cancel_slot.abort();
-            }),
+        let messages =
+            super::chat_messages(self.system.as_deref(), &request.history, &request.prompt);
+        api_stream::start(
+            ApiRequest {
+                url: format!("{base_url}/api/chat"),
+                headers: Vec::new(),
+                body: chat_body(
+                    &request.model,
+                    &json!(messages),
+                    self.num_ctx,
+                    self.keep_alive.as_deref(),
+                ),
+                framing: Framing::JsonLines,
+            },
+            OllamaChatParser::default(),
         )
     }
 }
@@ -496,7 +375,13 @@ pub fn set_loaded(
     load: bool,
     timeout: Duration,
 ) -> Result<(), String> {
-    let body = load_body(model, load).to_string().into_bytes();
+    generate(base_url, &load_body(model, load), timeout)
+}
+
+/// Sends a prompt-less `POST /api/generate`, which changes what Ollama keeps in memory, and
+/// waits for it. Called by `set_keep_alive` and `set_loaded`.
+fn generate(base_url: &str, body: &Value, timeout: Duration) -> Result<(), String> {
+    let body = body.to_string().into_bytes();
     let cancelled = Arc::new(AtomicBool::new(false));
     let slot = Arc::new(CancelSlot::default());
     let mut error: Option<String> = None;
@@ -530,6 +415,16 @@ pub struct OllamaChatParser {
     started: bool,
     response: String,
     ended: bool,
+}
+
+impl ReplyParser for OllamaChatParser {
+    fn event(&mut self, _name: &str, data: &str) -> Vec<ProviderEvent> {
+        self.line(data)
+    }
+
+    fn closed(&mut self) -> Vec<ProviderEvent> {
+        self.finish()
+    }
 }
 
 impl OllamaChatParser {
@@ -637,6 +532,7 @@ mod tests {
 
     use super::*;
     use std::net::TcpListener;
+    use std::thread;
 
     #[test]
     fn thinking_streams_apart_from_the_reply() {
@@ -700,35 +596,6 @@ mod tests {
                 quantization: Some("Q4_K_M".into()),
             }]
         );
-    }
-
-    #[test]
-    fn harness_a_env_sets_anthropic_base_url_only() {
-        assert_eq!(
-            harness_a_env(None),
-            vec![
-                ("ANTHROPIC_BASE_URL".into(), "http://127.0.0.1:11434".into()),
-                ("ANTHROPIC_AUTH_TOKEN".into(), "ollama".into()),
-            ]
-        );
-        assert_eq!(
-            harness_a_env(Some("http://127.0.0.1:11434/v1/")),
-            vec![
-                ("ANTHROPIC_BASE_URL".into(), "http://127.0.0.1:11434".into()),
-                ("ANTHROPIC_AUTH_TOKEN".into(), "ollama".into()),
-            ]
-        );
-        let (cmd, env) = harness_a_command(
-            "claude.exe".into(),
-            "C:\\repo".into(),
-            "hello",
-            PermissionMode::AcceptEdits,
-            "qwen38-27b-64k",
-            None,
-            None,
-        );
-        assert_eq!(cmd.stdin, b"hello");
-        assert_eq!(env[0].0, "ANTHROPIC_BASE_URL");
     }
 
     #[test]

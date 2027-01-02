@@ -258,20 +258,7 @@ pub fn command(
     prompt: &str,
     mode: PermissionMode,
 ) -> CliCommand {
-    build(program, cwd, prompt, mode, &["--resume", session_id], false)
-}
-
-/// Like `command`, for `process::start_interactive` (T-055): the CLI reads stream-json on
-/// stdin, which stays open, so the hub can send `stop_task` while background tasks run.
-/// The first stdin lines are the `initialize` request and the prompt.
-pub fn command_interactive(
-    program: PathBuf,
-    session_id: &str,
-    cwd: PathBuf,
-    prompt: &str,
-    mode: PermissionMode,
-) -> CliCommand {
-    build(program, cwd, prompt, mode, &["--resume", session_id], true)
+    build(program, cwd, prompt, mode, &["--resume", session_id])
 }
 
 /// The stdin of an interactive run: an `initialize` request that declares the hub renders a
@@ -299,7 +286,7 @@ pub fn make_interactive(cmd: &mut CliCommand) {
     if cmd.args.iter().any(|a| a == "--input-format") {
         return;
     }
-    // In front of the `--settings` pair when there is one (the direct form builds it that way).
+    // In front of the `--settings` pair when there is one.
     let before = cmd
         .args
         .iter()
@@ -409,7 +396,7 @@ pub fn new_command(
     if let Some(e) = effort {
         extra.extend(["--effort", e.word()]);
     }
-    build(program, cwd, prompt, mode, &extra, false)
+    build(program, cwd, prompt, mode, &extra)
 }
 
 /// Gives a resumed chat its own level back, and its model when the session doesn't name one yet
@@ -422,22 +409,6 @@ pub fn keep_choice(cmd: &mut CliCommand, model: Option<String>, effort: Option<E
     if let Some(e) = effort {
         cmd.args.extend(["--effort".into(), e.word().into()]);
     }
-}
-
-/// `new_command` for `process::start_interactive` (T-055); see `command_interactive`.
-pub fn new_command_interactive(
-    program: PathBuf,
-    cwd: PathBuf,
-    prompt: &str,
-    mode: PermissionMode,
-    model: &str,
-    effort: Option<Effort>,
-) -> CliCommand {
-    let mut extra = vec!["--model", model];
-    if let Some(e) = effort {
-        extra.extend(["--effort", e.word()]);
-    }
-    build(program, cwd, prompt, mode, &extra, true)
 }
 
 /// Keeps a read-only run on Haiku. Claude Code runs the exact alias `haiku` on Sonnet in Plan
@@ -532,7 +503,6 @@ fn build(
     prompt: &str,
     mode: PermissionMode,
     extra: &[&str],
-    interactive: bool,
 ) -> CliCommand {
     let mode = match mode {
         // This CLI has no `default` mode: `manual` asks for every edit and risky command,
@@ -545,10 +515,6 @@ fn build(
     };
     let mut args = vec!["-p"];
     args.extend_from_slice(extra);
-    if interactive {
-        // `--replay-user-messages`: see `make_interactive` (T-110).
-        args.extend(["--input-format", "stream-json", "--replay-user-messages"]);
-    }
     args.extend([
         // Current models stream their thinking with empty text unless summaries are asked
         // for (T-062). Applies to this process only; the owner's settings files are untouched.
@@ -565,11 +531,7 @@ fn build(
         program,
         args: args.iter().map(Into::into).collect(),
         cwd,
-        stdin: if interactive {
-            interactive_input(prompt)
-        } else {
-            prompt.as_bytes().to_vec()
-        },
+        stdin: prompt.as_bytes().to_vec(),
         env_remove: vec!["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"],
         env: Vec::new(),
     }
@@ -1804,13 +1766,14 @@ not json at all
 
     #[test]
     fn an_interactive_command_streams_json_in_and_keeps_the_prompt_as_a_message() {
-        let cmd = command_interactive(
+        let mut cmd = command(
             "c".into(),
             "s1",
             "C:\\x".into(),
             "say \"hi\"\nplease",
             PermissionMode::AcceptEdits,
         );
+        make_interactive(&mut cmd);
         let joined: Vec<_> = cmd.args.iter().map(|a| a.to_string_lossy()).collect();
         assert_eq!(
             joined.join(" "),
@@ -1827,7 +1790,7 @@ not json at all
         assert_eq!(lines[1]["type"], "user");
         assert_eq!(lines[1]["message"]["content"], "say \"hi\"\nplease");
 
-        let new = new_command_interactive(
+        let mut new = new_command(
             "c".into(),
             "C:\\x".into(),
             "hi",
@@ -1835,6 +1798,7 @@ not json at all
             "opus",
             Some(Effort::High),
         );
+        make_interactive(&mut new);
         let joined: Vec<_> = new.args.iter().map(|a| a.to_string_lossy()).collect();
         assert_eq!(
             joined.join(" "),
@@ -1843,28 +1807,18 @@ not json at all
     }
 
     #[test]
-    fn a_one_shot_command_converts_to_the_same_interactive_command() {
+    fn converting_to_an_interactive_command_keeps_what_was_added_and_happens_once() {
         let mut cmd = command(
             "c".into(),
             "s1",
             "C:\\x".into(),
-            "line one\nline \"two\"",
+            "hi",
             PermissionMode::AcceptEdits,
         );
         // What a caller adds after building, such as a model for a Local · API chat.
         cmd.args.extend(["--model".into(), "qwen3".into()]);
         make_interactive(&mut cmd);
-        let mut direct = command_interactive(
-            "c".into(),
-            "s1",
-            "C:\\x".into(),
-            "line one\nline \"two\"",
-            PermissionMode::AcceptEdits,
-        );
-        direct.args.extend(["--model".into(), "qwen3".into()]);
-        assert_eq!(cmd.args, direct.args);
-        assert_eq!(cmd.stdin, direct.stdin);
-        // Converting again changes nothing.
+        assert!(cmd.args.ends_with(&["--model".into(), "qwen3".into()]));
         let before = (cmd.args.clone(), cmd.stdin.clone());
         make_interactive(&mut cmd);
         assert_eq!((cmd.args, cmd.stdin), before);
@@ -2166,7 +2120,9 @@ not json at all
             dir
         }
 
+        /// The command as chats run it, with a spending cap.
         fn capped(mut cmd: CliCommand) -> CliCommand {
+            make_interactive(&mut cmd);
             cmd.args.push("--max-budget-usd".into());
             cmd.args.push("0.30".into());
             cmd
@@ -2230,7 +2186,7 @@ not json at all
         #[test]
         #[ignore = "calls the real Claude Code (about $0.01)"]
         fn real_cli_stops_one_background_shell_task() {
-            let cmd = capped(new_command_interactive(
+            let cmd = capped(new_command(
                 program(),
                 work_dir("shell"),
                 "Use the Bash tool with run_in_background set to true to run exactly: sleep 120\nThen reply with the single word started. Do not wait for the command.",
@@ -2269,7 +2225,7 @@ not json at all
         #[test]
         #[ignore = "calls the real Claude Code (about $0.02)"]
         fn real_cli_steer_and_interrupt_after_the_reply_spare_the_task() {
-            let cmd = capped(new_command_interactive(
+            let cmd = capped(new_command(
                 program(),
                 work_dir("steer-workers"),
                 "Use the Bash tool with run_in_background set to true to run exactly: sleep 120\nThen reply with the single word started. Do not wait for the command.",
@@ -2324,7 +2280,7 @@ not json at all
         #[test]
         #[ignore = "calls the real Claude Code (about $0.02)"]
         fn real_cli_shows_a_background_subagent() {
-            let cmd = capped(new_command_interactive(
+            let cmd = capped(new_command(
                 program(),
                 work_dir("agent"),
                 "Use the Agent tool with run_in_background set to true to start one subagent. Its whole job: run the shell command `sleep 90` with Bash, then report done. After starting it, reply with the single word started and do not wait for it.",
@@ -2362,7 +2318,7 @@ not json at all
         #[test]
         #[ignore = "calls the real Claude Code (about $0.02)"]
         fn real_cli_a_subagent_waiting_on_its_own_command_is_not_cut_off() {
-            let cmd = capped(new_command_interactive(
+            let cmd = capped(new_command(
                 program(),
                 work_dir("agent-waits"),
                 "Use the Agent tool with run_in_background set to true and model haiku to launch one subagent with this exact prompt: 'Use the Bash tool with run_in_background set to true to run: sleep 25 && echo finished. Then end your turn immediately without waiting. When you are notified it finished, reply with the single word PINEAPPLE.' After launching it, reply only 'launched' and end your turn.",
@@ -2479,7 +2435,7 @@ not json at all
         fn real_cli_resumes_a_session_and_runs_a_task_again() {
             let dir = work_dir("resume");
             // First run: a plain reply, which ends on its own like a one-shot run.
-            let first = capped(new_command_interactive(
+            let first = capped(new_command(
                 program(),
                 dir.clone(),
                 "Reply with the single word one.",
@@ -2512,7 +2468,7 @@ not json at all
             ends(&task);
 
             // Second run: resume that session and start a background task.
-            let second = capped(command_interactive(
+            let second = capped(command(
                 program(),
                 &session,
                 dir,
@@ -2550,7 +2506,7 @@ not json at all
         #[test]
         #[ignore = "calls the real Claude Code (about $0.01)"]
         fn real_cli_reports_connectors_and_context_usage() {
-            let cmd = capped(new_command_interactive(
+            let cmd = capped(new_command(
                 program(),
                 work_dir("ctx"),
                 "Reply with the single word hi.",
@@ -2599,7 +2555,7 @@ else if(m.method==='tools/list')r({tools:[]});else if(m.id!==undefined)r({});}})
                 r#"{"mcpServers":{"flaky":{"command":"node","args":["srv.js"]}}}"#,
             )
             .unwrap();
-            let mut cmd = new_command_interactive(
+            let mut cmd = new_command(
                 program(),
                 dir.clone(),
                 "Reply with the single word hi.",
@@ -2607,6 +2563,7 @@ else if(m.method==='tools/list')r({tools:[]});else if(m.id!==undefined)r({});}})
                 "haiku",
                 None,
             );
+            make_interactive(&mut cmd);
             cmd.args.extend([
                 "--strict-mcp-config".into(),
                 "--mcp-config".into(),

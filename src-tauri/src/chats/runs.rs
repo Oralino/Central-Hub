@@ -1011,9 +1011,10 @@ pub fn valid_model(model: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "-_.:/@+".contains(c))
 }
 
-/// Builds the CLI run and its parser for one chat. Pure apart from the file checks, so
-/// the folder and program rules are testable. A Claude Code chat with a `backend` (started
-/// on a Local · API model, T-034) gets that model and source again on every reply.
+/// Builds the CLI run and its parser for a plain reply in one chat. Pure apart from the file
+/// checks, so the folder and program rules are testable. A Claude Code chat with a `backend`
+/// (started on a Local · API model, T-034) gets that model and source again on every reply.
+/// Called by `send_chat_message`.
 pub fn plan_run(
     roots: &Roots,
     claude_exe: Option<PathBuf>,
@@ -1023,12 +1024,55 @@ pub fn plan_run(
     backend: Option<&ChatBackend>,
     store: &dyn CredentialStore,
 ) -> Result<(CliCommand, LineParser), String> {
-    let folder = chat
-        .folder
-        .as_deref()
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir());
-    match chat.tool {
+    plan_resume(
+        roots,
+        claude_exe,
+        store,
+        Resume {
+            tool: chat.tool,
+            id: &chat.id,
+            folder: chat.folder.as_deref(),
+            prompt,
+            mode,
+            picked: None,
+            backend,
+        },
+    )
+}
+
+/// What `plan_resume` continues, and on which model.
+struct Resume<'a> {
+    tool: Tool,
+    id: &'a str,
+    folder: Option<&'a str>,
+    prompt: &'a str,
+    mode: PermissionMode,
+    /// The model and level the owner switched to; None goes on with the chat's own.
+    picked: Option<(&'a str, Option<Effort>)>,
+    /// The Local · API source and model of a Claude Code chat; it decides over `picked`.
+    backend: Option<&'a ChatBackend>,
+}
+
+/// Continues a saved CLI chat, for a plain reply (`plan_run`) and for a model switch that goes
+/// on in the same session (`resume_for_switch`). One function for both, so a rule such as the
+/// one for Auto on local models can't hold in only one of them (T-231).
+fn plan_resume(
+    roots: &Roots,
+    claude_exe: Option<PathBuf>,
+    store: &dyn CredentialStore,
+    r: Resume<'_>,
+) -> Result<(CliCommand, LineParser), String> {
+    let Resume {
+        tool,
+        id,
+        prompt,
+        mode,
+        picked,
+        backend,
+        ..
+    } = r;
+    let folder = r.folder.map(PathBuf::from).filter(|p| p.is_dir());
+    match tool {
         Tool::ClaudeCode => {
             let cwd = folder.ok_or(
                 "This chat's folder is gone, and Claude Code can only continue a chat from its own folder.",
@@ -1036,13 +1080,12 @@ pub fn plan_run(
             let exe = claude_exe.ok_or(
                 "Claude Code isn't installed where the hub can find it (claude.exe on PATH).",
             )?;
-            let session_file =
-                crate::providers::tasks::find_claude_session(&roots.home, &cwd, &chat.id);
+            let session_file = crate::providers::tasks::find_claude_session(&roots.home, &cwd, id);
             let mode = match backend {
                 Some(_) => mode.without_own_checker(),
                 None => mode,
             };
-            let mut cmd = claude_cli::command(exe, &chat.id, cwd, prompt, mode);
+            let mut cmd = claude_cli::command(exe, id, cwd, prompt, mode);
             // Turn on Claude Code's task tools, which headless runs leave out (T-048).
             claude_cli::add_chat_tools(&mut cmd);
             if let Some(b) = backend {
@@ -1052,6 +1095,9 @@ pub fn plan_run(
                 cmd.args.extend(["--model".into(), b.model.clone().into()]);
                 claude_backend::apply(&mut cmd, source, store, Some(&b.model))?;
             } else {
+                if let Some((model, effort)) = picked {
+                    claude_cli::keep_choice(&mut cmd, Some(model.to_string()), effort);
+                }
                 claude_cli::apply_fast_mode(&mut cmd);
             }
             // Continue the session's task list so the run's TaskUpdate ids line up (T-048).
@@ -1062,42 +1108,33 @@ pub fn plan_run(
             Ok((cmd, Box::new(move |l: &str| parser.line(l))))
         }
         Tool::Antigravity => {
-            let exe = roots.agy_exe();
-            if !exe.is_file() {
+            if !roots.agy_exe().is_file() {
                 return Err(
                     "The Antigravity CLI isn't installed (~\\.gemini\\bin\\agy.exe).".into(),
                 );
             }
-            if !super::can_continue(roots, Tool::Antigravity, &chat.id) {
+            if !super::can_continue(roots, Tool::Antigravity, id) {
                 return Err(APP_CHAT.into());
             }
-            let cwd = folder.unwrap_or_else(|| roots.home.clone());
-            // `session/resume` takes the default model, so the reply sets the one the
-            // conversation last ran on (T-110).
-            let model = super::agy_conversation_file(roots, &chat.id)
-                .and_then(|p| antigravity_acp::last_model(&p));
-            let mut parser = antigravity_acp::Parser::new(
+            // `session/resume` takes the default model, so the reply sets the picked one, else
+            // the one the conversation last ran on (T-110).
+            let model = picked.map(|(m, _)| m.to_string()).or_else(|| {
+                super::agy_conversation_file(roots, id)
+                    .and_then(|p| antigravity_acp::last_model(&p))
+            });
+            Ok(agy_run(
+                roots,
                 antigravity_acp::Open::Resume {
-                    session_id: chat.id.clone(),
+                    session_id: id.to_string(),
                 },
-                &cwd,
+                folder.unwrap_or_else(|| roots.home.clone()),
                 model,
                 mode,
                 prompt,
-            )
-            .with_conversations(roots.agy_cli_conversations());
-            // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
-            let browser_guard = crate::browser::agy::guard(&cwd);
-            Ok((
-                agy_command(exe, cwd, mode),
-                Box::new(move |l: &str| {
-                    let _ = &browser_guard;
-                    parser.line(l)
-                }),
             ))
         }
         Tool::Codex => {
-            let cwd = match (&chat.folder, folder) {
+            let cwd = match (r.folder, folder) {
                 // Edits in the home folder would cover all of it: only a read-only reply is safe.
                 (None, _) if !matches!(mode, PermissionMode::Ask | PermissionMode::Plan) => {
                     return Err(
@@ -1114,9 +1151,12 @@ pub fn plan_run(
                     );
                 }
             };
+            if picked.is_some_and(|(m, _)| !valid_model(m)) {
+                return Err("Pick a Codex model from the list.".into());
+            }
             // The id is checked before the sessions folder is walked for its file.
-            let session = super::can_continue(roots, Tool::Codex, &chat.id)
-                .then(|| super::codex::find_file(&super::codex_sessions(roots), &chat.id))
+            let session = super::can_continue(roots, Tool::Codex, id)
+                .then(|| super::codex::find_file(&super::codex_sessions(roots), id))
                 .flatten();
             let Some(session) = session else {
                 return Err(
@@ -1124,40 +1164,43 @@ pub fn plan_run(
                         .into(),
                 );
             };
-            // The chat's own model and level go with every reply: a turn that names a model but no
-            // level runs on that model's default one (T-215). The session's running total is taken
-            // off what the turn ends with.
-            let (model, baseline) = super::codex::resume_state(&session);
-            let model = Some(model.as_str()).filter(|m| !m.is_empty());
+            // A model and level go with every reply: a turn that names a model but no level runs
+            // on that model's default one (T-215). The session's running total is taken off what
+            // the turn ends with.
+            let (own_model, baseline) = super::codex::resume_state(&session);
+            let (model, effort) =
+                picked.unwrap_or_else(|| (&own_model, super::codex::last_effort(&session)));
             codex_run(
                 roots,
                 store,
                 cwd,
                 prompt,
-                model,
-                super::codex::last_effort(&session),
+                Some(model).filter(|m| !m.is_empty()),
+                effort,
                 mode,
-                Some((&chat.id, baseline)),
+                Some((id, baseline)),
             )
         }
         Tool::Grok => {
-            if !super::can_continue(roots, Tool::Grok, &chat.id) {
+            if !super::can_continue(roots, Tool::Grok, id) {
                 return Err(
                     "This Grok chat's saved history can't be found, so it can't be continued."
                         .into(),
                 );
             }
-            // The conversation keeps its own model and level.
+            // Without a pick the conversation keeps its own model and level.
             grok::run(
                 roots,
                 store,
                 grok::Start {
                     open: grok_acp::Open::Resume {
-                        session_id: chat.id.clone(),
+                        session_id: id.to_string(),
                     },
                     cwd: folder.unwrap_or_else(|| roots.home.clone()),
-                    model: None,
-                    effort: None,
+                    model: picked
+                        .map(|(m, _)| m.to_string())
+                        .filter(|m| valid_model(m)),
+                    effort: picked.and_then(|(_, e)| e),
                     access: grok_acp::Access::Mode(mode),
                     prompt,
                 },
@@ -1168,6 +1211,28 @@ pub fn plan_run(
             other.label()
         )),
     }
+}
+
+/// An Antigravity reply, in a new session or a saved one. Called by `plan_new` and `plan_resume`.
+fn agy_run(
+    roots: &Roots,
+    open: antigravity_acp::Open,
+    cwd: PathBuf,
+    model: Option<String>,
+    mode: PermissionMode,
+    prompt: &str,
+) -> (CliCommand, LineParser) {
+    let mut parser = antigravity_acp::Parser::new(open, &cwd, model, mode, prompt)
+        .with_conversations(roots.agy_cli_conversations());
+    // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
+    let browser_guard = crate::browser::agy::guard(&cwd);
+    (
+        agy_command(roots.agy_exe(), cwd, mode),
+        Box::new(move |l: &str| {
+            let _ = &browser_guard;
+            parser.line(l)
+        }),
+    )
 }
 
 /// `agy acp` for a chat. In Auto and Accept edits `agy` only reaches its own folder, and a worktree
@@ -2509,86 +2574,47 @@ pub(crate) fn plain_provider(
     // A Plain chat's system message: charts, file paths, question cards (T-121), and (when on)
     // the next-message suggestion instruction (T-101).
     let system = plain_system_prompt(next_prompt::enabled());
-    build_plain_provider(source, store, None, Some(system))
+    bare_provider(source, store, Some(system))
 }
 
-/// A plain provider with no system message, for the hub's own calls (the handoff writer).
-pub(crate) fn plain_provider_with_timeout(
+/// The provider for `source` with only the system message given; the hub's own calls (the
+/// handoff writer) have none. Called by `plain_provider` and `handoff`.
+pub(crate) fn bare_provider(
     source: &str,
     store: Arc<dyn CredentialStore>,
-    idle_timeout: Option<std::time::Duration>,
-) -> Result<Box<dyn Provider>, String> {
-    build_plain_provider(source, store, idle_timeout, None)
-}
-
-fn build_plain_provider(
-    source: &str,
-    store: Arc<dyn CredentialStore>,
-    idle_timeout: Option<std::time::Duration>,
     system: Option<String>,
 ) -> Result<Box<dyn Provider>, String> {
-    use crate::providers::openai::{OpenAiApiMode, OpenAiConfig, OpenAiProvider};
-    use crate::providers::{anthropic_api, freellm, ollama, strata};
-    Ok(match source {
+    use crate::providers::anthropic_api::{AnthropicApiProvider, AnthropicConfig};
+    use crate::providers::openai::{OpenAiConfig, OpenAiProvider};
+    use crate::providers::{ollama, strata};
+    let config = match source {
         "ollama" => {
-            let mut p = ollama::OllamaProvider::default();
             // The owner's context window and idle time from the model menu (T-089).
-            (p.num_ctx, p.keep_alive) = ollama::run_options();
-            if let Some(t) = idle_timeout {
-                p.idle_timeout = t;
-            }
-            p.system = system;
-            Box::new(p)
+            let (num_ctx, keep_alive) = ollama::run_options();
+            return Ok(Box::new(ollama::OllamaProvider {
+                system,
+                num_ctx,
+                keep_alive,
+                ..Default::default()
+            }));
         }
-        "freellm" => Box::new(freellm::FreeLlmProvider::with_config(
-            store,
-            freellm::FreeLlmConfig {
+        "anthropic" => {
+            let config = AnthropicConfig {
                 system,
-                ..freellm::FreeLlmConfig::default()
-            },
-        )),
-        "strata" => {
-            let base = strata::find_strata()
-                .and_then(|bin| {
-                    strata::read_connect(
-                        &bin,
-                        strata::StrataHarness::ClaudeCode,
-                        std::time::Duration::from_secs(15),
-                    )
-                    .ok()
-                })
-                .map(|c| c.base_url)
-                .unwrap_or_else(|| strata::DEFAULT_BASE_URL.to_string());
-            Box::new(strata::StrataProvider::with_system(
-                format!("{}/v1", base.trim_end_matches('/')),
-                OpenAiApiMode::ChatCompletions,
-                system,
-            ))
+                ..AnthropicConfig::default()
+            };
+            return Ok(Box::new(AnthropicApiProvider::with_config(store, config)));
         }
-        "anthropic" => Box::new(anthropic_api::AnthropicApiProvider::with_config(
-            store,
-            anthropic_api::AnthropicConfig {
-                system,
-                ..anthropic_api::AnthropicConfig::default()
-            },
-        )),
-        "openai" => Box::new(OpenAiProvider::with_config(
-            store,
-            OpenAiConfig {
-                api_mode: OpenAiApiMode::ChatCompletions,
-                system,
-                ..OpenAiConfig::default()
-            },
-        )),
-        "xai" => Box::new(OpenAiProvider::with_config(
-            store,
-            OpenAiConfig {
-                system,
-                ..OpenAiConfig::grok_api()
-            },
-        )),
+        "freellm" => OpenAiConfig::central_api(),
+        "strata" => OpenAiConfig::strata(strata::server_url()),
+        "openai" => OpenAiConfig::default(),
+        "xai" => OpenAiConfig::grok_api(),
         _ => return Err("Pick a model from the list.".into()),
-    })
+    };
+    Ok(Box::new(OpenAiProvider::with_config(
+        store,
+        OpenAiConfig { system, ..config },
+    )))
 }
 
 /// The newest turns of a saved chat whose texts add up to at most `budget` characters, oldest
@@ -3116,7 +3142,7 @@ pub fn local_sources(statuses: &[crate::providers::ProviderStatus]) -> Vec<Local
 /// and runs one turn. The thread is saved to Codex's own history, so the chat is listed and
 /// continued as in T-108. Signs in with the owner's Codex login when there is one, else with
 /// the saved OpenAI API key, set only in this run's environment. Called by `plan_run`,
-/// `plan_new_codex` and `build_resume_switch_cmd`.
+/// `plan_new_codex` and `plan_resume`.
 #[allow(clippy::too_many_arguments)]
 fn codex_run(
     roots: &Roots,
@@ -3292,22 +3318,13 @@ pub fn plan_new(
             let id = family
                 .model_id(effort)
                 .ok_or("Pick a thinking level this model offers.")?;
-            let mut parser = antigravity_acp::Parser::new(
+            Ok(agy_run(
+                roots,
                 antigravity_acp::Open::New,
-                &cwd,
+                cwd,
                 Some(id),
                 mode,
                 prompt,
-            )
-            .with_conversations(roots.agy_cli_conversations());
-            // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
-            let browser_guard = crate::browser::agy::guard(&cwd);
-            Ok((
-                agy_command(roots.agy_exe(), cwd, mode),
-                Box::new(move |l: &str| {
-                    let _ = &browser_guard;
-                    parser.line(l)
-                }),
             ))
         }
         Tool::Grok => {
@@ -4241,109 +4258,17 @@ impl SwitchRequest<'_> {
         pending_guard: &mut PendingRunGuard<'_>,
         sb: SwitchBackMatch,
     ) -> Result<SwitchChatResult, String> {
-        use super::threads::Segment;
         use crate::store::model::SwitchCarry;
-        let SwitchRequest {
-            app,
-            chats,
-            runs,
-            tool,
-            id,
-            thread,
-            validated,
-            carry,
-            prompt,
-            mode,
-            window,
-            folder,
-            now,
-            current_raw_len,
-            active_via,
-            ..
-        } = self;
-        let delta = collect_switch_back_delta(chats, &thread, validated.tool, &sb.chat_id);
-        let budget = match carry {
-            SwitchCarry::Handoff => super::handoff::handoff_budget_chars(window),
-            SwitchCarry::Full => super::handoff::full_history_budget_chars(window),
+        let to = self.validated.tool;
+        let delta = collect_switch_back_delta(self.chats, &self.thread, to, &sb.chat_id);
+        let budget = match self.carry {
+            SwitchCarry::Handoff => super::handoff::handoff_budget_chars(self.window),
+            SwitchCarry::Full => super::handoff::full_history_budget_chars(self.window),
         };
         let seed = super::handoff::render_switch_back(&delta, budget);
-        let tokens_est = super::handoff::estimate_tokens(&seed);
-        let wrapped = super::handoff::wrap_seeded_prompt(&seed, &prompt);
-        let old_raw_len = chats.raw_message_len(validated.tool, &sb.chat_id);
-
-        let (cmd, parser, backend_update) = build_resume_switch_cmd(
-            app,
-            chats,
-            validated.tool,
-            &sb.chat_id,
-            &validated.model,
-            validated.source.as_deref(),
-            validated.effort,
-            folder.as_deref(),
-            &wrapped,
-            mode,
-        )?;
-        let next_segment = Segment {
-            tool: validated.tool,
-            chat_id: sb.chat_id.clone(),
-            model: validated.model,
-            model_label: validated.label,
-            source: validated.source,
-            engine: validated.engine,
-            effort: validated.effort,
-            carry: Some(carry),
-            handoff_text: Some(seed),
-            handoff_tokens: Some(tokens_est),
-            is_switch_back: true,
-            is_reset: false,
-            started_ms: now,
-            start_index: old_raw_len,
-            left_at_count: None,
-        };
-        let local = backend_update.backend();
-        let run_id = launch_with_reservation(
-            app,
-            runs,
-            Some(pending_guard),
-            validated.tool,
-            sb.chat_id.clone(),
-            Launch::SwitchResume {
-                backend_update,
-                switch: PendingSwitch {
-                    thread_id: thread.id.clone(),
-                    left_at_count: current_raw_len,
-                    next_segment,
-                },
-            },
-            RunMeta {
-                prompt,
-                mode,
-                from: Some((tool, id.clone())),
-            },
-            cli_start(
-                app,
-                validated.tool,
-                cmd,
-                parser,
-                mode,
-                Some(sb.chat_id.clone()),
-                local,
-                None,
-            ),
-        )?;
-        // Switch-back resumed another session, so end the old session's background workers now
-        // that launch succeeded (T-127; a failed switch keeps them alive). When it resumed the
-        // same `(tool, id)`, `launch_with_reservation` already stopped old background runs first.
-        if validated.tool != tool || sb.chat_id != id {
-            runs.stop_background_of(tool, &id);
-        }
-        Ok(SwitchChatResult {
-            run_id,
-            thread_id: thread.id,
-            active_tool: validated.tool,
-            active_id: Some(sb.chat_id),
-            active_via,
-        })
+        let tokens = super::handoff::estimate_tokens(&seed);
+        let start_index = self.chats.raw_message_len(to, &sb.chat_id);
+        self.resume_session(pending_guard, sb.chat_id, start_index, tokens, Some(seed))
     }
 
     /// Full history from one Hub model to another: the same chat goes on with the new model.
@@ -4427,62 +4352,75 @@ impl SwitchRequest<'_> {
         })
     }
 
-    /// Full history on the same CLI tool (Claude Code or Codex): its session resumes in place.
+    /// Full history on the same CLI tool (Claude Code, Codex or Grok): its session resumes in place.
     fn in_place_cli(
         self,
         pending_guard: &mut PendingRunGuard<'_>,
     ) -> Result<SwitchChatResult, String> {
-        use super::threads::Segment;
-        use crate::store::model::SwitchCarry;
+        let collected = self.chats.collect_thread_messages(self.tool, &self.id)?;
+        let tokens: u64 = collected
+            .messages
+            .iter()
+            .map(|m| super::handoff::estimate_tokens(&m.text))
+            .sum();
+        let (session, start_index) = (self.id.clone(), self.current_raw_len);
+        self.resume_session(pending_guard, session, start_index, tokens, None)
+    }
+
+    /// Goes on in the saved session `session` on the target model. `seed` is what an earlier
+    /// session missed, put before the prompt; None when the chat's own session goes on.
+    fn resume_session(
+        self,
+        pending_guard: &mut PendingRunGuard<'_>,
+        session: String,
+        start_index: usize,
+        tokens: u64,
+        seed: Option<String>,
+    ) -> Result<SwitchChatResult, String> {
         let SwitchRequest {
             app,
-            chats,
             runs,
             tool,
             id,
             thread,
             validated,
+            carry,
             prompt,
             mode,
-            folder,
             now,
             current_raw_len,
             active_via,
             ..
         } = self;
-        let collected = chats.collect_thread_messages(tool, &id)?;
-        let raw_tokens: u64 = collected
-            .messages
-            .iter()
-            .map(|m| super::handoff::estimate_tokens(&m.text))
-            .sum();
-        let (cmd, parser, backend_update) = build_resume_switch_cmd(
+        let sent = match &seed {
+            Some(seed) => super::handoff::wrap_seeded_prompt(seed, &prompt),
+            None => prompt.clone(),
+        };
+        let (cmd, parser, backend_update) = resume_for_switch(
             app,
-            chats,
-            tool,
-            &id,
-            &validated.model,
-            validated.source.as_deref(),
-            validated.effort,
-            folder.as_deref(),
-            &prompt,
+            self.chats,
+            &session,
+            &validated,
+            self.folder.as_deref(),
+            &sent,
             mode,
         )?;
-        let next_segment = Segment {
-            tool,
-            chat_id: id.clone(),
+        let to = validated.tool;
+        let next_segment = super::threads::Segment {
+            tool: to,
+            chat_id: session.clone(),
             model: validated.model,
             model_label: validated.label,
             source: validated.source,
             engine: validated.engine,
             effort: validated.effort,
-            carry: Some(SwitchCarry::Full),
-            handoff_text: None,
-            handoff_tokens: Some(raw_tokens),
-            is_switch_back: false,
+            carry: Some(carry),
+            is_switch_back: seed.is_some(),
+            handoff_text: seed,
+            handoff_tokens: Some(tokens),
             is_reset: false,
             started_ms: now,
-            start_index: current_raw_len,
+            start_index,
             left_at_count: None,
         };
         let local = backend_update.backend();
@@ -4490,8 +4428,8 @@ impl SwitchRequest<'_> {
             app,
             runs,
             Some(pending_guard),
-            tool,
-            id.clone(),
+            to,
+            session.clone(),
             Launch::SwitchResume {
                 backend_update,
                 switch: PendingSwitch {
@@ -4505,13 +4443,28 @@ impl SwitchRequest<'_> {
                 mode,
                 from: Some((tool, id.clone())),
             },
-            cli_start(app, tool, cmd, parser, mode, Some(id.clone()), local, None),
+            cli_start(
+                app,
+                to,
+                cmd,
+                parser,
+                mode,
+                Some(session.clone()),
+                local,
+                None,
+            ),
         )?;
+        // When another session was resumed, end the old one's background workers now that launch
+        // succeeded (T-127; a failed switch keeps them alive). For the same `(tool, id)`,
+        // `launch_with_reservation` already stopped old background runs first.
+        if to != tool || session != id {
+            runs.stop_background_of(tool, &id);
+        }
         Ok(SwitchChatResult {
             run_id,
             thread_id: thread.id,
-            active_tool: tool,
-            active_id: Some(id),
+            active_tool: to,
+            active_id: Some(session),
             active_via,
         })
     }
@@ -5253,162 +5206,56 @@ fn build_handoff_seed(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_resume_switch_cmd(
+/// `plan_resume` for a switch to `target` in the session `id`, with what the switch changes in
+/// the chat's saved backend. Called by `SwitchRequest::resume_session`.
+fn resume_for_switch(
     app: &AppHandle,
     chats: &ChatsState,
-    tool: Tool,
-    session_id: &str,
-    model: &str,
-    source: Option<&str>,
-    effort: Option<Effort>,
+    id: &str,
+    target: &ValidatedTarget,
     folder: Option<&str>,
     prompt: &str,
     mode: PermissionMode,
 ) -> Result<(CliCommand, LineParser, BackendUpdate), String> {
-    let folder_buf = folder.map(PathBuf::from).filter(|p| p.is_dir());
-    // A chat whose folder was deleted must not fall back to the home folder like a chat that
-    // never had one: Codex refuses it here as `plan_run` does for a plain reply.
-    if tool == Tool::Codex && folder.is_some() && folder_buf.is_none() {
-        return Err(
-            "This chat's folder is gone, and Codex can only continue a chat from its own folder."
-                .into(),
-        );
+    let tool = target.tool;
+    let backend = target.source.as_ref().map(|source| ChatBackend {
+        source: source.clone(),
+        model: target.model.clone(),
+    });
+    // Antigravity takes the level as part of the model's id. Without its list the conversation
+    // goes on with the model it last ran on.
+    let model = match tool {
+        Tool::Antigravity => agy_models(&chats.roots, &app.state::<ChatRuns>(), false)
+            .ok()
+            .and_then(|m| m.into_iter().find(|f| f.id == target.model))
+            .and_then(|f| f.model_id(target.effort)),
+        _ => Some(target.model.clone()),
+    };
+    let (mut cmd, parser) = plan_resume(
+        &chats.roots,
+        (tool == Tool::ClaudeCode)
+            .then(|| find_claude(&chats.roots.home))
+            .flatten(),
+        &WindowsCredentialStore,
+        Resume {
+            tool,
+            id,
+            folder,
+            prompt,
+            mode,
+            picked: model.as_deref().map(|m| (m, target.effort)),
+            backend: backend.as_ref(),
+        },
+    )?;
+    if backend.as_ref().is_some_and(|b| b.source == "anthropic") {
+        add_budget(app, &mut cmd, tool, id);
     }
-    match tool {
-        Tool::ClaudeCode => {
-            let cwd = folder_buf
-                .or_else(|| Some(chats.roots.home.clone()).filter(|p| p.is_dir()))
-                .ok_or("This chat's folder is gone, and Claude Code can only continue a chat from its own folder.")?;
-            let exe = find_claude(&chats.roots.home).ok_or(
-                "Claude Code isn't installed where the hub can find it (claude.exe on PATH).",
-            )?;
-            // Continue the session's task list so resumed TaskUpdate ids line up (T-048).
-            let board =
-                crate::providers::tasks::find_claude_session(&chats.roots.home, &cwd, session_id)
-                    .map(|p| crate::providers::tasks::TaskBoard::from_session(&p))
-                    .unwrap_or_default();
-            let mut cmd = claude_cli::command(exe, session_id, cwd, prompt, mode);
-            claude_cli::add_chat_tools(&mut cmd);
-            cmd.args.extend(["--model".into(), model.into()]);
-            let update = if let Some(src) = source {
-                let b_enum = Backend::from_source(src)
-                    .filter(|_| valid_model(model))
-                    .ok_or("This chat's model settings can't be read.")?;
-                claude_backend::apply(&mut cmd, b_enum, &WindowsCredentialStore, Some(model))?;
-                if src == "anthropic" {
-                    add_budget(app, &mut cmd, tool, session_id);
-                }
-                BackendUpdate::Set(ChatBackend {
-                    source: src.to_string(),
-                    model: model.to_string(),
-                })
-            } else {
-                if let Some(e) = effort {
-                    cmd.args.extend(["--effort".into(), e.word().into()]);
-                }
-                claude_cli::apply_fast_mode(&mut cmd);
-                BackendUpdate::Remove
-            };
-            let mut parser = claude_cli::Parser::with_tasks(board);
-            Ok((cmd, Box::new(move |l: &str| parser.line(l)), update))
-        }
-        Tool::Antigravity => {
-            let exe = chats.roots.agy_exe();
-            if !exe.is_file() {
-                return Err(
-                    "The Antigravity CLI isn't installed (~\\.gemini\\bin\\agy.exe).".into(),
-                );
-            }
-            let cwd = folder_buf.unwrap_or_else(|| chats.roots.home.clone());
-            // The segment's model and level, else the one the conversation last ran on:
-            // `session/resume` alone would take the default model (T-110).
-            let picked = agy_models(&chats.roots, &app.state::<ChatRuns>(), false)
-                .ok()
-                .and_then(|m| m.into_iter().find(|f| f.id == model))
-                .and_then(|f| f.model_id(effort));
-            let model_id = picked.or_else(|| {
-                super::agy_conversation_file(&chats.roots, session_id)
-                    .and_then(|p| antigravity_acp::last_model(&p))
-            });
-            let mut parser = antigravity_acp::Parser::new(
-                antigravity_acp::Open::Resume {
-                    session_id: session_id.to_string(),
-                },
-                &cwd,
-                model_id,
-                mode,
-                prompt,
-            )
-            .with_conversations(chats.roots.agy_cli_conversations());
-            // The browser tools reach `agy` through the folder's workspace config for this reply (T-067).
-            let browser_guard = crate::browser::agy::guard(&cwd);
-            Ok((
-                agy_command(exe, cwd, mode),
-                Box::new(move |l: &str| {
-                    let _ = &browser_guard;
-                    parser.line(l)
-                }),
-                BackendUpdate::Keep,
-            ))
-        }
-        Tool::Grok => {
-            let (cmd, parser) = grok::run(
-                &chats.roots,
-                &WindowsCredentialStore,
-                grok::Start {
-                    open: grok_acp::Open::Resume {
-                        session_id: session_id.to_string(),
-                    },
-                    cwd: folder_buf.unwrap_or_else(|| chats.roots.home.clone()),
-                    model: Some(model.to_string()).filter(|m| valid_model(m)),
-                    effort,
-                    access: grok_acp::Access::Mode(mode),
-                    prompt,
-                },
-            )?;
-            Ok((cmd, parser, BackendUpdate::Keep))
-        }
-        Tool::Codex => {
-            // The model and level of this reply go on the command; the sandbox follows `mode`.
-            // A chat with no folder resumes read-only in the home folder, as `plan_run` does.
-            let cwd = match folder_buf {
-                Some(f) => f,
-                None if matches!(mode, PermissionMode::Ask | PermissionMode::Plan) => {
-                    chats.roots.home.clone()
-                }
-                None => {
-                    return Err(
-                        "This Codex chat has no folder, so it can only continue in Ask or Plan mode."
-                            .into(),
-                    );
-                }
-            };
-            if !valid_model(model) {
-                return Err("Pick a Codex model from the list.".into());
-            }
-            // The thread's running total so far is taken off what the turn ends with. Without
-            // the file there is no total, and Codex couldn't resume it.
-            let baseline =
-                super::codex::find_file(&super::codex_sessions(&chats.roots), session_id)
-                    .map(|p| super::codex::resume_state(&p).1)
-                    .ok_or(
-                        "This Codex chat's saved history can't be found, so it can't be continued.",
-                    )?;
-            let (cmd, parser) = codex_run(
-                &chats.roots,
-                &WindowsCredentialStore,
-                cwd,
-                prompt,
-                Some(model),
-                effort,
-                mode,
-                Some((session_id, baseline)),
-            )?;
-            Ok((cmd, parser, BackendUpdate::Keep))
-        }
-        _ => Err("Resuming this tool isn't supported.".into()),
-    }
+    let update = match (tool, backend) {
+        (Tool::ClaudeCode, Some(b)) => BackendUpdate::Set(b),
+        (Tool::ClaudeCode, None) => BackendUpdate::Remove,
+        _ => BackendUpdate::Keep,
+    };
+    Ok((cmd, parser, update))
 }
 
 #[cfg(test)]
@@ -5615,6 +5462,103 @@ mod tests {
             run(Some(&bad)).is_err(),
             "a model that looks like a flag is refused"
         );
+    }
+
+    /// `plan_resume` in `folder` after a switch to `picked`, as `resume_for_switch` calls it.
+    fn switched(
+        roots: &Roots,
+        tool: Tool,
+        folder: &Path,
+        mode: PermissionMode,
+        picked: Option<(&str, Option<Effort>)>,
+        backend: Option<&ChatBackend>,
+    ) -> Result<Vec<String>, String> {
+        super::plan_resume(
+            roots,
+            Some(PathBuf::from("claude.exe")),
+            &MemoryCredentialStore::new(),
+            Resume {
+                tool,
+                id: "0775b879-1a6d-468e-a86c-caac7dd4260b",
+                folder: folder.to_str(),
+                prompt: "hi",
+                mode,
+                picked,
+                backend,
+            },
+        )
+        .map(|(cmd, _)| {
+            cmd.args
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        })
+    }
+
+    fn after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        let i = args.iter().position(|a| a == flag)?;
+        args.get(i + 1).map(String::as_str)
+    }
+
+    #[test]
+    fn a_switch_to_a_local_model_never_runs_claude_codes_own_auto_mode() {
+        let home = tempfile::tempdir().unwrap();
+        let roots = Roots::new(home.path().to_path_buf());
+        let b = ChatBackend {
+            source: "ollama".into(),
+            model: "llama3.1-8b-64k:latest".into(),
+        };
+        let run = |picked, backend| {
+            switched(
+                &roots,
+                Tool::ClaudeCode,
+                home.path(),
+                PermissionMode::Auto,
+                picked,
+                backend,
+            )
+            .unwrap()
+        };
+        let local = run(Some((b.model.as_str(), None)), Some(&b));
+        assert_eq!(after(&local, "--permission-mode"), Some("acceptEdits"));
+        assert_eq!(after(&local, "--model"), Some(b.model.as_str()));
+        assert_eq!(local.iter().filter(|a| *a == "--model").count(), 1);
+        // Claude's own models keep it, and get the picked model and level.
+        let own = run(Some(("sonnet", Some(Effort::High))), None);
+        assert_eq!(after(&own, "--permission-mode"), Some("auto"));
+        assert_eq!(after(&own, "--model"), Some("sonnet"));
+        assert_eq!(after(&own, "--effort"), Some("high"));
+    }
+
+    #[test]
+    fn a_switch_refuses_a_chat_whose_folder_or_history_is_gone() {
+        let home = tempfile::tempdir().unwrap();
+        let roots = Roots::new(home.path().to_path_buf());
+        let gone = home.path().join("gone");
+        for tool in [Tool::ClaudeCode, Tool::Codex] {
+            let err = switched(
+                &roots,
+                tool,
+                &gone,
+                PermissionMode::Ask,
+                Some(("sonnet", None)),
+                None,
+            )
+            .unwrap_err();
+            assert!(err.contains("folder is gone"), "{err}");
+        }
+        for tool in [Tool::Codex, Tool::Grok] {
+            let err = switched(
+                &roots,
+                tool,
+                home.path(),
+                PermissionMode::Ask,
+                Some(("m", None)),
+                None,
+            )
+            .unwrap_err();
+            assert!(err.contains("history can't be found"), "{err}");
+        }
     }
 
     #[test]

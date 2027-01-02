@@ -4,15 +4,12 @@
 //! onto `ProviderEvent`s without ever exposing the key in logs or errors.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::Duration;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::credentials::{CredentialStore, load_provider_key};
-use super::http::{CancelSlot, SseFeed, StreamOutcome, stream_lines};
+use super::api_stream::{self, ApiRequest, Framing, ReplyParser};
+use super::credentials::{CredentialStore, SecretString, load_provider_key};
 use super::{Provider, ProviderEvent, RunningTask, TaskRequest, Usage, shorten, tool_detail};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
@@ -25,7 +22,6 @@ pub struct AnthropicConfig {
     pub base_url: String,
     pub max_tokens: u64,
     pub system: Option<String>,
-    pub idle_timeout: Duration,
 }
 
 impl Default for AnthropicConfig {
@@ -34,7 +30,6 @@ impl Default for AnthropicConfig {
             base_url: DEFAULT_BASE_URL.to_string(),
             max_tokens: DEFAULT_MAX_TOKENS,
             system: None,
-            idle_timeout: Duration::from_secs(30 * 60),
         }
     }
 }
@@ -46,13 +41,6 @@ pub struct AnthropicApiProvider {
 }
 
 impl AnthropicApiProvider {
-    pub fn new(store: Arc<dyn CredentialStore>) -> Self {
-        Self {
-            store,
-            config: AnthropicConfig::default(),
-        }
-    }
-
     pub fn with_config(store: Arc<dyn CredentialStore>, config: AnthropicConfig) -> Self {
         Self { store, config }
     }
@@ -64,130 +52,58 @@ impl Provider for AnthropicApiProvider {
     }
 
     fn start(&self, request: TaskRequest) -> RunningTask {
-        let (tx, rx) = mpsc::channel();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let cancel_slot = Arc::new(CancelSlot::default());
-
         let api_key = match load_provider_key(self.store.as_ref(), "anthropic") {
             Ok(Some(k)) => k,
             Ok(None) => {
-                let _ = tx.send(ProviderEvent::Failed {
-                    error: "Anthropic API key is not configured in Windows Credential Manager."
-                        .into(),
-                });
-                return RunningTask::new(rx, Box::new(|| {}));
+                return api_stream::failed(
+                    "Anthropic API key is not configured in Windows Credential Manager.",
+                );
             }
-            Err(e) => {
-                let _ = tx.send(ProviderEvent::Failed { error: e });
-                return RunningTask::new(rx, Box::new(|| {}));
-            }
+            Err(e) => return api_stream::failed(e),
         };
-
-        let config = self.config.clone();
-        let flag = Arc::clone(&cancelled);
-        let slot = Arc::clone(&cancel_slot);
-
-        thread::spawn(move || {
-            let endpoint = messages_endpoint(&config.base_url);
-            let mut body = json!({
-                "model": request.model,
-                "max_tokens": config.max_tokens,
-                "stream": true,
-                "messages": super::history_messages(&request.history, &request.prompt),
-            });
-            if let Some(sys) = config.system.as_deref().filter(|s| !s.trim().is_empty()) {
-                body["system"] = Value::String(sys.to_string());
-            }
-            if thinks_by_default(&request.model) {
-                body["thinking"] = json!({"type": "adaptive", "display": "summarized"});
-            }
-            let payload = body.to_string().into_bytes();
-
-            let mut sse = SseFeed::default();
-            let mut parser = AnthropicSseParser::default();
-            let mut ended = false;
-
-            let headers = [
-                ("x-api-key", api_key.expose()),
-                ("anthropic-version", ANTHROPIC_VERSION),
-                ("content-type", "application/json"),
-                ("accept", "text/event-stream"),
-            ];
-
-            let outcome = stream_lines(
-                "POST",
-                &endpoint,
-                &headers,
-                Some(&payload),
-                &flag,
-                &slot,
-                config.idle_timeout,
-                &mut |line| {
-                    if let Some((event_name, data)) = sse.line(line) {
-                        for ev in parser.feed(&event_name, &data) {
-                            let terminal = ev.is_terminal();
-                            if tx.send(ev).is_err() {
-                                return false;
-                            }
-                            if terminal {
-                                ended = true;
-                                return false;
-                            }
-                        }
-                    }
-                    true
-                },
-            );
-
-            drop(api_key);
-
-            if !ended
-                && !matches!(outcome, Ok(StreamOutcome::Cancelled))
-                && let Some((event_name, data)) = sse.flush()
-            {
-                for ev in parser.feed(&event_name, &data) {
-                    if ev.is_terminal() {
-                        ended = true;
-                    }
-                    let _ = tx.send(ev);
-                }
-            }
-
-            if !ended {
-                match outcome {
-                    Ok(StreamOutcome::Cancelled) => {
-                        let _ = tx.send(ProviderEvent::Cancelled);
-                    }
-                    Ok(StreamOutcome::Completed) => {
-                        for ev in parser.finish() {
-                            let _ = tx.send(ev);
-                        }
-                    }
-                    Err(err) => {
-                        let _ = tx.send(ProviderEvent::Failed {
-                            error: shorten(&err, 300),
-                        });
-                    }
-                }
-            }
+        let mut body = json!({
+            "model": request.model,
+            "max_tokens": self.config.max_tokens,
+            "stream": true,
+            "messages": super::history_messages(&request.history, &request.prompt),
         });
-
-        RunningTask::new(
-            rx,
-            Box::new(move || {
-                cancelled.store(true, Ordering::SeqCst);
-                cancel_slot.abort();
-            }),
+        if let Some(sys) = self
+            .config
+            .system
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            body["system"] = Value::String(sys.to_string());
+        }
+        if thinks_by_default(&request.model) {
+            body["thinking"] = json!({"type": "adaptive", "display": "summarized"});
+        }
+        api_stream::start(
+            ApiRequest {
+                url: messages_endpoint(&self.config.base_url),
+                headers: vec![
+                    ("x-api-key", api_key),
+                    ("anthropic-version", SecretString::new(ANTHROPIC_VERSION)),
+                ],
+                body,
+                framing: Framing::Sse,
+            },
+            AnthropicSseParser::default(),
         )
     }
 }
 
 fn messages_endpoint(base_url: &str) -> String {
-    let trimmed = base_url.trim_end_matches('/');
-    if trimmed.ends_with("/v1") {
-        format!("{trimmed}/messages")
-    } else {
-        format!("{trimmed}/v1/messages")
+    super::openai::endpoint_url(base_url, "/messages")
+}
+
+impl ReplyParser for AnthropicSseParser {
+    fn event(&mut self, name: &str, data: &str) -> Vec<ProviderEvent> {
+        self.feed(name, data)
+    }
+
+    fn closed(&mut self) -> Vec<ProviderEvent> {
+        self.finish()
     }
 }
 
@@ -412,8 +328,11 @@ fn thinks_by_default(model: &str) -> bool {
 mod tests {
     use super::*;
     use crate::providers::credentials::{MemoryCredentialStore, save_provider_key};
+    use crate::providers::http::SseFeed;
     use std::io::Write;
     use std::net::TcpListener;
+    use std::thread;
+    use std::time::Duration;
 
     const FIXTURE_SSE: &str = "\
 event: message_start
@@ -578,7 +497,7 @@ data: {\"type\":\"message_stop\"}
     #[test]
     fn missing_key_fails_immediately_without_network() {
         let store = Arc::new(MemoryCredentialStore::new());
-        let provider = AnthropicApiProvider::new(store);
+        let provider = AnthropicApiProvider::with_config(store, AnthropicConfig::default());
         let task = provider.start(TaskRequest {
             prompt: "hi".into(),
             model: "claude-sonnet-5-5".into(),

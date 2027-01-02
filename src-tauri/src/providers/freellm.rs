@@ -2,24 +2,17 @@
 //! - Status & model discovery via `GET /v1/models`
 //! - Optional gateway bearer token from `CredentialStore` (`CentralHub:freellm`)
 //! - Harness A worker-only env builder (`ANTHROPIC_BASE_URL=http://127.0.0.1:31415`)
-//! - Harness B `FreeLlmProvider` streaming `/v1/chat/completions` SSE via `ChatCompletionsParser`
+//!
+//! Its chats run through `openai::OpenAiProvider` (`OpenAiConfig::central_api`).
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
-use std::thread;
 use std::time::Duration;
 
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::credentials::{CredentialStore, MemoryCredentialStore, SecretString, load_provider_key};
-use super::http::{CancelSlot, SseFeed, StreamOutcome, get_json, stream_lines};
-use super::openai::{ChatCompletionsParser, endpoint_url};
-use super::process::CliCommand;
-use super::{
-    Effort, PermissionMode, Provider, ProviderEvent, RunningTask, TaskRequest, claude_cli, shorten,
-};
+use super::credentials::{CredentialStore, SecretString, load_provider_key};
+use super::http::get_json;
+use super::openai::endpoint_url;
 
 pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:31415";
 
@@ -173,208 +166,15 @@ pub fn harness_a_env_from_store(
     ))
 }
 
-/// Builds a Harness A Claude Code command plus worker-only env vars for FreeLLMAPI.
-#[allow(clippy::too_many_arguments)]
-pub fn harness_a_command(
-    claude_program: PathBuf,
-    cwd: PathBuf,
-    prompt: &str,
-    mode: PermissionMode,
-    model: &str,
-    effort: Option<Effort>,
-    base_url: Option<&str>,
-    auth_token: Option<&str>,
-) -> (CliCommand, Vec<(String, String)>) {
-    let cmd = claude_cli::new_command(claude_program, cwd, prompt, mode, model, effort);
-    (cmd, harness_a_env(base_url, auth_token))
-}
-
-/// Configuration for `FreeLlmProvider`.
-#[derive(Debug, Clone)]
-pub struct FreeLlmConfig {
-    pub base_url: String,
-    pub system: Option<String>,
-    pub idle_timeout: Duration,
-}
-
-impl Default for FreeLlmConfig {
-    fn default() -> Self {
-        Self {
-            base_url: super::central_api::base_url(),
-            system: None,
-            idle_timeout: Duration::from_secs(30 * 60),
-        }
-    }
-}
-
-/// FreeLLMAPI Harness B adapter streaming `/v1/chat/completions` SSE.
-pub struct FreeLlmProvider {
-    store: Arc<dyn CredentialStore>,
-    config: FreeLlmConfig,
-}
-
-impl FreeLlmProvider {
-    pub fn new(store: Arc<dyn CredentialStore>) -> Self {
-        Self {
-            store,
-            config: FreeLlmConfig::default(),
-        }
-    }
-
-    pub fn with_config(store: Arc<dyn CredentialStore>, config: FreeLlmConfig) -> Self {
-        Self { store, config }
-    }
-
-    pub fn with_base_url(base_url: impl Into<String>) -> Self {
-        Self {
-            store: Arc::new(MemoryCredentialStore::new()),
-            config: FreeLlmConfig {
-                base_url: normalize_base_url(Some(&base_url.into())),
-                ..FreeLlmConfig::default()
-            },
-        }
-    }
-}
-
-impl Default for FreeLlmProvider {
-    fn default() -> Self {
-        Self::new(Arc::new(MemoryCredentialStore::new()))
-    }
-}
-
-impl Provider for FreeLlmProvider {
-    fn name(&self) -> &str {
-        "freellm"
-    }
-
-    fn start(&self, request: TaskRequest) -> RunningTask {
-        let (tx, rx) = mpsc::channel();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let cancel_slot = Arc::new(CancelSlot::default());
-
-        if self.config.base_url.trim().is_empty() {
-            let _ = tx.send(ProviderEvent::Failed {
-                error: super::central_api::NOT_CONNECTED.into(),
-            });
-            return RunningTask::new(rx, Box::new(|| {}));
-        }
-        let token = match load_provider_key(self.store.as_ref(), "freellm") {
-            Ok(opt) => opt,
-            Err(e) => {
-                let _ = tx.send(ProviderEvent::Failed { error: e });
-                return RunningTask::new(rx, Box::new(|| {}));
-            }
-        };
-
-        let config = self.config.clone();
-        let flag = Arc::clone(&cancelled);
-        let slot = Arc::clone(&cancel_slot);
-
-        thread::spawn(move || {
-            let endpoint = endpoint_url(
-                &normalize_base_url(Some(&config.base_url)),
-                "/chat/completions",
-            );
-            let messages =
-                super::chat_messages(config.system.as_deref(), &request.history, &request.prompt);
-
-            let payload = json!({
-                "model": request.model,
-                "messages": messages,
-                "stream": true,
-                "stream_options": { "include_usage": true },
-            })
-            .to_string()
-            .into_bytes();
-
-            let auth_header = token.as_ref().map(|t| format!("Bearer {}", t.expose()));
-            let mut headers: Vec<(&str, &str)> = vec![
-                ("content-type", "application/json"),
-                ("accept", "text/event-stream"),
-            ];
-            if let Some(ref auth) = auth_header {
-                headers.push(("authorization", auth.as_str()));
-            }
-
-            let mut sse = SseFeed::default();
-            let mut parser = ChatCompletionsParser::default();
-            let mut ended = false;
-
-            let outcome = stream_lines(
-                "POST",
-                &endpoint,
-                &headers,
-                Some(&payload),
-                &flag,
-                &slot,
-                config.idle_timeout,
-                &mut |line| {
-                    if let Some((_, data)) = sse.line(line) {
-                        for ev in parser.feed(&data) {
-                            let terminal = ev.is_terminal();
-                            if tx.send(ev).is_err() {
-                                return false;
-                            }
-                            if terminal {
-                                ended = true;
-                                return false;
-                            }
-                        }
-                    }
-                    true
-                },
-            );
-
-            drop(auth_header);
-            drop(token);
-
-            if !ended
-                && !matches!(outcome, Ok(StreamOutcome::Cancelled))
-                && let Some((_, data)) = sse.flush()
-            {
-                for ev in parser.feed(&data) {
-                    if ev.is_terminal() {
-                        ended = true;
-                    }
-                    let _ = tx.send(ev);
-                }
-            }
-
-            if !ended {
-                match outcome {
-                    Ok(StreamOutcome::Cancelled) => {
-                        let _ = tx.send(ProviderEvent::Cancelled);
-                    }
-                    Ok(StreamOutcome::Completed) => {
-                        for ev in parser.finish() {
-                            let _ = tx.send(ev);
-                        }
-                    }
-                    Err(err) => {
-                        let _ = tx.send(ProviderEvent::Failed {
-                            error: shorten(&err, 300),
-                        });
-                    }
-                }
-            }
-        });
-
-        RunningTask::new(
-            rx,
-            Box::new(move || {
-                cancelled.store(true, Ordering::SeqCst);
-                cancel_slot.abort();
-            }),
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::Usage;
-    use crate::providers::credentials::save_provider_key;
+    use crate::providers::credentials::{MemoryCredentialStore, save_provider_key};
+    use crate::providers::openai::{OpenAiConfig, OpenAiProvider};
+    use crate::providers::{Provider, ProviderEvent, TaskRequest, Usage};
     use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::thread;
 
     #[test]
     fn harness_a_env_is_worker_only_and_normalizes_url() {
@@ -392,22 +192,6 @@ mod tests {
                 ("ANTHROPIC_BASE_URL".into(), "http://127.0.0.1:31415".into()),
                 ("ANTHROPIC_AUTH_TOKEN".into(), "gw-secret-token-9876".into()),
             ]
-        );
-
-        let (cmd, cmd_env) = harness_a_command(
-            "claude.exe".into(),
-            "C:\\repo".into(),
-            "check",
-            PermissionMode::AcceptEdits,
-            "qwen-2.5",
-            None,
-            None,
-            None,
-        );
-        assert_eq!(cmd.stdin, b"check");
-        assert_eq!(
-            cmd_env,
-            vec![("ANTHROPIC_BASE_URL".into(), "http://127.0.0.1:31415".into())]
         );
     }
 
@@ -468,11 +252,11 @@ data: [DONE]\n\n";
         assert!(status.running);
         assert_eq!(status.models, vec!["gemini-2.5-flash"]);
 
-        let provider = FreeLlmProvider::with_config(
+        let provider = OpenAiProvider::with_config(
             store,
-            FreeLlmConfig {
+            OpenAiConfig {
                 base_url: base,
-                ..FreeLlmConfig::default()
+                ..OpenAiConfig::central_api()
             },
         );
         let events: Vec<_> = provider

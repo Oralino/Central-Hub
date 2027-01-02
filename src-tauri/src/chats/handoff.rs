@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager};
 use super::ChatsState;
 use super::backends::ChatBackend;
 use super::model::{ChatSummary, Message, Role, Tool};
-use super::runs::{find_claude, plain_provider_with_timeout, valid_model};
+use super::runs::{bare_provider, find_claude, valid_model};
 use super::threads::{HandoffRecord, Segment};
 use crate::extensions::roots::Roots;
 use crate::providers::claude_backend::{self, Backend};
@@ -1387,7 +1387,6 @@ fn run_local_writer(
     };
     let provider = ollama::OllamaProvider {
         system: Some(WRITER_SYSTEM_PROMPT.to_string()),
-        idle_timeout: Duration::from_secs(60),
         ..Default::default()
     };
     let task = provider.start(TaskRequest {
@@ -1472,11 +1471,7 @@ pub(super) fn run_chat_model_writer(
             if !valid_model(model) {
                 return Err("This chat's model name isn't valid.".into());
             }
-            let provider = plain_provider_with_timeout(
-                src,
-                Arc::new(WindowsCredentialStore),
-                Some(WRITER_RUN_TIMEOUT),
-            )?;
+            let provider = bare_provider(src, Arc::new(WindowsCredentialStore), None)?;
             let _strata_use = (src == "strata")
                 .then(|| crate::providers::strata_runtime::StrataUse::new(app.clone()));
             let task = provider.start(TaskRequest {

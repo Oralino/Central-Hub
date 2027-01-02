@@ -7,6 +7,7 @@ pub mod anthropic_api;
 pub mod antigravity;
 pub mod antigravity_acp;
 pub mod api_models;
+pub mod api_stream;
 pub mod central_api;
 pub mod chat_guide;
 pub mod claude_backend;

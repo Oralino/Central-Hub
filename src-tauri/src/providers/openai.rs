@@ -1,17 +1,17 @@
-//! OpenAI API (Responses & Chat Completions SSE) and Codex CLI (`codex exec --json`)
-//! adapters. Maps streaming SSE and Codex JSONL events onto `ProviderEvent`.
+//! Chat Completions API (OpenAI, and the servers that speak it: the Grok API, Central API,
+//! Strata) and Codex CLI (`codex exec --json`) adapters. Maps streaming SSE and Codex JSONL
+//! events onto `ProviderEvent`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::credentials::{CredentialStore, load_provider_key};
-use super::http::{CancelSlot, SseFeed, StreamOutcome, stream_lines};
+use super::api_stream::{self, ApiRequest, Framing, ReplyParser};
+use super::credentials::{CredentialStore, SecretString, load_provider_key};
 use super::process::CliCommand;
 use super::tasks::PlanTask;
 use super::{
@@ -22,72 +22,81 @@ use super::{
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 pub const GROK_API_BASE_URL: &str = "https://api.grok.com/v1";
 
-/// Which OpenAI HTTP streaming endpoint to call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum OpenAiApiMode {
-    #[default]
-    Responses,
-    ChatCompletions,
+/// Whether a server gets the key saved for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyUse {
+    /// No reply without one.
+    Required,
+    /// Sent when there is one.
+    Optional,
+    Never,
 }
 
-/// Configuration for `OpenAiProvider` (also usable for OpenAI-compatible servers such as
-/// the Grok API or local servers).
+/// Which server `OpenAiProvider` talks to, and how.
 #[derive(Debug, Clone)]
 pub struct OpenAiConfig {
     pub base_url: String,
-    pub api_mode: OpenAiApiMode,
     pub system: Option<String>,
-    /// When true, fails immediately if `CentralHub:<credential_id>` is missing from `CredentialStore`.
-    pub require_auth: bool,
-    pub idle_timeout: Duration,
-    /// Credential Manager provider id (`"openai"` by default, `"xai"` for Grok API) and `Provider::name`.
-    pub credential_id: String,
-    /// Display name used in error texts (`"OpenAI API"` by default, `"Grok API"` for Grok API).
-    pub label: String,
+    pub key: KeyUse,
+    /// The `Provider::name`, and the key's name in Credential Manager (`CentralHub:<provider>`).
+    pub provider: &'static str,
+    /// Display name used in error texts.
+    pub label: &'static str,
 }
 
 impl Default for OpenAiConfig {
     fn default() -> Self {
         Self {
             base_url: DEFAULT_BASE_URL.to_string(),
-            api_mode: OpenAiApiMode::Responses,
             system: None,
-            require_auth: true,
-            idle_timeout: Duration::from_secs(30 * 60),
-            credential_id: "openai".to_string(),
-            label: "OpenAI API".to_string(),
+            key: KeyUse::Required,
+            provider: "openai",
+            label: "OpenAI API",
         }
     }
 }
 
 impl OpenAiConfig {
-    /// Configuration for xAI's Grok API (`https://api.grok.com/v1`, Chat Completions,
-    /// `"xai"` credential, `"Grok API"` error texts). Used by `chats::runs` and tests.
+    /// xAI's Grok API (T-230).
     pub fn grok_api() -> Self {
         Self {
             base_url: GROK_API_BASE_URL.to_string(),
-            api_mode: OpenAiApiMode::ChatCompletions,
-            credential_id: "xai".to_string(),
-            label: "Grok API".to_string(),
+            provider: "xai",
+            label: "Grok API",
+            ..Self::default()
+        }
+    }
+
+    /// The router connected as Central API (T-205); with none, a reply says how to connect one.
+    pub fn central_api() -> Self {
+        Self {
+            base_url: super::central_api::base_url(),
+            key: KeyUse::Optional,
+            provider: "freellm",
+            label: super::central_api::LABEL,
+            ..Self::default()
+        }
+    }
+
+    /// The Strata server at `base_url`.
+    pub fn strata(base_url: String) -> Self {
+        Self {
+            base_url,
+            key: KeyUse::Never,
+            provider: "strata",
+            label: "Strata",
             ..Self::default()
         }
     }
 }
 
-/// OpenAI HTTP streaming adapter implementing `Provider`.
+/// A chat on any server that speaks Chat Completions; `OpenAiConfig` says which.
 pub struct OpenAiProvider {
     store: Arc<dyn CredentialStore>,
     config: OpenAiConfig,
 }
 
 impl OpenAiProvider {
-    pub fn new(store: Arc<dyn CredentialStore>) -> Self {
-        Self {
-            store,
-            config: OpenAiConfig::default(),
-        }
-    }
-
     pub fn with_config(store: Arc<dyn CredentialStore>, config: OpenAiConfig) -> Self {
         Self { store, config }
     }
@@ -95,159 +104,52 @@ impl OpenAiProvider {
 
 impl Provider for OpenAiProvider {
     fn name(&self) -> &str {
-        &self.config.credential_id
+        self.config.provider
     }
 
     fn start(&self, request: TaskRequest) -> RunningTask {
-        let (tx, rx) = mpsc::channel();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let cancel_slot = Arc::new(CancelSlot::default());
-
-        let api_key = if !self.config.require_auth {
-            None
-        } else {
-            match load_provider_key(self.store.as_ref(), &self.config.credential_id) {
-                Ok(Some(k)) => Some(k),
-                Ok(None) => {
-                    let _ = tx.send(ProviderEvent::Failed {
-                        error: format!(
-                            "{} key is not configured in Windows Credential Manager.",
-                            self.config.label
-                        ),
-                    });
-                    return RunningTask::new(rx, Box::new(|| {}));
+        let config = &self.config;
+        // Only Central API has no address until the owner connects one.
+        if config.provider == "freellm" && config.base_url.trim().is_empty() {
+            return api_stream::failed(super::central_api::NOT_CONNECTED);
+        }
+        let key = match config.key {
+            KeyUse::Never => None,
+            _ => match load_provider_key(self.store.as_ref(), config.provider) {
+                Ok(None) if config.key == KeyUse::Required => {
+                    return api_stream::failed(format!(
+                        "{} key is not configured in Windows Credential Manager.",
+                        config.label
+                    ));
                 }
-                Err(e) => {
-                    let _ = tx.send(ProviderEvent::Failed { error: e });
-                    return RunningTask::new(rx, Box::new(|| {}));
-                }
-            }
+                Ok(key) => key,
+                Err(e) => return api_stream::failed(e),
+            },
         };
-
-        let config = self.config.clone();
-        let flag = Arc::clone(&cancelled);
-        let slot = Arc::clone(&cancel_slot);
-
-        thread::spawn(move || {
-            let (endpoint, payload) = match config.api_mode {
-                OpenAiApiMode::Responses => {
-                    // With history, `input` is a message array; alone, the plain string.
-                    let input = if request.history.is_empty() {
-                        Value::String(request.prompt.clone())
-                    } else {
-                        Value::Array(super::history_messages(&request.history, &request.prompt))
-                    };
-                    let mut body = json!({
-                        "model": request.model,
-                        "input": input,
-                        "stream": true,
-                    });
-                    if let Some(sys) = config.system.as_deref().filter(|s| !s.trim().is_empty()) {
-                        body["instructions"] = Value::String(sys.to_string());
-                    }
-                    (
-                        endpoint_url(&config.base_url, "/responses"),
-                        body.to_string().into_bytes(),
-                    )
-                }
-                OpenAiApiMode::ChatCompletions => {
-                    let messages = super::chat_messages(
-                        config.system.as_deref(),
-                        &request.history,
-                        &request.prompt,
-                    );
-                    let body = json!({
-                        "model": request.model,
-                        "messages": messages,
-                        "stream": true,
-                        "stream_options": { "include_usage": true },
-                    });
-                    (
-                        endpoint_url(&config.base_url, "/chat/completions"),
-                        body.to_string().into_bytes(),
-                    )
-                }
-            };
-
-            let auth_header = api_key.as_ref().map(|k| format!("Bearer {}", k.expose()));
-            let mut headers: Vec<(&str, &str)> = vec![
-                ("content-type", "application/json"),
-                ("accept", "text/event-stream"),
-            ];
-            if let Some(ref auth) = auth_header {
-                headers.push(("authorization", auth.as_str()));
-            }
-
-            let mut sse = SseFeed::default();
-            let mut parser = OpenAiStreamParser::with_label(config.api_mode, &config.label)
-                .uncached_input(config.credential_id == "xai");
-            let mut ended = false;
-
-            let outcome = stream_lines(
-                "POST",
-                &endpoint,
-                &headers,
-                Some(&payload),
-                &flag,
-                &slot,
-                config.idle_timeout,
-                &mut |line| {
-                    if let Some((event_name, data)) = sse.line(line) {
-                        for ev in parser.feed(&event_name, &data) {
-                            let terminal = ev.is_terminal();
-                            if tx.send(ev).is_err() {
-                                return false;
-                            }
-                            if terminal {
-                                ended = true;
-                                return false;
-                            }
-                        }
-                    }
-                    true
-                },
-            );
-
-            drop(auth_header);
-            drop(api_key);
-
-            if !ended
-                && !matches!(outcome, Ok(StreamOutcome::Cancelled))
-                && let Some((event_name, data)) = sse.flush()
-            {
-                for ev in parser.feed(&event_name, &data) {
-                    if ev.is_terminal() {
-                        ended = true;
-                    }
-                    let _ = tx.send(ev);
-                }
-            }
-
-            if !ended {
-                match outcome {
-                    Ok(StreamOutcome::Cancelled) => {
-                        let _ = tx.send(ProviderEvent::Cancelled);
-                    }
-                    Ok(StreamOutcome::Completed) => {
-                        for ev in parser.finish() {
-                            let _ = tx.send(ev);
-                        }
-                    }
-                    Err(err) => {
-                        let _ = tx.send(ProviderEvent::Failed {
-                            error: shorten(&err, 300),
-                        });
-                    }
-                }
-            }
-        });
-
-        RunningTask::new(
-            rx,
-            Box::new(move || {
-                cancelled.store(true, Ordering::SeqCst);
-                cancel_slot.abort();
-            }),
+        let messages =
+            super::chat_messages(config.system.as_deref(), &request.history, &request.prompt);
+        api_stream::start(
+            ApiRequest {
+                url: endpoint_url(&config.base_url, "/chat/completions"),
+                headers: key
+                    .map(|k| {
+                        let bearer = SecretString::new(format!("Bearer {}", k.expose()));
+                        ("authorization", bearer)
+                    })
+                    .into_iter()
+                    .collect(),
+                body: json!({
+                    "model": request.model,
+                    "messages": messages,
+                    "stream": true,
+                    "stream_options": { "include_usage": true },
+                }),
+                framing: Framing::Sse,
+            },
+            ChatCompletionsParser {
+                uncached_input: config.provider == "xai",
+                ..ChatCompletionsParser::with_label(config.label)
+            },
         )
     }
 }
@@ -258,57 +160,6 @@ pub(crate) fn endpoint_url(base_url: &str, suffix: &str) -> String {
         format!("{trimmed}{suffix}")
     } else {
         format!("{trimmed}/v1{suffix}")
-    }
-}
-
-/// Unified OpenAI SSE stream parser covering both Responses and Chat Completions APIs.
-#[derive(Debug)]
-pub enum OpenAiStreamParser {
-    Responses(ResponsesParser),
-    ChatCompletions(ChatCompletionsParser),
-}
-
-impl OpenAiStreamParser {
-    pub fn new(mode: OpenAiApiMode) -> Self {
-        match mode {
-            OpenAiApiMode::Responses => Self::Responses(ResponsesParser::default()),
-            OpenAiApiMode::ChatCompletions => {
-                Self::ChatCompletions(ChatCompletionsParser::default())
-            }
-        }
-    }
-
-    /// Creates a stream parser whose fallback error messages name `label` (such as `"Grok API"`).
-    /// Called by `OpenAiProvider::start` so OpenAI-compatible providers keep their own errors.
-    pub fn with_label(mode: OpenAiApiMode, label: impl Into<String>) -> Self {
-        match mode {
-            OpenAiApiMode::Responses => Self::Responses(ResponsesParser::with_label(label)),
-            OpenAiApiMode::ChatCompletions => {
-                Self::ChatCompletions(ChatCompletionsParser::with_label(label))
-            }
-        }
-    }
-
-    /// Has the parser count cached input apart from the rest, as `usage::pricing` expects for Grok.
-    fn uncached_input(mut self, on: bool) -> Self {
-        if let Self::ChatCompletions(p) = &mut self {
-            p.uncached_input = on;
-        }
-        self
-    }
-
-    pub fn feed(&mut self, event_name: &str, data: &str) -> Vec<ProviderEvent> {
-        match self {
-            Self::Responses(p) => p.feed(event_name, data),
-            Self::ChatCompletions(p) => p.feed(data),
-        }
-    }
-
-    pub fn finish(&mut self) -> Vec<ProviderEvent> {
-        match self {
-            Self::Responses(p) => p.finish(),
-            Self::ChatCompletions(p) => p.finish(),
-        }
     }
 }
 
@@ -330,6 +181,16 @@ pub struct ChatCompletionsParser {
     tools: BTreeMap<u64, PendingChatTool>,
     saw_finish_reason: bool,
     ended: bool,
+}
+
+impl ReplyParser for ChatCompletionsParser {
+    fn event(&mut self, _name: &str, data: &str) -> Vec<ProviderEvent> {
+        self.feed(data)
+    }
+
+    fn closed(&mut self) -> Vec<ProviderEvent> {
+        self.finish()
+    }
 }
 
 impl ChatCompletionsParser {
@@ -492,195 +353,6 @@ impl ChatCompletionsParser {
         });
         out
     }
-}
-
-/// Pure OpenAI Responses (`/v1/responses`) SSE parser.
-#[derive(Debug, Default)]
-pub struct ResponsesParser {
-    label: Option<String>,
-    started: bool,
-    response: String,
-    tool_names: HashMap<String, String>,
-    tool_args: HashMap<String, String>,
-    seen_tools: HashSet<String>,
-    ended: bool,
-}
-
-impl ResponsesParser {
-    /// Creates a parser that uses `label` in fallback error texts (defaults to `"OpenAI API"`).
-    pub fn with_label(label: impl Into<String>) -> Self {
-        Self {
-            label: Some(label.into()),
-            ..Self::default()
-        }
-    }
-
-    fn label(&self) -> &str {
-        self.label.as_deref().unwrap_or("OpenAI API")
-    }
-
-    pub fn feed(&mut self, event_name: &str, data: &str) -> Vec<ProviderEvent> {
-        if self.ended {
-            return Vec::new();
-        }
-        let trimmed = data.trim();
-        if trimmed.is_empty() || trimmed == "[DONE]" {
-            return Vec::new();
-        }
-        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
-            return Vec::new();
-        };
-        let kind = v["type"].as_str().unwrap_or(event_name);
-        match kind {
-            "response.created" => {
-                if self.started {
-                    return Vec::new();
-                }
-                self.started = true;
-                let resp = &v["response"];
-                vec![ProviderEvent::Started {
-                    model: resp["model"].as_str().unwrap_or_default().to_string(),
-                    session_id: resp["id"].as_str().unwrap_or_default().to_string(),
-                }]
-            }
-            "response.output_text.delta" => match v["delta"].as_str() {
-                Some(t) if !t.is_empty() => {
-                    self.response.push_str(t);
-                    vec![ProviderEvent::TextDelta {
-                        text: t.to_string(),
-                    }]
-                }
-                _ => Vec::new(),
-            },
-            // Reasoning (T-116): Strata's local models stream it as text, OpenAI as a summary.
-            "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
-                match v["delta"].as_str() {
-                    Some(t) if !t.is_empty() => vec![ProviderEvent::ThinkingDelta {
-                        text: t.to_string(),
-                    }],
-                    _ => Vec::new(),
-                }
-            }
-            // A reasoning item says "Thinking…" before any of its text (T-116).
-            "response.output_item.added" if v["item"]["type"] == "reasoning" => {
-                vec![ProviderEvent::ThinkingStarted]
-            }
-            "response.output_item.added" => {
-                let item = &v["item"];
-                if item["type"] == "function_call"
-                    && let Some(id) = item["id"].as_str()
-                {
-                    let name = item["name"].as_str().unwrap_or("tool").to_string();
-                    self.tool_names.insert(id.to_string(), name);
-                    self.tool_args.entry(id.to_string()).or_default();
-                }
-                Vec::new()
-            }
-            "response.function_call_arguments.delta" => {
-                if let Some(id) = v["item_id"].as_str()
-                    && let Some(delta) = v["delta"].as_str()
-                {
-                    self.tool_args
-                        .entry(id.to_string())
-                        .or_default()
-                        .push_str(delta);
-                }
-                Vec::new()
-            }
-            "response.output_item.done" => {
-                let item = &v["item"];
-                if item["type"] != "function_call" {
-                    return Vec::new();
-                }
-                let id = item["id"].as_str().unwrap_or_default().to_string();
-                if !id.is_empty() && !self.seen_tools.insert(id.clone()) {
-                    return Vec::new();
-                }
-                let name = item["name"]
-                    .as_str()
-                    .map(str::to_string)
-                    .or_else(|| self.tool_names.remove(&id))
-                    .unwrap_or_else(|| "tool".into());
-                let buf = self.tool_args.remove(&id).unwrap_or_default();
-                let args_str = item["arguments"].as_str().unwrap_or(&buf);
-                let args_val: Value = serde_json::from_str(args_str).unwrap_or(Value::Null);
-                vec![ProviderEvent::ToolUse {
-                    tool: name,
-                    detail: tool_detail(&args_val),
-                    summary: None,
-                }]
-            }
-            "response.completed" => {
-                let resp = &v["response"];
-                let u = &resp["usage"];
-                let usage = Usage {
-                    input_tokens: u["input_tokens"].as_u64().unwrap_or(0),
-                    output_tokens: u["output_tokens"].as_u64().unwrap_or(0),
-                    cache_read_tokens: u["input_tokens_details"]["cached_tokens"]
-                        .as_u64()
-                        .unwrap_or(0),
-                    cache_write_tokens: 0,
-                };
-                if self.response.is_empty() {
-                    self.response = extract_responses_text(resp);
-                }
-                self.ended = true;
-                vec![
-                    ProviderEvent::Usage(usage),
-                    ProviderEvent::Done {
-                        response: self.response.clone(),
-                    },
-                ]
-            }
-            "response.failed" => {
-                self.ended = true;
-                let fallback = format!("{} response failed", self.label());
-                let msg = v["response"]["error"]["message"]
-                    .as_str()
-                    .unwrap_or(&fallback);
-                vec![ProviderEvent::Failed {
-                    error: shorten(msg, 300),
-                }]
-            }
-            "error" => {
-                self.ended = true;
-                let fallback = format!("{} error", self.label());
-                let msg = v["error"]["message"]
-                    .as_str()
-                    .or_else(|| v["message"].as_str())
-                    .unwrap_or(&fallback);
-                vec![ProviderEvent::Failed {
-                    error: shorten(msg, 300),
-                }]
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    pub fn finish(&mut self) -> Vec<ProviderEvent> {
-        if self.ended {
-            return Vec::new();
-        }
-        self.ended = true;
-        vec![ProviderEvent::Failed {
-            error: format!(
-                "{} Responses stream closed before response.completed.",
-                self.label()
-            ),
-        }]
-    }
-}
-
-fn extract_responses_text(resp: &Value) -> String {
-    let mut out = String::new();
-    for item in resp["output"].as_array().into_iter().flatten() {
-        for part in item["content"].as_array().into_iter().flatten() {
-            if let Some(text) = part["text"].as_str() {
-                out.push_str(text);
-            }
-        }
-    }
-    out
 }
 
 /// Locates `codex.exe` / `codex.cmd` on PATH (or `%APPDATA%\npm`).
@@ -1409,30 +1081,8 @@ fn todo_tasks(items: &Value) -> Vec<PlanTask> {
 mod tests {
     use super::*;
     use crate::providers::credentials::{MemoryCredentialStore, save_provider_key};
+    use crate::providers::http::SseFeed;
     use std::net::TcpListener;
-
-    const RESPONSES_FIXTURE: &str = "\
-event: response.created
-data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-5\"}}
-
-event: response.output_item.added
-data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"name\":\"read_file\"}}
-
-event: response.function_call_arguments.delta
-data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"delta\":\"{\\\"file_path\\\":\\\"Cargo.toml\\\"}\"}
-
-event: response.output_item.done
-data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"name\":\"read_file\",\"arguments\":\"{\\\"file_path\\\":\\\"Cargo.toml\\\"}\"}}
-
-event: response.output_text.delta
-data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello \"}
-
-event: response.output_text.delta
-data: {\"type\":\"response.output_text.delta\",\"delta\":\"world\"}
-
-event: response.completed
-data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"usage\":{\"input_tokens\":50,\"output_tokens\":12,\"input_tokens_details\":{\"cached_tokens\":30}}}}
-";
 
     const CHAT_FIXTURE: &str = "\
 data: {\"id\":\"chatcmpl-1\",\"model\":\"gpt-5-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"\"}}]}}]}
@@ -1460,72 +1110,19 @@ data: [DONE]
 {"type":"item.completed","item":{"id":"msg_1","type":"agent_message","text":"All green."}}
 {"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":20,"reasoning_output_tokens":5}}"#;
 
-    fn parse_sse(raw: &str, mode: OpenAiApiMode) -> Vec<ProviderEvent> {
+    fn parse_sse(raw: &str) -> Vec<ProviderEvent> {
         let mut sse = SseFeed::default();
-        let mut parser = OpenAiStreamParser::new(mode);
+        let mut parser = ChatCompletionsParser::default();
         let mut out = Vec::new();
         for line in raw.lines() {
-            if let Some((ev, data)) = sse.line(line) {
-                out.extend(parser.feed(&ev, &data));
+            if let Some((_, data)) = sse.line(line) {
+                out.extend(parser.feed(&data));
             }
         }
-        if let Some((ev, data)) = sse.flush() {
-            out.extend(parser.feed(&ev, &data));
+        if let Some((_, data)) = sse.flush() {
+            out.extend(parser.feed(&data));
         }
         out
-    }
-
-    #[test]
-    fn responses_reasoning_says_thinking_then_streams_its_text() {
-        let raw = "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\"}}\n\n\
-event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"Checking\"}\n\n\
-event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.delta\",\"delta\":\" the file\"}\n\n";
-        assert_eq!(
-            parse_sse(raw, OpenAiApiMode::Responses),
-            vec![
-                ProviderEvent::ThinkingStarted,
-                ProviderEvent::ThinkingDelta {
-                    text: "Checking".into()
-                },
-                ProviderEvent::ThinkingDelta {
-                    text: " the file".into()
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn parses_responses_sse_fixture() {
-        let events = parse_sse(RESPONSES_FIXTURE, OpenAiApiMode::Responses);
-        assert_eq!(
-            events,
-            vec![
-                ProviderEvent::Started {
-                    model: "gpt-5".into(),
-                    session_id: "resp_1".into(),
-                },
-                ProviderEvent::ToolUse {
-                    tool: "read_file".into(),
-                    detail: "Cargo.toml".into(),
-                    summary: None
-                },
-                ProviderEvent::TextDelta {
-                    text: "Hello ".into()
-                },
-                ProviderEvent::TextDelta {
-                    text: "world".into()
-                },
-                ProviderEvent::Usage(Usage {
-                    input_tokens: 50,
-                    output_tokens: 12,
-                    cache_read_tokens: 30,
-                    cache_write_tokens: 0,
-                }),
-                ProviderEvent::Done {
-                    response: "Hello world".into(),
-                },
-            ]
-        );
     }
 
     #[test]
@@ -1540,7 +1137,7 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
 
     #[test]
     fn parses_chat_completions_sse_fixture() {
-        let events = parse_sse(CHAT_FIXTURE, OpenAiApiMode::ChatCompletions);
+        let events = parse_sse(CHAT_FIXTURE);
         assert_eq!(
             events,
             vec![
@@ -2002,37 +1599,28 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
     }
 
     /// What an OpenAI-style provider sends for one earlier exchange plus a new prompt.
-    fn sent_with_history(mode: OpenAiApiMode, history: bool) -> serde_json::Value {
+    fn sent_with_history() -> serde_json::Value {
         use crate::providers::{ChatTurn, TurnRole};
-        let fixture = match mode {
-            OpenAiApiMode::Responses => RESPONSES_FIXTURE,
-            OpenAiApiMode::ChatCompletions => CHAT_FIXTURE,
-        };
         let (addr, server) =
-            crate::providers::http::serve_once_capturing_body("text/event-stream", fixture);
+            crate::providers::http::serve_once_capturing_body("text/event-stream", CHAT_FIXTURE);
         let provider = OpenAiProvider::with_config(
             Arc::new(MemoryCredentialStore::new()),
             OpenAiConfig {
                 base_url: format!("http://{addr}/v1"),
-                api_mode: mode,
-                require_auth: false,
+                key: KeyUse::Optional,
                 ..OpenAiConfig::default()
             },
         );
-        let history = if history {
-            vec![
-                ChatTurn {
-                    role: TurnRole::User,
-                    text: "one".into(),
-                },
-                ChatTurn {
-                    role: TurnRole::Assistant,
-                    text: "two".into(),
-                },
-            ]
-        } else {
-            Vec::new()
-        };
+        let history = vec![
+            ChatTurn {
+                role: TurnRole::User,
+                text: "one".into(),
+            },
+            ChatTurn {
+                role: TurnRole::Assistant,
+                text: "two".into(),
+            },
+        ];
         let _: Vec<_> = provider
             .start(TaskRequest {
                 prompt: "three".into(),
@@ -2047,7 +1635,7 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
 
     #[test]
     fn chat_completions_send_the_history_as_messages() {
-        let sent = sent_with_history(OpenAiApiMode::ChatCompletions, true);
+        let sent = sent_with_history();
         assert_eq!(
             sent["messages"],
             json!([
@@ -2059,22 +1647,7 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
     }
 
     #[test]
-    fn responses_send_an_array_with_history_and_a_string_without() {
-        let with = sent_with_history(OpenAiApiMode::Responses, true);
-        assert_eq!(
-            with["input"],
-            json!([
-                { "role": "user", "content": "one" },
-                { "role": "assistant", "content": "two" },
-                { "role": "user", "content": "three" },
-            ])
-        );
-        let without = sent_with_history(OpenAiApiMode::Responses, false);
-        assert_eq!(without["input"], json!("three"));
-    }
-
-    #[test]
-    fn client_streams_responses_over_local_tcp_listener() {
+    fn client_streams_over_local_tcp_listener() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
 
@@ -2086,12 +1659,12 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
                 req.contains("authorization: bearer sk-openai-test-1234"),
                 "{req}"
             );
-            assert!(req.contains("post /v1/responses "), "{req}");
+            assert!(req.contains("post /v1/chat/completions "), "{req}");
 
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                RESPONSES_FIXTURE.len(),
-                RESPONSES_FIXTURE
+                CHAT_FIXTURE.len(),
+                CHAT_FIXTURE
             );
             crate::providers::http::write_test_http_response(&mut stream, resp.as_bytes());
         });
@@ -2118,9 +1691,52 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
         assert_eq!(
             events.last(),
             Some(&ProviderEvent::Done {
-                response: "Hello world".into()
+                response: "Ran tests.".into()
             })
         );
+    }
+
+    #[test]
+    fn central_api_says_when_it_is_not_connected_or_a_reply_is_cut_off() {
+        let reply = |base_url: String| -> Vec<ProviderEvent> {
+            OpenAiProvider::with_config(
+                Arc::new(MemoryCredentialStore::new()),
+                OpenAiConfig {
+                    base_url,
+                    ..OpenAiConfig::central_api()
+                },
+            )
+            .start(TaskRequest {
+                prompt: "hi".into(),
+                model: "auto".into(),
+                history: Vec::new(),
+            })
+            .events
+            .iter()
+            .collect()
+        };
+        let failed = |error: &str| ProviderEvent::Failed {
+            error: error.into(),
+        };
+        assert_eq!(
+            reply(String::new()),
+            vec![failed(crate::providers::central_api::NOT_CONNECTED)]
+        );
+        // No key is saved, which this router allows. The stream ends without a finish reason.
+        let (addr, server) = crate::providers::http::serve_once_capturing_body(
+            "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Half\"}}]}\n\n",
+        );
+        assert_eq!(
+            reply(format!("http://{addr}")),
+            vec![
+                ProviderEvent::TextDelta {
+                    text: "Half".into()
+                },
+                failed("Central API stream closed before completing."),
+            ]
+        );
+        server.join().unwrap();
     }
 
     #[test]
@@ -2151,7 +1767,7 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
         // 2. Only an xAI key saved: OpenAI must fail before connecting, naming OpenAI API.
         let xai_only = Arc::new(MemoryCredentialStore::new());
         save_provider_key(xai_only.as_ref(), "xai", "xai-only-secret-2222").unwrap();
-        let openai = OpenAiProvider::new(xai_only);
+        let openai = OpenAiProvider::with_config(xai_only, OpenAiConfig::default());
         assert_eq!(openai.name(), "openai");
         let events: Vec<_> = openai
             .start(TaskRequest {
@@ -2229,7 +1845,6 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
             both,
             OpenAiConfig {
                 base_url: format!("http://{openai_addr}/v1"),
-                api_mode: OpenAiApiMode::ChatCompletions,
                 ..OpenAiConfig::default()
             },
         );
@@ -2253,9 +1868,9 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
         );
 
         // 4. Stream parser fallback errors carry the provider's label.
-        let mut p = OpenAiStreamParser::with_label(OpenAiApiMode::ChatCompletions, "Grok API");
+        let mut p = ChatCompletionsParser::with_label("Grok API");
         assert_eq!(
-            p.feed("", r#"{"error":{}}"#),
+            p.feed(r#"{"error":{}}"#),
             vec![ProviderEvent::Failed {
                 error: "Grok API error".into()
             }]
@@ -2263,13 +1878,15 @@ event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.
         // Cached input is counted once: 20 prompt tokens, 4 of them cached.
         let line = r#"{"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":8,"prompt_tokens_details":{"cached_tokens":4}}}"#;
         for (grok, input) in [(true, 16), (false, 20)] {
-            let mut p = OpenAiStreamParser::with_label(OpenAiApiMode::ChatCompletions, "x")
-                .uncached_input(grok);
-            assert!(p.feed("message", line).iter().any(
+            let mut p = ChatCompletionsParser {
+                uncached_input: grok,
+                ..ChatCompletionsParser::default()
+            };
+            assert!(p.feed(line).iter().any(
                 |e| matches!(e, ProviderEvent::Usage(u) if u.input_tokens == input && u.cache_read_tokens == 4)
             ));
         }
-        let mut p2 = OpenAiStreamParser::with_label(OpenAiApiMode::ChatCompletions, "Grok API");
+        let mut p2 = ChatCompletionsParser::with_label("Grok API");
         assert_eq!(
             p2.finish(),
             vec![ProviderEvent::Failed {
