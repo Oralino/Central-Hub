@@ -3,17 +3,19 @@
 
 use super::model::BillingKind;
 use crate::providers::Usage;
+use crate::store::model::ProviderKind;
 
 /// How a roster provider or chat source is paid for, as a run's first guess (T-073: the
 /// run's meter may correct it). Only `ApiBilled` usage ever carries a USD cost: Claude Code
 /// runs on the owner's plan, Antigravity and FreeLLMAPI on free quotas, and Ollama and
 /// Strata locally.
 pub fn billing_for(provider: &str) -> BillingKind {
-    match provider.trim().to_ascii_lowercase().as_str() {
-        "anthropicapi" | "anthropic" | "openai" | "grokapi" | "xai" => BillingKind::ApiBilled,
-        "claudecode" | "claude_code" | "claude-code" | "codex" | "grok" => BillingKind::Plan,
-        "antigravity" | "agy" | "freellmapi" | "freellm" => BillingKind::Quota,
-        _ => BillingKind::Local,
+    use ProviderKind::*;
+    match ProviderKind::from_id(provider) {
+        Some(AnthropicApi | OpenAi | GrokApi) => BillingKind::ApiBilled,
+        Some(ClaudeCode | Codex | Grok) => BillingKind::Plan,
+        Some(Antigravity | FreeLlmApi) => BillingKind::Quota,
+        Some(Ollama | Strata) | None => BillingKind::Local,
     }
 }
 
@@ -22,8 +24,8 @@ pub fn billing_for(provider: &str) -> BillingKind {
 /// gateways, which hand Claude Code a token of their own.
 pub fn billing_from_tool(provider: &str) -> bool {
     matches!(
-        provider.trim().to_ascii_lowercase().as_str(),
-        "claudecode" | "claude_code" | "claude-code" | "anthropicapi" | "anthropic"
+        ProviderKind::from_id(provider),
+        Some(ProviderKind::ClaudeCode | ProviderKind::AnthropicApi)
     )
 }
 
@@ -271,5 +273,9 @@ mod tests {
         assert_eq!(billing_for("freeLlmApi"), BillingKind::Quota);
         assert_eq!(billing_for("ollama"), BillingKind::Local);
         assert_eq!(billing_for("strata"), BillingKind::Local);
+        // The ledger's own ids mean the same as the roster's.
+        assert_eq!(billing_for("anthropic_api"), BillingKind::ApiBilled);
+        assert_eq!(billing_for("claude_code"), BillingKind::Plan);
+        assert_eq!(billing_for("nope"), BillingKind::Local);
     }
 }

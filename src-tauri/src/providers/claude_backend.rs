@@ -7,8 +7,7 @@
 
 use super::credentials::{CredentialStore, load_provider_key};
 use super::process::CliCommand;
-use super::strata::{self, StrataHarness};
-use super::{freellm, ollama_relay};
+use super::{freellm, ollama_relay, strata};
 
 /// Which model service a Claude Code child talks to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,16 +89,7 @@ pub fn apply(
             ]
         }
         Backend::FreeLlm => freellm::harness_a_env_from_store(None, store)?,
-        Backend::Strata => {
-            let bin = strata::find_strata()
-                .ok_or_else(|| "Strata (strata.exe) was not found.".to_string())?;
-            strata::read_connect(
-                &bin,
-                StrataHarness::ClaudeCode,
-                std::time::Duration::from_secs(15),
-            )?
-            .env
-        }
+        Backend::Strata => strata::connect()?.env,
     };
     // Claude Code sends its own default effort, which local chat templates can reject: a
     // qwen template accepts only xhigh/medium/low and failed with a 500 (T-034). Medium is

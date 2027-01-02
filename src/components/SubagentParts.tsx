@@ -4,36 +4,14 @@
 import type { HubSubagentInfo, Subagent, SubagentProvider } from "../chats/api";
 import { openArtifact } from "../artifacts/store";
 import type { Status } from "../ui/StatusDot";
+import { providerBar, usageProviderName } from "../usage/providerLook";
 
-const DOT_CLASS: Record<SubagentProvider, string> = {
-  claude: "bg-provider-claude",
-  anthropic: "bg-provider-claude",
-  antigravity: "bg-provider-antigravity",
-  codex: "bg-provider-codex",
-  grok: "bg-provider-grok",
-  openai: "bg-provider-codex",
-  xai: "bg-provider-grok",
-  ollama: "bg-provider-ollama",
-  strata: "bg-provider-strata",
-  freellm: "bg-provider-freellm",
-};
-
-export const PROVIDER_LABEL: Record<SubagentProvider, string> = {
-  claude: "Claude Code",
-  anthropic: "Anthropic API",
-  antigravity: "Antigravity",
-  codex: "Codex",
-  grok: "Grok",
-  openai: "OpenAI API",
-  xai: "Grok API",
-  ollama: "Ollama",
-  strata: "Strata",
-  freellm: "Central API",
-};
+/** A subagent's provider by name: here "claude" is Claude Code. */
+export const hubProviderName = (p: SubagentProvider) => usageProviderName(p === "claude" ? "claudeCode" : p);
 
 /** The provider's colour as a small dot. Decorative: the provider's name always sits next to it. */
 export function ProviderDot({ provider }: { provider: SubagentProvider }) {
-  return <span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ${DOT_CLASS[provider]}`} />;
+  return <span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ${providerBar(provider)}`} />;
 }
 
 /** The team member's name; its model for logs saved before teams (T-144). */
@@ -44,7 +22,7 @@ export const roleAccess = (hub: HubSubagentInfo) => `${hub.role}, ${hub.access =
 
 /** "Antigravity, reviewer, read only", plus "own worktree" for a writer working apart. */
 export const hubLine = (hub: HubSubagentInfo) =>
-  `${PROVIDER_LABEL[hub.provider]}, ${roleAccess(hub)}${hub.place === "worktree" ? ", own worktree" : ""}`;
+  `${hubProviderName(hub.provider)}, ${roleAccess(hub)}${hub.place === "worktree" ? ", own worktree" : ""}`;
 
 /** A subagent's state as a StatusDot status and a word. */
 export const SUBAGENT_STATE: Record<Subagent["status"], { status: Status; word: string }> = {

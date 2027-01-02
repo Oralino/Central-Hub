@@ -6,7 +6,7 @@ import { useLoaded } from "../lib/useLoaded";
 import { useNow } from "../lib/useNow";
 import { api as usageApi } from "../usage/client";
 import { planLimits, resetShort, usedLevel, windowsOf, type PlanLimit } from "../usage/pace";
-import { PROVIDER_META, type RosterPreset } from "../roster/api";
+import type { RosterPreset } from "../roster/api";
 import { NO_TEAM, canDo, chatHelpers } from "../roster/team";
 import { useTeamStatus } from "../roster/useTeamStatus";
 import {
@@ -288,7 +288,7 @@ function TeamSection({ team: t }: { team: NewChatTeam }) {
                         creature={creatureFor(a.provider, a.model)}
                         provider={a.provider}
                         status="idle"
-                        label={PROVIDER_META[a.provider].label}
+                        label={providerName(a.provider)}
                       />
                     ))}
                   </span>
@@ -304,7 +304,7 @@ function TeamSection({ team: t }: { team: NewChatTeam }) {
                         key={a.id}
                         provider={a.provider}
                         model={a.model}
-                        label={PROVIDER_META[a.provider].label}
+                        label={providerName(a.provider)}
                         name={a.count > 1 ? `${a.role} ×${a.count}` : a.role}
                         detail={`${canDo(a)}, ${a.model}`}
                         trail={

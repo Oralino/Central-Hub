@@ -42,6 +42,50 @@ pub enum ProviderKind {
     FreeLlmApi,
 }
 
+impl ProviderKind {
+    /// The provider an id names, in every spelling the app has used: roster kinds
+    /// (`freeLlmApi`), chat sources (`freellm`), ledger and status ids (`claude_code`) and CLI
+    /// names (`agy`). The one place that knows them (T-231); the UI's is `toProvider` in
+    /// `src/lib/providers.ts`.
+    pub fn from_id(id: &str) -> Option<Self> {
+        let key: String = id
+            .trim()
+            .chars()
+            .filter(|c| !matches!(c, '_' | '-'))
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        Some(match key.as_str() {
+            "claudecode" => Self::ClaudeCode,
+            "anthropicapi" | "anthropic" => Self::AnthropicApi,
+            "openai" | "openaiapi" => Self::OpenAi,
+            "codex" | "codexcli" => Self::Codex,
+            "ollama" => Self::Ollama,
+            "strata" => Self::Strata,
+            "antigravity" | "agy" => Self::Antigravity,
+            "grok" => Self::Grok,
+            "grokapi" | "xai" => Self::GrokApi,
+            "freellmapi" | "freellm" => Self::FreeLlmApi,
+            _ => return None,
+        })
+    }
+
+    /// The name the app shows.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::AnthropicApi => "Anthropic API",
+            Self::OpenAi => "OpenAI API",
+            Self::Codex => "Codex",
+            Self::Ollama => "Ollama",
+            Self::Strata => "Strata",
+            Self::Antigravity => "Antigravity",
+            Self::Grok => "Grok",
+            Self::GrokApi => "Grok API",
+            Self::FreeLlmApi => crate::providers::central_api::LABEL,
+        }
+    }
+}
+
 /// Execution harness used by an agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

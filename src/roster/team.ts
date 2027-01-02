@@ -1,6 +1,7 @@
 // What the Roster, the new-chat panel and a chat's Team row share about a team (T-144): who may
 // work in chats, what a member's row says, and the models Settings > Subagents allowed before.
 // Pure, so it can be tested; the core decides the same things in `src-tauri/src/subagents/team.rs`.
+import { isBilled } from "../lib/providers.ts";
 import {
   PROVIDER_META,
   ROLE_KIND_LABELS,
@@ -23,7 +24,7 @@ export const kindLabel = (a: AgentSpec) => ROLE_KIND_LABELS[kindOf(a)];
 export const canDo = (a: AgentSpec) => (kindOf(a) === "writer" ? "Edits files" : "Reads only");
 
 /** Whether chats may use the member: the owner's choice, else yes unless it bills per use. */
-export const inChats = (a: AgentSpec) => a.useInChats ?? !PROVIDER_META[a.provider].billed;
+export const inChats = (a: AgentSpec) => a.useInChats ?? !isBilled(a.provider);
 
 export const membersOf = (team: RosterPreset | undefined) => team?.agents.filter((a) => !isOrchestratorAgent(a)) ?? [];
 
@@ -32,7 +33,7 @@ export function memberNote(a: AgentSpec, status: MemberStatus | null): { text: s
   if (!status) return { text: "Checking…", warn: false };
   if (status.state !== "ready") return { text: "Can't work", warn: true };
   if (status.exhausted) return { text: "Out of quota", warn: true };
-  if (PROVIDER_META[a.provider].billed) return { text: "$ per use", warn: false };
+  if (isBilled(a.provider)) return { text: "$ per use", warn: false };
   if (status.quotaLeft !== null) return { text: `${Math.round(status.quotaLeft)}% quota left`, warn: false };
   if (a.provider === "ollama" || a.provider === "strata") return { text: "On this PC", warn: false };
   return { text: a.provider === "freeLlmApi" ? "Central API" : "Ready", warn: false };

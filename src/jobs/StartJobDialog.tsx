@@ -1,7 +1,8 @@
 // Dialog for starting a new build job (T-013 / T-014). Matches jobs-mockup.html and DESIGN.md.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./client";
-import { providerMeta, type Job, type WorkerSpec } from "./api";
+import { billedName } from "../lib/providers";
+import type { Job, WorkerSpec } from "./api";
 import { Button, Callout, Dialog, FormField, inputClass, ProviderChip, textareaClass } from "../ui";
 
 export interface RosterPresetOption {
@@ -335,7 +336,7 @@ export default function StartJobDialog({
             <span className="mr-1 text-[11px] text-text-muted">Team</span>
             {Array.from(teamCounts, ([provider, count]) => (
               <ProviderChip key={provider} provider={provider}>
-                {providerMeta(provider).label} ×{count}
+                {billedName(provider)} ×{count}
               </ProviderChip>
             ))}
           </div>

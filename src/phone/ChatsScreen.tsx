@@ -2,10 +2,10 @@
 // (project folder -> model/tool subfolder -> chats, 3 newest then Show more), plus Other chats
 // for chats without a folder and full-text search across all chats.
 import { useEffect, useState } from "react";
+import { providerName } from "../lib/providers";
 import { chatKey, type ChatHit, type ChatIndex, type ChatSummary, type Folder, type ToolGroup } from "../chats/api";
 import { api } from "../chats/client";
 import { useRunningChatKeys } from "../chats/liveRuns";
-import { TOOL_NAME } from "../chats/ProjectsTree";
 import { formatAge } from "../lib/time";
 import { Badge, Button, Card, EmptyState, Icon, ProviderMark, SectionHeader, Spinner, toProvider } from "../ui";
 import { chatHref } from "./routes";
@@ -177,7 +177,7 @@ function ToolSubfolder({
         <Icon name={open ? "chev-d" : "chev-r"} size={14} className="shrink-0 text-text-muted" />
         <ProviderMark provider={toProvider(group.tool) ?? "hub"} size="sm" />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-secondary">
-          {TOOL_NAME[group.tool] ?? group.tool}
+          {providerName(group.tool)}
         </span>
         {waitingCount > 0 && (
           <Badge tone="warning" icon="alert">

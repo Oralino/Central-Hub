@@ -5,7 +5,8 @@
 // ProviderMark on a neutral circle. The sprite strips in src/assets/mascots/ are original artwork.
 import type { CSSProperties } from "react";
 import { Icon } from "./icons";
-import { ProviderMark, toProvider } from "./ProviderMark";
+import { ProviderMark } from "./ProviderMark";
+import { toProvider } from "../lib/providers";
 import type { Status } from "./StatusDot";
 
 export type Creature =

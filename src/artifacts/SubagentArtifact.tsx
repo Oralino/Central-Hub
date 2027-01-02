@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../chats/client";
 import type { Subagent, SubagentEvent } from "../chats/api";
 import { dropLive, feedLiveEvents, useLiveChat, type LiveItem } from "../chats/liveRuns";
-import { ProviderDot, PROVIDER_LABEL, SUBAGENT_STATE, hubLine, isLive } from "../components/SubagentParts";
+import { ProviderDot, SUBAGENT_STATE, hubLine, hubProviderName, isLive } from "../components/SubagentParts";
 import { RulesList } from "../components/ChatRulesRow";
 import { countRules } from "../lib/ruleCount";
 import { formatTokens } from "../lib/format";
@@ -161,7 +161,7 @@ function HubSubagent({ spec }: { spec: SubSpec }) {
       </div>
       <div className="flex h-9 shrink-0 items-center gap-2 border-t border-line px-4 text-[11px] text-text-muted">
         {hub && hub.tokens > 0 && <span className="font-mono tabular-nums">{formatTokens(hub.tokens)} tokens</span>}
-        {hub && <span className="truncate">{PROVIDER_LABEL[hub.provider]}</span>}
+        {hub && <span className="truncate">{hubProviderName(hub.provider)}</span>}
         <span className="flex-1" />
         {state && <StatusDot status={state.status} label={state.word} />}
       </div>

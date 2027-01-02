@@ -1,5 +1,6 @@
 // What the Extensions list shows, worked out from the inventory (T-159). Pure functions used by
 // ExtensionsView, ExtensionRow and Verdict; tested in tests/extensions/list.test.ts.
+import { providerName } from "../lib/providers.ts";
 import type { Extension, Kind, Tool } from "./api";
 
 export const KINDS: { id: Kind; label: string }[] = [
@@ -11,10 +12,10 @@ export const KINDS: { id: Kind; label: string }[] = [
 ];
 
 export const TOOL_LABEL: Record<Tool, string> = {
-  claudeCode: "Claude Code",
-  antigravity: "Antigravity",
-  codex: "Codex",
-  grok: "Grok",
+  claudeCode: providerName("claudeCode"),
+  antigravity: providerName("antigravity"),
+  codex: providerName("codex"),
+  grok: providerName("grok"),
   claudeAi: "claude.ai",
 };
 

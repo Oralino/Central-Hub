@@ -1,14 +1,7 @@
 // Pure logic for chat extension suggestions and the review dialog (T-211, T-212).
 // Used by SuggestionCard, ReviewDialog, DiscoverView and ChatView; tested in tests/extensions/suggest.test.ts.
 import type { CatalogueEntry, InstallOption, Runs, Tool, ToolStatus, Trust } from "./api";
-
-const TOOL_LABEL: Record<Tool, string> = {
-  claudeCode: "Claude Code",
-  antigravity: "Antigravity",
-  codex: "Codex",
-  grok: "Grok",
-  claudeAi: "claude.ai",
-};
+import { TOOL_LABEL } from "./list.ts";
 
 /** Tools that can receive an extension from the review dialog, in display order. */
 export const REVIEW_TOOLS: Tool[] = ["claudeCode", "codex", "antigravity", "grok"];

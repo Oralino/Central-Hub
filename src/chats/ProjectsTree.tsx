@@ -7,6 +7,7 @@
 // T-186 adds Rename to the same menus; the name is Central's own (`rename_chat`).
 import { refreshWorktrees } from "./worktrees";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { providerName } from "../lib/providers";
 import { api } from "./client";
 import { useRunningChatKeys } from "./liveRuns";
 import { ChatNameDialog } from "./ChatNameDialog";
@@ -39,14 +40,6 @@ const CHATS_FIRST = 3;
 const CHATS_STEP = 10;
 const OPEN_KEY = "hub.sidebar.open";
 const CHATS_OPEN_KEY = "hub.sidebar.chatsOpen";
-
-export const TOOL_NAME: Record<ChatTool, string> = {
-  claudeCode: "Claude Code",
-  antigravity: "Antigravity",
-  codex: "Codex",
-  grok: "Grok",
-  hub: "Hub",
-};
 
 const canDeleteChat = (tool: ChatTool) =>
   tool === "hub" || tool === "claudeCode" || tool === "antigravity" || tool === "codex" || tool === "grok";
@@ -480,7 +473,7 @@ function ProjectsTreeBody({
 
       <ChatNameDialog
         chat={renameTarget}
-        where={renameTarget ? `${TOOL_NAME[renameTarget.tool]}, ${folderName(renameTarget.folder)}` : ""}
+        where={renameTarget ? `${providerName(renameTarget.tool)}, ${folderName(renameTarget.folder)}` : ""}
         renamed={renameTarget !== null && renamedKeys.includes(chatKey(renameTarget))}
         onClose={() => setRenameTarget(null)}
         onRename={handleRename}
@@ -490,7 +483,9 @@ function ProjectsTreeBody({
         open={deleteTarget !== null}
         onClose={closeDeleteDialog}
         title={deleteTarget ? `Delete "${deleteTarget.title}"?` : "Delete chat?"}
-        description={deleteTarget ? `${TOOL_NAME[deleteTarget.tool]}, ${folderName(deleteTarget.folder)}` : undefined}
+        description={
+          deleteTarget ? `${providerName(deleteTarget.tool)}, ${folderName(deleteTarget.folder)}` : undefined
+        }
         size="sm"
         closeDisabled={deleting}
         footer={
@@ -598,12 +593,12 @@ function ArchivedChatsView({
             <button
               type="button"
               onClick={() => onSelect(c)}
-              title={`${c.title} (${folderName(c.folder)}, ${TOOL_NAME[c.tool]})`}
+              title={`${c.title} (${folderName(c.folder)}, ${providerName(c.tool)})`}
               className="min-w-0 flex-1 text-left"
             >
               <span className="block truncate text-[12px] text-text">{c.title}</span>
               <span className="block truncate text-[11px] text-text-muted">
-                {folderName(c.folder)}, {TOOL_NAME[c.tool]}
+                {folderName(c.folder)}, {providerName(c.tool)}
                 {c.updatedMs > 0 ? `, ${formatAge(c.updatedMs)}` : ""}
               </span>
             </button>
@@ -707,7 +702,7 @@ function FolderRow({
                   className="flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-6.5 text-left text-text-tertiary hover:bg-surface-raised hover:text-text"
                 >
                   <ProviderMark provider={g.tool} size="sm" />
-                  <span className="flex-1 truncate">{TOOL_NAME[g.tool]}</span>
+                  <span className="flex-1 truncate">{providerName(g.tool)}</span>
                   <span
                     className="font-mono text-[11px] text-text-muted tabular-nums"
                     aria-label={`${g.chats.length} chats`}
@@ -725,7 +720,7 @@ function FolderRow({
                     onRename={onRename}
                     onRequestDelete={onRequestDelete}
                     indent="pl-13.5"
-                    label={`${TOOL_NAME[g.tool]} chats in ${folder.name}`}
+                    label={`${providerName(g.tool)} chats in ${folder.name}`}
                   />
                 )}
               </li>
@@ -860,7 +855,7 @@ function ChatRow({
       <button
         onClick={() => onSelect(chat)}
         aria-current={selected ? "true" : undefined}
-        title={`${chat.title} (${chat.via ?? TOOL_NAME[chat.tool]}${chat.updatedMs > 0 ? `, ${new Date(chat.updatedMs).toLocaleString()}` : ""})`}
+        title={`${chat.title} (${chat.via ?? providerName(chat.tool)}${chat.updatedMs > 0 ? `, ${new Date(chat.updatedMs).toLocaleString()}` : ""})`}
         className={`flex h-full min-w-0 flex-1 items-center gap-2 rounded-md pr-2 ${indent} text-left`}
       >
         {showDot && <ProviderMark provider={chat.tool} size="sm" />}

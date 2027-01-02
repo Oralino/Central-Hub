@@ -2,42 +2,21 @@
 //! - Runs `strata connect claude-code --output json` (read-only, NEVER `--write`)
 //! - Extracts worker-only env vars (`ANTHROPIC_BASE_URL`, context/output limits,
 //!   `CLAUDE_CODE_SIMPLE=1`) without touching `~/.claude/settings.json` or `~/.codex/config.toml`
-//! - Provides an OpenAI-compatible streaming parser & `Provider` (`StrataProvider`)
+//!
+//! Its chats run through `openai::OpenAiProvider` (`OpenAiConfig::strata`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
 
-use super::credentials::MemoryCredentialStore;
 use super::http::get_json;
-use super::openai::{
-    OpenAiApiMode, OpenAiConfig, OpenAiProvider, OpenAiStreamParser, endpoint_url,
-};
-use super::process::CliCommand;
-use super::{Effort, PermissionMode, Provider, RunningTask, TaskRequest, claude_cli};
+use super::openai::endpoint_url;
 
 pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080";
 pub const SIMPLE_CONTEXT_THRESHOLD: u64 = 32_768;
-
-/// Which CLI harness to query from `strata connect <harness> --output json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StrataHarness {
-    ClaudeCode,
-    Codex,
-}
-
-impl StrataHarness {
-    pub fn arg(self) -> &'static str {
-        match self {
-            StrataHarness::ClaudeCode => "claude-code",
-            StrataHarness::Codex => "codex",
-        }
-    }
-}
 
 /// Safe UI-facing status of Strata (never includes auth tokens).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -53,7 +32,7 @@ pub struct StrataStatus {
     pub error: Option<String>,
 }
 
-/// Parsed worker configuration from `strata connect <harness> --output json`.
+/// Parsed worker configuration from `strata connect claude-code --output json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StrataConnect {
     pub base_url: String,
@@ -63,26 +42,6 @@ pub struct StrataConnect {
     pub simple_mode: bool,
     /// Environment variables to attach ONLY to the spawned worker child process.
     pub env: Vec<(String, String)>,
-}
-
-impl StrataConnect {
-    /// Builds a Harness A Claude Code command plus worker-only Strata env vars.
-    pub fn harness_a_command(
-        &self,
-        claude_program: PathBuf,
-        cwd: PathBuf,
-        prompt: &str,
-        mode: PermissionMode,
-        model_override: Option<&str>,
-        effort: Option<Effort>,
-    ) -> (CliCommand, Vec<(String, String)>) {
-        let model = model_override
-            .filter(|m| !m.trim().is_empty())
-            .or(self.model.as_deref())
-            .unwrap_or("strata");
-        let cmd = claude_cli::new_command(claude_program, cwd, prompt, mode, model, effort);
-        (cmd, self.env.clone())
-    }
 }
 
 /// Locates `strata.exe` / `strata.cmd` on PATH or under `H:\Strata`.
@@ -121,23 +80,28 @@ fn strata_candidates(local_install: Option<&std::path::Path>) -> Vec<PathBuf> {
     out
 }
 
-/// Returns the read-only arguments for `strata connect <harness> --output json`.
-/// Never passes `--write`.
-pub fn connect_args(harness: StrataHarness) -> [&'static str; 4] {
-    ["connect", harness.arg(), "--output", "json"]
-}
+/// The read-only arguments of `read_connect`. Never passes `--write`.
+const CONNECT_ARGS: [&str; 4] = ["connect", "claude-code", "--output", "json"];
 
-/// Runs `strata connect <harness> --output json` (read-only, never `--write`) through
+/// Runs `strata connect claude-code --output json` (read-only, never `--write`) through
 /// `process::run_collect`: in a Job Object, output drained while it runs, the whole tree
 /// killed once `timeout` passes.
-pub fn read_connect(
-    program: &Path,
-    harness: StrataHarness,
-    timeout: Duration,
-) -> Result<StrataConnect, String> {
-    let args = connect_args(harness).iter().map(Into::into).collect();
+pub fn read_connect(program: &Path, timeout: Duration) -> Result<StrataConnect, String> {
+    let args = CONNECT_ARGS.iter().map(Into::into).collect();
     let stdout = super::process::run_collect(program, args, timeout, "strata connect")?;
     parse_connect_json(&stdout)
+}
+
+/// What `strata connect` reports for this PC. Called by `claude_backend::apply`.
+pub fn connect() -> Result<StrataConnect, String> {
+    let bin = find_strata().ok_or("Strata (strata.exe) was not found.")?;
+    read_connect(&bin, Duration::from_secs(15))
+}
+
+/// The address of Strata's server on this PC, its default when that can't be read. For plain
+/// chats and the hub's tool loop.
+pub fn server_url() -> String {
+    connect().map_or_else(|_| DEFAULT_BASE_URL.to_string(), |c| c.base_url)
 }
 
 /// One installed Strata model and the memory its files take (T-039). The size is the sum of
@@ -356,7 +320,7 @@ fn u64_field(v: &Value, keys: &[&str]) -> Option<u64> {
 pub fn check_status(strata_bin: Option<&Path>, base_url: &str, timeout: Duration) -> StrataStatus {
     let installed = strata_bin.is_some_and(Path::is_file);
     if let Some(bin) = strata_bin.filter(|p| p.is_file()) {
-        match read_connect(bin, StrataHarness::ClaudeCode, timeout) {
+        match read_connect(bin, timeout) {
             Ok(cfg) => {
                 let probe = endpoint_url(&cfg.base_url, "/models");
                 let running = get_json(&probe, &[], Duration::from_millis(500))
@@ -404,62 +368,12 @@ pub fn check_status(strata_bin: Option<&Path>, base_url: &str, timeout: Duration
     }
 }
 
-/// OpenAI-compatible SSE parser used for Strata's `/v1/responses` and `/v1/chat/completions`.
-pub type StrataStreamParser = OpenAiStreamParser;
-
-/// Strata Harness B adapter speaking OpenAI-compatible SSE against `base_url`.
-pub struct StrataProvider {
-    inner: OpenAiProvider,
-}
-
-impl StrataProvider {
-    pub fn new(base_url: impl Into<String>, api_mode: OpenAiApiMode) -> Self {
-        Self::with_system(base_url, api_mode, None)
-    }
-
-    /// The same with a system message (a Plain chat's guide, T-121).
-    pub fn with_system(
-        base_url: impl Into<String>,
-        api_mode: OpenAiApiMode,
-        system: Option<String>,
-    ) -> Self {
-        let store = Arc::new(MemoryCredentialStore::new());
-        let config = OpenAiConfig {
-            base_url: base_url.into(),
-            api_mode,
-            system,
-            require_auth: false,
-            idle_timeout: Duration::from_secs(30 * 60),
-            credential_id: "strata".to_string(),
-            label: "Strata".to_string(),
-        };
-        Self {
-            inner: OpenAiProvider::with_config(store, config),
-        }
-    }
-}
-
-impl Default for StrataProvider {
-    fn default() -> Self {
-        Self::new(format!("{DEFAULT_BASE_URL}/v1"), OpenAiApiMode::Responses)
-    }
-}
-
-impl Provider for StrataProvider {
-    fn name(&self) -> &str {
-        "strata"
-    }
-
-    fn start(&self, request: TaskRequest) -> RunningTask {
-        self.inner.start(request)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::ProviderEvent;
-    use crate::providers::http::SseFeed;
+    use crate::providers::credentials::MemoryCredentialStore;
+    use crate::providers::openai::{OpenAiConfig, OpenAiProvider};
+    use crate::providers::{Provider, ProviderEvent, TaskRequest};
     use std::net::TcpListener;
 
     #[test]
@@ -481,7 +395,7 @@ mod tests {
         let fake = dir.path().join("strata.cmd");
         std::fs::write(&fake, "@type \"%~dp0out.json\"\r\n").unwrap();
         let t0 = std::time::Instant::now();
-        let cfg = read_connect(&fake, StrataHarness::ClaudeCode, Duration::from_secs(10)).unwrap();
+        let cfg = read_connect(&fake, Duration::from_secs(10)).unwrap();
         assert_eq!(cfg.base_url, "http://127.0.0.1:8080");
         assert!(t0.elapsed() < Duration::from_secs(8));
     }
@@ -532,9 +446,7 @@ mod tests {
 
     #[test]
     fn connect_args_never_include_write() {
-        let args = connect_args(StrataHarness::ClaudeCode);
-        assert_eq!(args, ["connect", "claude-code", "--output", "json"]);
-        assert!(!args.contains(&"--write"));
+        assert!(!CONNECT_ARGS.contains(&"--write"));
     }
 
     #[test]
@@ -559,17 +471,6 @@ mod tests {
             cfg.env
                 .contains(&("ANTHROPIC_BASE_URL".into(), "http://127.0.0.1:8080".into()))
         );
-
-        let (cmd, env) = cfg.harness_a_command(
-            "claude.exe".into(),
-            "C:\\repo".into(),
-            "test",
-            PermissionMode::AcceptEdits,
-            None,
-            None,
-        );
-        assert!(cmd.args.iter().any(|a| a == "strata"));
-        assert_eq!(env, cfg.env);
     }
 
     #[test]
@@ -602,8 +503,10 @@ data: [DONE]\n\n";
             crate::providers::http::write_test_http_response(&mut stream, resp.as_bytes());
         });
 
-        let provider =
-            StrataProvider::new(format!("http://{addr}/v1"), OpenAiApiMode::ChatCompletions);
+        let provider = OpenAiProvider::with_config(
+            std::sync::Arc::new(MemoryCredentialStore::new()),
+            OpenAiConfig::strata(format!("http://{addr}")),
+        );
         let events: Vec<_> = provider
             .start(TaskRequest {
                 prompt: "ping".into(),
@@ -620,18 +523,6 @@ data: [DONE]\n\n";
             Some(&ProviderEvent::Done {
                 response: "Strata ok".into()
             })
-        );
-
-        let mut sse = SseFeed::default();
-        let mut parser = StrataStreamParser::new(OpenAiApiMode::ChatCompletions);
-        let mut direct = Vec::new();
-        for line in sse_body.lines() {
-            if let Some((ev, data)) = sse.line(line) {
-                direct.extend(parser.feed(&ev, &data));
-            }
-        }
-        assert!(
-            matches!(direct.last(), Some(ProviderEvent::Done { response }) if response == "Strata ok")
         );
     }
 }

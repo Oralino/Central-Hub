@@ -4,6 +4,7 @@ Index of open and in-progress tickets. Closed ones: [DONE.md](DONE.md). Template
 
 ## In progress
 - [T-230 Grok as a provider](tickets/in-progress/T-230-grok-provider.md): chats, jobs and team members through the Grok CLI, plus the Grok API
+- [T-231 One copy of the model code](tickets/in-progress/T-231-merge-model-code.md): shared chat connection, resume setup and provider names, plus an Auto mode fix
 
 ## Open
 - [T-213 Sign in once for every model](tickets/open/T-213-sign-in-once.md): Central signs in to online servers and shares them with every chat; parked, not worth its cost for now

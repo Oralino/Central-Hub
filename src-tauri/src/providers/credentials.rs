@@ -9,6 +9,8 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
+use crate::store::model::ProviderKind;
+
 /// Target name prefix in Windows Credential Manager.
 pub const TARGET_PREFIX: &str = "CentralHub:";
 
@@ -122,11 +124,11 @@ impl CredentialStore for WindowsCredentialStore {
 
 /// Maps accepted provider aliases onto canonical credential keys.
 pub fn canonical_provider(provider: &str) -> Result<&'static str, String> {
-    match provider.trim() {
-        "anthropic" | "anthropic_api" | "anthropicApi" => Ok("anthropic"),
-        "openai" | "codex" => Ok("openai"),
-        "xai" | "grok_api" | "grokApi" => Ok("xai"),
-        "freellm" | "free_llm_api" | "freeLlmApi" => Ok("freellm"),
+    match ProviderKind::from_id(provider) {
+        Some(ProviderKind::AnthropicApi) => Ok("anthropic"),
+        Some(ProviderKind::OpenAi | ProviderKind::Codex) => Ok("openai"),
+        Some(ProviderKind::GrokApi) => Ok("xai"),
+        Some(ProviderKind::FreeLlmApi) => Ok("freellm"),
         _ => Err(
             "Unknown API key provider. Expected 'anthropic', 'openai', 'xai', or 'freellm'.".into(),
         ),

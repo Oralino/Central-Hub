@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::store::io::JsonFile;
+use crate::store::model::ProviderKind;
 
 /// The source and model one chat runs on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,14 +24,9 @@ pub struct ChatBackend {
 impl ChatBackend {
     /// The sidebar tag, such as "qwen38-27b-64k via Ollama".
     pub fn label(&self) -> String {
-        let source = match self.source.as_str() {
-            "ollama" => "Ollama",
-            "strata" => "Strata",
-            "freellm" => crate::providers::central_api::LABEL,
-            "anthropic" => "Anthropic API",
-            "openai" => "OpenAI API",
-            "xai" => "Grok API",
-            other => other,
+        let source = match ProviderKind::from_id(&self.source) {
+            Some(kind) => kind.name(),
+            None => &self.source,
         };
         let model = self.model.strip_suffix(":latest").unwrap_or(&self.model);
         format!("{model} via {source}")

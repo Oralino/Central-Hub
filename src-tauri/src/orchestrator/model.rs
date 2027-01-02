@@ -9,6 +9,7 @@ use super::routing::RouteInfo;
 use crate::extensions::model::Tool;
 use crate::providers::{ProviderEvent, Usage};
 use crate::store::RoleKind;
+use crate::store::model::ProviderKind;
 
 /// Lifecycle state of one delegated task on the job's task board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,11 +123,11 @@ impl WorkerSpec {
         if let Some(tool) = self.tool {
             return Some(tool);
         }
-        match self.provider.trim().to_ascii_lowercase().as_str() {
-            "claudecode" | "claude_code" | "claude-code" => Some(Tool::ClaudeCode),
-            "antigravity" | "agy" => Some(Tool::Antigravity),
-            "codex" => Some(Tool::Codex),
-            "grok" => Some(Tool::Grok),
+        match ProviderKind::from_id(&self.provider)? {
+            ProviderKind::ClaudeCode => Some(Tool::ClaudeCode),
+            ProviderKind::Antigravity => Some(Tool::Antigravity),
+            ProviderKind::Codex => Some(Tool::Codex),
+            ProviderKind::Grok => Some(Tool::Grok),
             _ => None,
         }
     }

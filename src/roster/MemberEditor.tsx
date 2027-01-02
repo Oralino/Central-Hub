@@ -2,6 +2,7 @@
 // Nothing changes until Save; `onDirty` tells RosterView about unsaved changes, so it can ask before
 // they are lost. The model choices follow the providers' own lists as they arrive (T-131, T-147).
 import { useEffect, useState, type FormEvent } from "react";
+import { isBilled, providerName } from "../lib/providers";
 import {
   EFFORT_LABELS,
   HARNESS_HINTS,
@@ -163,13 +164,13 @@ export function MemberEditor({
     const count = isLead ? 1 : Number(draft.count);
     if (!isLead && !role) return setError("Enter a name for this member.");
     if (!model) return setError("Pick or enter a model.");
-    if (isLead && NOT_FOR_LEAD.includes(provider)) return setError(`${meta.label} can't lead a build job.`);
+    if (isLead && NOT_FOR_LEAD.includes(provider)) return setError(`${providerName(provider)} can't lead a build job.`);
     if (!Number.isInteger(count) || count < 1 || count > 16)
       return setError("Copies must be a whole number between 1 and 16.");
     // A choice made for chats stays, unless the member moves between free and billed.
     const loadSave = loadChanged ? { now: load, before: savedLoad } : undefined;
     if (!changed) return onSave({ load: loadSave });
-    const sameBilling = !!agent && PROVIDER_META[agent.provider].billed === meta.billed;
+    const sameBilling = !!agent && isBilled(agent.provider) === isBilled(provider);
     const next: AgentSpec = {
       id: agent?.id ?? freeId(slugifyId(role, "member"), new Set(existingIds)),
       role: isLead ? agent.role : role,
@@ -188,7 +189,7 @@ export function MemberEditor({
     <form onSubmit={submit} noValidate className="flex max-w-6xl flex-col gap-3">
       {problem && (
         <Callout tone="warning">
-          {problem.reason ?? `${meta.label} can't be used here.`}
+          {problem.reason ?? `${providerName(provider)} can't be used here.`}
           {problem.state === "notFound" && " Pick another model."}
         </Callout>
       )}
@@ -232,7 +233,7 @@ export function MemberEditor({
                 <optgroup key={g.label} label={g.label}>
                   {g.kinds.map((k) => (
                     <option key={k} value={k} disabled={isLead && NOT_FOR_LEAD.includes(k)}>
-                      {PROVIDER_META[k].label}
+                      {providerName(k)}
                       {isLead && NOT_FOR_LEAD.includes(k) ? " (can't lead)" : ""}
                     </option>
                   ))}
@@ -319,11 +320,12 @@ export function MemberEditor({
           <p>Reads the changes and says what's wrong. Best on another provider or model than the writer.</p>
         )}
         {roleKind === "qa" && !isLead && <p>Runs the project's own checks. It makes no edits.</p>}
-        {meta.billed && !isLead && <p>Billed per use. Chats use it only while its switch is on.</p>}
+        {isBilled(provider) && !isLead && <p>Billed per use. Chats use it only while its switch is on.</p>}
         {meta.note && <p>{meta.note}</p>}
         {missing && !problem && (
           <p className="text-warning">
-            {meta.label} isn't installed or running on this PC. You can save this; it works once {meta.label} is there.
+            {providerName(provider)} isn't installed or running on this PC. You can save this; it works once{" "}
+            {providerName(provider)} is there.
           </p>
         )}
       </div>

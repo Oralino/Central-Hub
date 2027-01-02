@@ -19,7 +19,8 @@ import {
 import { createPortal } from "react-dom";
 import { Button } from "./Button";
 import { Icon, type IconName } from "./icons";
-import { ProviderMark, type Provider } from "./ProviderMark";
+import { ProviderMark } from "./ProviderMark";
+import type { Provider } from "../lib/providers";
 import { SwitchTrack } from "./Switch";
 
 /** Props the trigger element must spread so the menu can open from it and stay in sync. */

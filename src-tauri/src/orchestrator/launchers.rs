@@ -24,12 +24,13 @@ use crate::harness::sandbox::CommandAllowlist;
 use crate::harness::{HarnessConfig, RawModel, run_tool_loop};
 use crate::providers::credentials::{CredentialStore, load_provider_key};
 use crate::providers::process::{self, CliCommand, Limits};
-use crate::providers::strata::{self, StrataHarness};
+use crate::providers::strata;
 use crate::providers::{
     Effort, PermissionMode, RunningTask, antigravity, claude_cli, grok, grok_acp, ollama, openai,
 };
 use crate::rules::deliver::{check_job_fit, text_for, with_rules};
 use crate::rules::{Audience, Loads};
+use crate::store::model::ProviderKind;
 
 /// Anthropic API root for raw-model workers.
 const ANTHROPIC_API_BASE: &str = "https://api.anthropic.com";
@@ -59,34 +60,30 @@ pub use crate::providers::claude_backend::Backend;
 /// in the hub's tool loop unless the roster says `claudeCode`. Called by
 /// `RealLauncher::launch`; kept pure so it can be tested.
 pub fn plan_launch(provider: &str, harness: Option<&str>) -> Result<LaunchPlan, String> {
-    let p = provider.trim().to_ascii_lowercase();
     let h = harness.map(|h| h.trim().to_ascii_lowercase());
     let via_claude = h.as_deref() == Some("claudecode");
-    let backend = match p.as_str() {
-        "claudecode" | "claude_code" | "claude-code" => {
-            return Ok(LaunchPlan::ClaudeCli(Backend::Anthropic));
+    let kind =
+        ProviderKind::from_id(provider).ok_or_else(|| format!("unknown provider '{provider}'"))?;
+    let backend = match kind {
+        ProviderKind::ClaudeCode => return Ok(LaunchPlan::ClaudeCli(Backend::Anthropic)),
+        ProviderKind::Antigravity => return Ok(LaunchPlan::AntigravityCli),
+        ProviderKind::Grok => return Ok(LaunchPlan::GrokCli),
+        ProviderKind::Codex => return Ok(LaunchPlan::CodexCli),
+        ProviderKind::AnthropicApi => Backend::AnthropicApi,
+        ProviderKind::Ollama => Backend::Ollama,
+        ProviderKind::FreeLlmApi => Backend::FreeLlm,
+        ProviderKind::Strata => Backend::Strata,
+        ProviderKind::GrokApi if via_claude => {
+            return Err(
+                "Claude Code can't use the Grok API. Use the hub tool loop instead.".into(),
+            );
         }
-        "antigravity" | "agy" => return Ok(LaunchPlan::AntigravityCli),
-        "grok" => return Ok(LaunchPlan::GrokCli),
-        "anthropicapi" | "anthropic" => Backend::AnthropicApi,
-        "ollama" => Backend::Ollama,
-        "freellmapi" | "freellm" => Backend::FreeLlm,
-        "strata" => Backend::Strata,
-        "codex" | "codexcli" => return Ok(LaunchPlan::CodexCli),
-        "grokapi" | "grok_api" | "xai" => {
-            if via_claude {
-                return Err(
-                    "Claude Code can't use the Grok API. Use the hub tool loop instead.".into(),
-                );
-            }
-            return Ok(LaunchPlan::GrokApiToolLoop);
-        }
-        "openai" => {
+        ProviderKind::GrokApi => return Ok(LaunchPlan::GrokApiToolLoop),
+        ProviderKind::OpenAi => {
             return Err(
                 "OpenAI API workers are not supported yet. Use Codex for OpenAI models.".into(),
             );
         }
-        other => return Err(format!("unknown provider '{other}'")),
     };
     Ok(if via_claude {
         LaunchPlan::ClaudeCli(backend)
@@ -328,13 +325,6 @@ impl RealLauncher {
         })
     }
 
-    /// What `strata connect` reports for this PC (base URL, model, worker env).
-    fn strata_connect(&self) -> Result<strata::StrataConnect, String> {
-        let bin = strata::find_strata()
-            .ok_or_else(|| "Strata (strata.exe) was not found.".to_string())?;
-        strata::read_connect(&bin, StrataHarness::ClaudeCode, Duration::from_secs(15))
-    }
-
     /// Builds an OpenAI-compatible `RawModel` for xAI's Grok API using the saved `xai` key.
     /// Fails before making a request if no Grok API key is configured. Called by
     /// `RealLauncher::start` and `OrchestratorLauncher::build`.
@@ -418,13 +408,7 @@ impl RealLauncher {
                 compat(&base, Some("freellm"))
             }
             // The URL Strata reports for this PC; its default when that can't be read.
-            Backend::Strata => {
-                let base = self
-                    .strata_connect()
-                    .map(|c| c.base_url)
-                    .unwrap_or_else(|_| strata::DEFAULT_BASE_URL.to_string());
-                compat(&base, None)
-            }
+            Backend::Strata => compat(&strata::server_url(), None),
         }
     }
 }
@@ -437,8 +421,17 @@ impl OrchestratorLauncher for RealLauncher {
     fn build(&self, ctx: &OrchestratorContext) -> Result<OrchestratorBackend, String> {
         let source = ctx.provider.trim().to_ascii_lowercase();
         check_job_fit(&ctx.repo_path, Audience::Main, &source, &ctx.model)?;
-        match ctx.provider.trim().to_ascii_lowercase().as_str() {
-            "claudecode" | "claude_code" | "claude-code" => {
+        let raw = |backend| {
+            self.build_raw_model(
+                &ctx.model,
+                ctx.effort.as_deref(),
+                ctx.cancel.clone(),
+                backend,
+            )
+            .map(OrchestratorBackend::RawModel)
+        };
+        match ProviderKind::from_id(&ctx.provider) {
+            Some(ProviderKind::ClaudeCode) => {
                 let program = find_claude(&self.roots.home)
                     .ok_or_else(|| "Claude Code (claude.exe) was not found on PATH.".to_string())?;
                 let mut cmd = claude_cli::new_command(
@@ -458,36 +451,14 @@ impl OrchestratorLauncher for RealLauncher {
                 crate::rules::deliver::arm_job_claude(&mut cmd, Audience::Main)?;
                 Ok(OrchestratorBackend::ClaudeCli(cmd))
             }
-            "anthropicapi" | "anthropic" => {
-                Ok(OrchestratorBackend::RawModel(self.build_raw_model(
-                    &ctx.model,
-                    ctx.effort.as_deref(),
-                    ctx.cancel.clone(),
-                    Backend::AnthropicApi,
-                )?))
-            }
-            "ollama" => Ok(OrchestratorBackend::RawModel(self.build_raw_model(
-                &ctx.model,
-                ctx.effort.as_deref(),
-                ctx.cancel.clone(),
-                Backend::Ollama,
-            )?)),
-            "freellmapi" | "freellm" => Ok(OrchestratorBackend::RawModel(self.build_raw_model(
-                &ctx.model,
-                ctx.effort.as_deref(),
-                ctx.cancel.clone(),
-                Backend::FreeLlm,
-            )?)),
-            "strata" => Ok(OrchestratorBackend::RawModel(self.build_raw_model(
-                &ctx.model,
-                ctx.effort.as_deref(),
-                ctx.cancel.clone(),
-                Backend::Strata,
-            )?)),
-            "grokapi" | "grok_api" | "xai" => Ok(OrchestratorBackend::RawModel(
+            Some(ProviderKind::AnthropicApi) => raw(Backend::AnthropicApi),
+            Some(ProviderKind::Ollama) => raw(Backend::Ollama),
+            Some(ProviderKind::FreeLlmApi) => raw(Backend::FreeLlm),
+            Some(ProviderKind::Strata) => raw(Backend::Strata),
+            Some(ProviderKind::GrokApi) => Ok(OrchestratorBackend::RawModel(
                 self.grok_api_model(&ctx.model, ctx.cancel.clone())?,
             )),
-            "antigravity" | "agy" => {
+            Some(ProviderKind::Antigravity) => {
                 let exe = self.roots.agy_exe();
                 if !exe.is_file() {
                     return Err(
@@ -509,8 +480,8 @@ impl OrchestratorLauncher for RealLauncher {
                 cmd.args.push(ctx.repo_path.clone().into_os_string());
                 Ok(OrchestratorBackend::AgyCli(cmd))
             }
-            other => Err(format!(
-                "Provider '{other}' is not supported as an orchestrator; use Claude Code, Antigravity, or an API/local model."
+            _ => Err(format!(
+                "Provider '{source}' is not supported as an orchestrator; use Claude Code, Antigravity, or an API/local model."
             )),
         }
     }
