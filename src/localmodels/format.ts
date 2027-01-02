@@ -73,6 +73,8 @@ export function useLine(model: LocalModelStatus, now: number, currentChat: strin
       return user.sinceMs === null ? head : `${head}, ${clock(now - user.sinceMs)}`;
     }
     default: {
+      // Central can't see who uses a model the owner started in the Strata app, nor stop it.
+      if (!model.canUnload) return "Started in Strata, so it is unloaded there";
       // "loaded": either it stays in memory or it leaves on its own.
       if (model.unloadsAtMs === null) return "Not in use, stays loaded";
       const left = model.unloadsAtMs - now;

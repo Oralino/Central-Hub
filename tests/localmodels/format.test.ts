@@ -157,3 +157,8 @@ test("a loaded model says whether it stays or leaves", () => {
   assert.equal(useLine(status({ unloadsAtMs: 59999 }), 0, null), "Not in use, unloads in under a minute");
   assert.equal(useLine(status({ unloadsAtMs: 1 }), 0, null), "Not in use, unloads in under a minute");
 });
+
+test("a model started in the Strata app says so instead of guessing whether it is used", () => {
+  const line = useLine(status({ state: "loaded", canUnload: false }), 0, null);
+  assert.equal(line, "Started in Strata, so it is unloaded there");
+});

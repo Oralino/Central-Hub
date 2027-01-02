@@ -251,22 +251,19 @@ function ModelsPopup({
                   </div>
                   {facts && <p className="mt-0.5 text-[11px] text-text-muted">{facts}</p>}
                   {use && <p className="text-[11px] break-words text-text-muted">{use}</p>}
-                  {m.state === "loaded" &&
-                    (m.canUnload ? (
-                      <div className="mt-2">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          busy={unloading.has(key)}
-                          aria-label={`Unload ${m.model}`}
-                          onClick={() => void handleUnload(m)}
-                        >
-                          Unload
-                        </Button>
-                      </div>
-                    ) : (
-                      <p className="mt-1.5 text-[11px] text-text-muted">Started in Strata, so it is unloaded there.</p>
-                    ))}
+                  {m.state === "loaded" && m.canUnload && (
+                    <div className="mt-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        busy={unloading.has(key)}
+                        aria-label={`Unload ${m.model}`}
+                        onClick={() => void handleUnload(m)}
+                      >
+                        Unload
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </div>
             );
