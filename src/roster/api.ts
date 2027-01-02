@@ -1,5 +1,6 @@
 // Contract between the Roster UI and the Rust `store` + `providers` modules (T-012).
 // Mirrors `src-tauri/src/store/model.rs` and `src-tauri/src/providers/mod.rs`.
+import { toProvider } from "../lib/providers.ts";
 import { invoke } from "@tauri-apps/api/core";
 
 export type ProviderKind =
@@ -81,9 +82,6 @@ export interface ProviderStatus {
 }
 
 export interface ProviderMeta {
-  kind: ProviderKind;
-  label: string;
-  billed: boolean;
   defaultHarness: HarnessKind;
   harnesses: HarnessKind[];
   /** Offered when the provider's own list can't be read. */
@@ -91,19 +89,14 @@ export interface ProviderMeta {
   note?: string;
 }
 
+/** How a provider runs as a member; its name and billing are in lib/providers.ts. */
 export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
   claudeCode: {
-    kind: "claudeCode",
-    label: "Claude Code",
-    billed: false,
     defaultHarness: "native",
     harnesses: ["native", "claudeCode"],
     fallbackModels: ["opus", "sonnet", "haiku"],
   },
   antigravity: {
-    kind: "antigravity",
-    label: "Antigravity",
-    billed: false,
     defaultHarness: "agyCli",
     harnesses: ["agyCli", "native"],
     fallbackModels: [
@@ -118,66 +111,42 @@ export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
     ],
   },
   freeLlmApi: {
-    kind: "freeLlmApi",
-    label: "Central API",
-    billed: false,
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],
     fallbackModels: ["auto"],
     note: "FreeLLMAPI picks the model. Free models may keep what you send, so leave private code out.",
   },
   ollama: {
-    kind: "ollama",
-    label: "Ollama",
-    billed: false,
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],
     fallbackModels: ["qwen38-27b-64k", "llama4-8b-32k", "deepseek-r2-14b"],
   },
   strata: {
-    kind: "strata",
-    label: "Strata",
-    billed: false,
     defaultHarness: "claudeCode",
     harnesses: ["claudeCode", "hubToolLoop"],
     fallbackModels: ["strata"],
   },
   anthropicApi: {
-    kind: "anthropicApi",
-    label: "Anthropic API",
-    billed: true,
     defaultHarness: "hubToolLoop",
     harnesses: ["hubToolLoop", "claudeCode", "native"],
     fallbackModels: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
   },
   openAi: {
-    kind: "openAi",
-    label: "OpenAI API",
-    billed: true,
     defaultHarness: "hubToolLoop",
     harnesses: ["hubToolLoop", "claudeCode", "native"],
     fallbackModels: ["gpt-5.2", "gpt-5.2-mini", "o4-mini"],
   },
   codex: {
-    kind: "codex",
-    label: "Codex",
-    billed: false,
     defaultHarness: "native",
     harnesses: ["native"],
     fallbackModels: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
   },
   grok: {
-    kind: "grok",
-    label: "Grok",
-    billed: false,
     defaultHarness: "native",
     harnesses: ["native"],
     fallbackModels: ["grok-4.7", "grok-4.6"],
   },
   grokApi: {
-    kind: "grokApi",
-    label: "Grok API",
-    billed: true,
     defaultHarness: "hubToolLoop",
     harnesses: ["hubToolLoop"],
     fallbackModels: ["grok-4.7", "grok-4.6", "grok-4.3"],
@@ -206,27 +175,10 @@ export const EFFORT_LABELS: Record<Effort, string> = {
   max: "Max",
 };
 
-const STATUS_ID_TO_PROVIDER: Record<string, ProviderKind> = {
-  claude_code: "claudeCode",
-  claudecode: "claudeCode",
-  anthropic: "anthropicApi",
-  anthropic_api: "anthropicApi",
-  anthropicapi: "anthropicApi",
-  openai: "openAi",
-  open_ai: "openAi",
-  codex: "codex",
-  grok: "grok",
-  xai: "grokApi",
-  ollama: "ollama",
-  strata: "strata",
-  antigravity: "antigravity",
-  freellm: "freeLlmApi",
-  freellmapi: "freeLlmApi",
-  free_llm_api: "freeLlmApi",
-};
-
 export function mapStatusToProvider(statusId: string): ProviderKind | null {
-  return STATUS_ID_TO_PROVIDER[statusId.toLowerCase()] ?? null;
+  const p = toProvider(statusId);
+  if (p === "freellm") return "freeLlmApi";
+  return p === null || p === "claude" || p === "hub" ? null : p;
 }
 
 export function isOrchestratorAgent(agent: AgentSpec): boolean {

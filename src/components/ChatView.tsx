@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { providerName } from "../lib/providers";
 import { api } from "../chats/client";
 import { INSERT_INTO_COMPOSER, type InsertIntoComposer } from "../chats/composerEvents";
 import { useFindInChat } from "../chats/findInChat";
@@ -27,7 +28,6 @@ import {
   type Transcript,
 } from "../chats/api";
 import { isQuotaError, pickBestFallback, quotaForTarget } from "../chats/quotaHelper";
-import { TOOL_NAME } from "../chats/ProjectsTree";
 import {
   clearItems,
   onNewChat,
@@ -356,7 +356,7 @@ export default function ChatView({
       ? listedName(transcript.tool, transcript.model)
       : null) ?? transcript?.modelLabel;
   const pendingName = chat && (listedName(chat.tool, chat.pendingModel) ?? chat.pendingModel);
-  const activeModelLabel = chat ? (savedName ?? chat.via ?? (pendingName || TOOL_NAME[chat.tool])) : "";
+  const activeModelLabel = chat ? (savedName ?? chat.via ?? (pendingName || providerName(chat.tool))) : "";
   const activeEffort: Effort | null = chat ? (transcript?.effort ?? chat.pendingEffort ?? null) : null;
 
   // T-039 / T-046: report the active/pending Local · API model to App for "This computer".
@@ -743,7 +743,7 @@ export default function ChatView({
 
   // The project a chat in its own worktree belongs to (T-228); the folder itself shows beside it.
   const folderName = (chatWt?.repo ?? chat?.folder)?.split(/[\\/]/).filter(Boolean).pop();
-  const toolName = chat ? TOOL_NAME[chat.tool] : "";
+  const toolName = chat ? providerName(chat.tool) : "";
 
   /**
    * T-041: before a message goes to a model on this PC. Ollama: if it isn't in memory, start
@@ -1870,7 +1870,7 @@ ${d}`
                 const placed = placeInReplies(blocks, chatSuggestions, (s) => s.createdAtMs);
                 return (key) => (placed.get(key) ?? []).map((s) => <SuggestionCard key={s.id} suggestion={s} />);
               })()}
-              toolName={TOOL_NAME[newChat.picks.tool]}
+              toolName={providerName(newChat.picks.tool)}
               steerAfterReply={newChat.picks.tool === "grok"}
               chatId={null}
               runStartedAt={live.run?.startedAt ?? null}
@@ -2422,7 +2422,7 @@ ${d}`
         open={clearOpen}
         onClose={() => !clearBusy && setClearOpen(false)}
         title="Clear this chat?"
-        description={chat ? `${TOOL_NAME[chat.tool]}: ${chat.title}` : undefined}
+        description={chat ? `${providerName(chat.tool)}: ${chat.title}` : undefined}
         size="sm"
         closeDisabled={clearBusy}
         footer={

@@ -1,13 +1,13 @@
 // Live state of every build job this session: the job list from the core, kept current by
 // `job-event`s, plus each job's live log. Owned by JobsView, which App keeps mounted so logs
 // survive leaving the Jobs screen. Announces a job finishing or failing with a toast.
+import { providerText } from "../lib/providers";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useToast } from "../ui";
 import { api } from "./client";
 import {
   describeProviderEvent,
   formatTimeStamp,
-  providerMeta,
   type Job,
   type JobEvent,
   type JobStatus,
@@ -140,7 +140,7 @@ export function useJobFeed(): JobFeed {
       const job = jobsRef.current.find((j) => j.id === jobId);
       const agent = job?.agents.find((a) => a.id === agentId);
       if (agent) {
-        return { who: agent.role, textClass: providerMeta(agent.provider).textClass };
+        return { who: agent.role, textClass: providerText(agent.provider) };
       }
       if (isOrchestratorAgent({ id: agentId })) {
         return { who: "Assistant", textClass: "text-provider-claude" };

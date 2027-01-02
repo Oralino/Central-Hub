@@ -1,7 +1,8 @@
 // Segmented control (COMPONENTS.md "Segmented"): 2 to 6 mutually exclusive options. An option can
 // start with a provider's logo (filters by tool) and can carry a marker (an amber icon with a word for screen readers), such as "waiting for you" on a tab.
 import { Icon, type IconName } from "./icons";
-import { ProviderLogo, type Provider } from "./ProviderMark";
+import { ProviderLogo } from "./ProviderMark";
+import type { Provider } from "../lib/providers";
 
 export function Segmented<T extends string>({
   options,

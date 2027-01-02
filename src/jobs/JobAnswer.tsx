@@ -8,7 +8,8 @@ import { formatDuration } from "../lib/time";
 import { agentRam, useRamNow } from "../ram/useRam";
 import { Answer, Button, Icon } from "../ui";
 import { prButtonLabel } from "../review/prUnreadable";
-import { formatTokens, formatUsd, jobCostUsd, normalizeUsage, providerMeta, type Job, type Task } from "./api";
+import { billedName } from "../lib/providers";
+import { formatTokens, formatUsd, jobCostUsd, normalizeUsage, type Job, type Task } from "./api";
 import { OWNER_CANCEL_TEXT, bucketTasks, folderName, isJobActive, isOrchestratorAgent, jobSpan } from "./display";
 
 export interface JobLimitConfig {
@@ -250,7 +251,7 @@ export function JobFacts({
             </Fact>
             <Fact name="Team">
               {job.rosterName ? `${job.rosterName}, led by ` : "Led by "}
-              {lead ? `${providerMeta(lead.provider).label} ` : ""}
+              {lead ? `${billedName(lead.provider)} ` : ""}
               <span className="font-mono">{lead?.model ?? job.orchestratorModel}</span>
             </Fact>
             <Fact name="Tokens">

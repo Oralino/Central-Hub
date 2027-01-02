@@ -15,45 +15,26 @@ import hubLight from "../assets/providers/hub-on-light.svg";
 import ollamaDark from "../assets/providers/ollama-on-dark.svg";
 import ollamaLight from "../assets/providers/ollama-on-light.svg";
 import strata from "../assets/providers/strata.svg";
+import { providerName, toProvider, type Provider } from "../lib/providers";
 
-// Accepts the app's ProviderKind ids plus the design names, so callers pass what they have.
-export type Provider =
-  | "claudeCode"
-  | "claude"
-  | "anthropicApi"
-  | "antigravity"
-  | "ollama"
-  | "codex"
-  | "openAi"
-  | "grok"
-  | "grokApi"
-  | "strata"
-  | "freellm"
-  | "freeLlmApi"
-  | "hub";
-
-type Logo = { dark: string; light: string; name: string };
+type Logo = { dark: string; light: string };
 
 const LOGO: Record<Provider, Logo> = {
-  claudeCode: { dark: claudeCode, light: claudeCode, name: "Claude Code" },
-  claude: { dark: claude, light: claude, name: "Claude" },
-  anthropicApi: { dark: anthropicDark, light: anthropicLight, name: "Anthropic API" },
-  antigravity: { dark: antigravity, light: antigravity, name: "Antigravity" },
-  ollama: { dark: ollamaDark, light: ollamaLight, name: "Ollama" },
-  codex: { dark: codexDark, light: codexLight, name: "Codex" },
-  openAi: { dark: codexDark, light: codexLight, name: "OpenAI" },
-  grok: { dark: grokDark, light: grokLight, name: "Grok" },
-  grokApi: { dark: grokDark, light: grokLight, name: "Grok API" },
-  strata: { dark: strata, light: strata, name: "Strata" },
+  claudeCode: { dark: claudeCode, light: claudeCode },
+  claude: { dark: claude, light: claude },
+  anthropicApi: { dark: anthropicDark, light: anthropicLight },
+  antigravity: { dark: antigravity, light: antigravity },
+  ollama: { dark: ollamaDark, light: ollamaLight },
+  codex: { dark: codexDark, light: codexLight },
+  openAi: { dark: codexDark, light: codexLight },
+  grok: { dark: grokDark, light: grokLight },
+  grokApi: { dark: grokDark, light: grokLight },
+  strata: { dark: strata, light: strata },
   // Central API: the router the owner connected, so Central's own mark (T-205).
-  freellm: { dark: hubDark, light: hubLight, name: "Central API" },
-  freeLlmApi: { dark: hubDark, light: hubLight, name: "Central API" },
-  hub: { dark: hubDark, light: hubLight, name: "Hub" },
+  freellm: { dark: hubDark, light: hubLight },
+  freeLlmApi: { dark: hubDark, light: hubLight },
+  hub: { dark: hubDark, light: hubLight },
 };
-
-export function providerName(p: Provider): string {
-  return LOGO[p]?.name ?? p;
-}
 
 // The logo image; a logo with a light-theme variant renders both and lets the theme pick one.
 function LogoImage({ logo, size, alt }: { logo: Logo; size: number; alt: string }) {
@@ -72,8 +53,8 @@ export function ProviderLogo({ provider, named = false }: { provider: Provider; 
   const logo = LOGO[provider];
   if (!named) return <LogoImage logo={logo} size={12} alt="" />;
   return (
-    <span className="shrink-0" title={logo.name}>
-      <LogoImage logo={logo} size={14} alt={logo.name} />
+    <span className="shrink-0" title={providerName(provider)}>
+      <LogoImage logo={logo} size={14} alt={providerName(provider)} />
     </span>
   );
 }
@@ -94,61 +75,18 @@ export function ProviderMark({
   const tile = (
     <span
       className={`inline-flex shrink-0 items-center justify-center border border-line bg-surface-raised ${box}`}
-      title={showName ? undefined : logo.name}
+      title={showName ? undefined : providerName(provider)}
     >
-      <LogoImage logo={logo} size={img} alt={showName ? "" : logo.name} />
+      <LogoImage logo={logo} size={img} alt={showName ? "" : providerName(provider)} />
     </span>
   );
   if (!showName) return tile;
   return (
     <span className="inline-flex min-w-0 items-center gap-2">
       {tile}
-      <span className="truncate text-text">{logo.name}</span>
+      <span className="truncate text-text">{providerName(provider)}</span>
     </span>
   );
-}
-
-// Maps the provider strings the core sends (ProviderKind ids, CLI names) to a logo key.
-export function toProvider(raw: string): Provider | null {
-  const key = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_-]+/g, "");
-  switch (key) {
-    case "claudecode":
-      return "claudeCode";
-    case "hub":
-      return "hub";
-    case "claude":
-      return "claude";
-    case "anthropicapi":
-    case "anthropic":
-      return "anthropicApi";
-    case "antigravity":
-    case "agy":
-      return "antigravity";
-    case "ollama":
-      return "ollama";
-    case "strata":
-      return "strata";
-    case "freellmapi":
-    case "freellm":
-    case "gateway":
-      return "freellm";
-    case "openai":
-    case "openaiapi":
-      return "openAi";
-    case "grok":
-      return "grok";
-    case "grokapi":
-    case "xai":
-      return "grokApi";
-    case "codex":
-    case "codexcli":
-      return "codex";
-    default:
-      return null;
-  }
 }
 
 // ProviderChip: the logo and a label on a neutral chip, for rows and headers. The label can carry
