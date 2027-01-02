@@ -94,7 +94,7 @@ Tested on Android. It is built for iPhone too, but hasn't been tried on one yet.
 
 You need Windows 10 or 11 (64-bit) and at least one agent, API key or local model. The installer isn't code-signed yet, so Windows may warn you the first time: choose **More info**, then **Run anyway**. After that, Central updates itself, and checks the signature of every update.
 
-**Status:** Beta (`v0.1.20`), in active development. See the [changelog](CHANGELOG.md) for what's new. <!-- x-release-please-version -->
+**Status:** Beta (`v0.1.21`), in active development. See the [changelog](CHANGELOG.md) for what's new. <!-- x-release-please-version -->
 
 ### Works with
 
